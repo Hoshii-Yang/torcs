@@ -1,0 +1,133 @@
+package main
+
+import "core:math"
+import "core:mem"
+import "../rhi"
+import "../track"
+
+Mat4 :: [16]f32
+
+mat_identity :: proc() -> Mat4 {
+	return {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}
+}
+
+mat_mul :: proc(a, b: Mat4) -> Mat4 {
+	r: Mat4
+	for c in 0..<4 {
+		for row in 0..<4 {
+			s: f32 = 0
+			for k in 0..<4 { s += a[k*4+row] * b[c*4+k] }
+			r[c*4+row] = s
+		}
+	}
+	return r
+}
+
+mat_perspective :: proc(fov_y_rad, aspect, near, far: f32) -> Mat4 {
+	f := 1 / math.tan(fov_y_rad / 2)
+	r: Mat4
+	r[0] = f / aspect
+	r[5] = f
+	r[10] = (far + near) / (near - far)
+	r[11] = -1
+	r[14] = 2 * far * near / (near - far)
+	return r
+}
+
+// World: x east, y north (track plane), z up. Camera looks from eye to target.
+mat_look_at :: proc(eye, target, up: [3]f32) -> Mat4 {
+	f := norm3(sub3(target, eye))
+	s := norm3(cross3(f, up))
+	u := cross3(s, f)
+	r := mat_identity()
+	r[0] = s.x; r[4] = s.y; r[8] = s.z
+	r[1] = u.x; r[5] = u.y; r[9] = u.z
+	r[2] = -f.x; r[6] = -f.y; r[10] = -f.z
+	r[12] = -dot3(s, eye)
+	r[13] = -dot3(u, eye)
+	r[14] = dot3(f, eye)
+	return r
+}
+
+sub3 :: proc(a, b: [3]f32) -> [3]f32 { return {a.x-b.x, a.y-b.y, a.z-b.z} }
+dot3 :: proc(a, b: [3]f32) -> f32 { return a.x*b.x + a.y*b.y + a.z*b.z }
+cross3 :: proc(a, b: [3]f32) -> [3]f32 {
+	return {a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x}
+}
+norm3 :: proc(a: [3]f32) -> [3]f32 {
+	l := math.sqrt(dot3(a, a))
+	if l == 0 { return {0, 0, 1} }
+	return {a.x/l, a.y/l, a.z/l}
+}
+
+Vertex :: struct {
+	pos:   [3]f32,
+	color: [3]f32,
+	uv:    [2]f32,
+}
+
+Mesh :: struct {
+	vbuf: rhi.Buffer,
+	ibuf: rhi.Buffer,
+	index_count: int,
+}
+
+upload_mesh :: proc(dev: ^rhi.Device, verts: []Vertex, indices: []u32) -> Mesh {
+	vb := dev.create_buffer(dev, .Vertex, mem.slice_data_cast([]byte, verts), size_of(Vertex))
+	ib := dev.create_buffer(dev, .Index, mem.slice_data_cast([]byte, indices), 4)
+	return Mesh{vbuf = vb, ibuf = ib, index_count = len(indices)}
+}
+
+// Ribbon mesh along the track centreline between lateral offsets, coloured
+// per-vertex. Samples point_at every `step` metres.
+build_ribbon :: proc(tr: ^track.Track, lat0, lat1: f64, color: [3]f32, step: f64, verts: ^[dynamic]Vertex, indices: ^[dynamic]u32) {
+	n := int(tr.total_length / step)
+	base := u32(len(verts))
+	for i in 0..=n {
+		s := f64(i) * step
+		if s > tr.total_length { s = tr.total_length }
+		p0 := track.point_at(tr, s, lat0)
+		p1 := track.point_at(tr, s, lat1)
+		append(verts, Vertex{{f32(p0.pos.x), f32(p0.pos.y), f32(p0.z)}, color, {0, f32(s/10)}})
+		append(verts, Vertex{{f32(p1.pos.x), f32(p1.pos.y), f32(p1.z)}, color, {1, f32(s/10)}})
+	}
+	for i in 0..<n {
+		a := base + u32(i*2)
+		append(indices, a, a+1, a+2, a+1, a+3, a+2)
+	}
+}
+
+build_track_mesh :: proc(dev: ^rhi.Device, tr: ^track.Track) -> Mesh {
+	verts: [dynamic]Vertex
+	indices: [dynamic]u32
+	defer delete(verts)
+	defer delete(indices)
+	hw := tr.width / 2
+	// grass sides, borders (curbs), asphalt
+	build_ribbon(tr, hw + 0.5, hw + 14, {0.16, 0.42, 0.16}, 4, &verts, &indices)
+	build_ribbon(tr, -hw - 14, -hw - 0.5, {0.16, 0.42, 0.16}, 4, &verts, &indices)
+	build_ribbon(tr, hw, hw + 0.5, {0.85, 0.25, 0.2}, 4, &verts, &indices)
+	build_ribbon(tr, -hw - 0.5, -hw, {0.85, 0.25, 0.2}, 4, &verts, &indices)
+	build_ribbon(tr, -hw, hw, {0.22, 0.22, 0.24}, 4, &verts, &indices)
+	return upload_mesh(dev, verts[:], indices[:])
+}
+
+// Simple box (placeholder car), centred at origin, size sx,sy,sz, colour c.
+build_box :: proc(dev: ^rhi.Device, sx, sy, sz: f32, c: [3]f32) -> Mesh {
+	x, y, z := sx/2, sy/2, sz/2
+	verts := [?]Vertex{
+		{{-x,-y,0}, c, {0,0}}, {{x,-y,0}, c, {1,0}}, {{x,y,0}, c, {1,1}}, {{-x,y,0}, c, {0,1}},
+		{{-x,-y,z}, c, {0,0}}, {{x,-y,z}, c, {1,0}}, {{x,y,z}, c, {1,1}}, {{-x,y,z}, c, {0,1}},
+	}
+	indices := [?]u32{0,1,2, 0,2,3, 4,6,5, 4,7,6, 0,4,1, 1,4,5, 1,5,2, 2,5,6, 2,6,3, 3,6,7, 3,7,0, 0,7,4}
+	return upload_mesh(dev, verts[:], indices[:])
+}
+
+mat_translate_rotz :: proc(x, y, z, heading: f32) -> Mat4 {
+	c, s := math.cos(heading), math.sin(heading)
+	r := mat_identity()
+	r[0] = c; r[1] = s
+	r[4] = -s; r[5] = c
+	r[12] = x; r[13] = y; r[14] = z
+	return r
+}

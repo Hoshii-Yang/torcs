@@ -4,3 +4,4 @@
 - 2026-12-18 23:10 Phase 1 数据层（1.1-1.6）完成：params/（容忍解析+SI 单位转换+路径查询，6 测试）、track/（Jarama 64 段/3857.303m/闭合误差 0.824mm/空间查询，4 测试）、vehicle/（sc-cavallo-360 全字段映射，2 测试），odin test 三包全绿
 - 2026-12-18 23:12 Phase 2 SimuV2.1 物理移植（2.1-2.8）完成：sim/ 逐文件移植（engine/transmission/differential/wheel Pacejka/susp/axle/steer/brake/aero/car 积分/collide 简化护栏，GPL 头+原作者署名），Car_Params/Car_State/Control/Track_Surface 接口 + step() 500Hz，cavallo_360_params 硬编码真实 XML 参数（SI 换算）；odin test sim 16/16 全绿，直道全油门 10s 末速 46.14m/s(166km/h)/距离 263.6m，30m/s 刹停 35.0m；2.9 黄金文件待协调者
 - 2026-12-18 15:17 Phase 3.1-3.3 RHI 接口+GL46 后端+SDL3 窗口三角形：Xvfb/Mesa llvmpipe 实测 GL 4.5 core（本机软件渲染上限，代码请求 4.6 并回退），截图验证三角形渐变渲染；SDL3 3.2.28 自编于 ~/workspace/tools/sdl3
+- 2026-12-18 15:17 Phase 3.4-3.5 赛道 ribbon 网格（沥青/路肩/草地）+占位车+追逐/俯视相机，Xvfb 截图验证像素构成
