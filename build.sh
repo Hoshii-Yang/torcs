@@ -28,11 +28,26 @@ build_golden() {
 	echo "[build] build/golden"
 }
 
+build_release() {
+	# Static single binary, optimized, no hot-reload machinery.
+	"$ODIN" build "$ROOT/client" -o:speed -out:"$ROOT/build/torcs-odin" -extra-linker-flags:"-L$HOME/workspace/tools/sdl3/lib -Wl,-rpath,$HOME/workspace/tools/sdl3/lib"
+	echo "[build] build/torcs-odin (release)"
+}
+
+build_test() {
+	for pkg in game params track vehicle sim race assets; do
+		echo "== test $pkg"
+		"$ODIN" test "$ROOT/$pkg"
+	done
+}
+
 case "$MODE" in
+	release) build_release ;;
+	test) build_test ;;
 	golden) build_golden ;;
 	game) build_game ;;
 	host) build_host ;;
 	client) build_client ;;
 	all)  build_game; build_host; build_client ;;
-	*)    echo "usage: $0 [all|game|host|client]" >&2; exit 1 ;;
+	*)    echo "usage: $0 [all|game|host|client|golden|release|test]" >&2; exit 1 ;;
 esac
