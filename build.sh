@@ -18,9 +18,15 @@ build_host() {
 	echo "[build] build/host"
 }
 
+build_client() {
+	"$ODIN" build "$ROOT/client" -out:"$ROOT/build/client" -extra-linker-flags:"-L$HOME/workspace/tools/sdl3/lib -Wl,-rpath,$HOME/workspace/tools/sdl3/lib"
+	echo "[build] build/client"
+}
+
 case "$MODE" in
 	game) build_game ;;
 	host) build_host ;;
-	all)  build_game; build_host ;;
-	*)    echo "usage: $0 [all|game|host]" >&2; exit 1 ;;
+	client) build_client ;;
+	all)  build_game; build_host; build_client ;;
+	*)    echo "usage: $0 [all|game|host|client]" >&2; exit 1 ;;
 esac
