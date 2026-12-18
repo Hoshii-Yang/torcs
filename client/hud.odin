@@ -82,10 +82,10 @@ draw_hud :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program, speed
 	defer delete(indices)
 	white := [3]f32{1, 1, 1}
 	yellow := [3]f32{1, 0.85, 0.2}
-	hud_text(&verts, &indices, fmt.tprintf("%3.0f KM/H", speed_kmh), 0.55, -0.72, 0.11, white)
+	hud_text(&verts, &indices, fmt.tprintf("%3.0f KM/H", speed_kmh), 0.28, -0.72, 0.09, white)
 	gear_str := gear < 0 ? "R" : gear == 0 ? "N" : fmt.tprintf("%d", gear)
 	hud_text(&verts, &indices, gear_str, 0.88, -0.72, 0.13, yellow)
-	hud_text(&verts, &indices, fmt.tprintf("RPM %4.0f", rpm), 0.55, -0.86, 0.07, white)
+	hud_text(&verts, &indices, fmt.tprintf("RPM %4.0f", rpm), 0.40, -0.86, 0.07, white)
 	if lap > 0 {
 		hud_text(&verts, &indices, fmt.tprintf("LAP %.1f", lap), -0.95, 0.95, 0.07, white)
 	}
