@@ -1,0 +1,3 @@
+# Golden regression baseline (deterministic test driver, Jarama, cavallo-360)
+# Regenerate: ./build.sh golden && ./build/golden
+lap_time=162.850 top_speed=220.0km/h max_lateral=9.41m damage=156 steps=81450 hash=433eadd906ac353a

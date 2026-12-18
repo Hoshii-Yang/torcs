@@ -490,13 +490,30 @@ Query_Result :: struct {
 // query finds the closest centreline point to (x, y) analytically over all
 // pieces, and resolves the surface under the point from the lateral offset
 // (asphalt / border / side / barrier strips of that segment).
-query :: proc(tr: ^Track, x, y: f64) -> Query_Result {
+// query_hint: if hint_s >= 0, only search pieces near that s (physics
+// hot path); falls back to full search if nothing close is found.
+query :: proc(tr: ^Track, x, y: f64, hint_s: f64 = -1) -> Query_Result {
 	p := Vec2{x, y}
 	best: Query_Result
 	best.distance = math.INF_F64
 	best.segment_index = -1
 
-	for piece in tr.pieces {
+	np := len(tr.pieces)
+	lo, hi := 0, np
+	if hint_s >= 0 && np > 0 {
+		// binary search piece containing hint_s
+		hs := math.mod(hint_s, tr.total_length)
+		if hs < 0 { hs += tr.total_length }
+		a, b := 0, np - 1
+		for a < b {
+			mid := (a + b) / 2
+			if tr.pieces[mid].s_start + tr.pieces[mid].length < hs { a = mid + 1 } else { b = mid }
+		}
+		lo = a - 60
+		hi = a + 60
+	}
+	for idx in lo..<hi {
+		piece := tr.pieces[((idx % np) + np) % np]
 		closest: Vec2
 		heading: f64
 		frac: f64 // 0..1 along the piece (for s, z, banking)
@@ -548,6 +565,9 @@ query :: proc(tr: ^Track, x, y: f64) -> Query_Result {
 		}
 	}
 
+	if hint_s >= 0 && (best.segment_index < 0 || best.distance > 40) {
+		return query(tr, x, y)
+	}
 	if best.segment_index >= 0 {
 		seg := &tr.segments[best.segment_index]
 		best.surface_name = surface_at(tr, seg, best.lateral)

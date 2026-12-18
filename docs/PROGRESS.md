@@ -6,3 +6,4 @@
 - 2026-12-18 15:17 Phase 3.1-3.3 RHI 接口+GL46 后端+SDL3 窗口三角形：Xvfb/Mesa llvmpipe 实测 GL 4.5 core（本机软件渲染上限，代码请求 4.6 并回退），截图验证三角形渐变渲染；SDL3 3.2.28 自编于 ~/workspace/tools/sdl3
 - 2026-12-18 15:17 Phase 3.4-3.5 赛道 ribbon 网格（沥青/路肩/草地）+占位车+追逐/俯视相机，Xvfb 截图验证像素构成
 - 2026-12-18 15:18 Phase 4.1 ACC 模型加载（23733 顶点）+PNG 纹理上车，截图颜色数 6->1489 验证
+- 2026-12-18 15:26 Phase 2.9 race 包（路面/护栏桥接+确定性测试车手+圈速计时），Jarama 无头一圈 162.850s/极速220km/h/hash 433eadd906ac353a，黄金文件 tools/golden/golden.txt；track.query 加 hint 窗口搜索提速3x

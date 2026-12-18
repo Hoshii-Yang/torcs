@@ -23,7 +23,13 @@ build_client() {
 	echo "[build] build/client"
 }
 
+build_golden() {
+	"$ODIN" build "$ROOT/tools/golden" -out:"$ROOT/build/golden"
+	echo "[build] build/golden"
+}
+
 case "$MODE" in
+	golden) build_golden ;;
 	game) build_game ;;
 	host) build_host ;;
 	client) build_client ;;
