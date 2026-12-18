@@ -97,19 +97,35 @@ build_ribbon :: proc(tr: ^track.Track, lat0, lat1: f64, color: [3]f32, step: f64
 	}
 }
 
-build_track_mesh :: proc(dev: ^rhi.Device, tr: ^track.Track) -> Mesh {
-	verts: [dynamic]Vertex
-	indices: [dynamic]u32
-	defer delete(verts)
-	defer delete(indices)
+Track_Part :: struct {
+	mesh: Mesh,
+	texture_name: string,
+}
+
+build_track_parts :: proc(dev: ^rhi.Device, tr: ^track.Track) -> [3]Track_Part {
 	hw := tr.width / 2
-	// grass sides, borders (curbs), asphalt
-	build_ribbon(tr, hw + 0.5, hw + 14, {0.16, 0.42, 0.16}, 4, &verts, &indices)
-	build_ribbon(tr, -hw - 14, -hw - 0.5, {0.16, 0.42, 0.16}, 4, &verts, &indices)
-	build_ribbon(tr, hw, hw + 0.5, {0.85, 0.25, 0.2}, 4, &verts, &indices)
-	build_ribbon(tr, -hw - 0.5, -hw, {0.85, 0.25, 0.2}, 4, &verts, &indices)
-	build_ribbon(tr, -hw, hw, {0.22, 0.22, 0.24}, 4, &verts, &indices)
-	return upload_mesh(dev, verts[:], indices[:])
+	parts: [3]Track_Part
+	{
+		verts: [dynamic]Vertex; indices: [dynamic]u32
+		defer delete(verts); defer delete(indices)
+		build_ribbon(tr, -hw, hw, {1,1,1}, 4, &verts, &indices)
+		parts[0] = {upload_mesh(dev, verts[:], indices[:]), "ja-asphalt.png"}
+	}
+	{
+		verts: [dynamic]Vertex; indices: [dynamic]u32
+		defer delete(verts); defer delete(indices)
+		build_ribbon(tr, hw, hw + 0.5, {1,1,1}, 4, &verts, &indices)
+		build_ribbon(tr, -hw - 0.5, -hw, {1,1,1}, 4, &verts, &indices)
+		parts[1] = {upload_mesh(dev, verts[:], indices[:]), "tr-curb-l-by.png"}
+	}
+	{
+		verts: [dynamic]Vertex; indices: [dynamic]u32
+		defer delete(verts); defer delete(indices)
+		build_ribbon(tr, hw + 0.5, hw + 16, {1,1,1}, 4, &verts, &indices)
+		build_ribbon(tr, -hw - 16, -hw - 0.5, {1,1,1}, 4, &verts, &indices)
+		parts[2] = {upload_mesh(dev, verts[:], indices[:]), "ja-grass.png"}
+	}
+	return parts
 }
 
 // Simple box (placeholder car), centred at origin, size sx,sy,sz, colour c.

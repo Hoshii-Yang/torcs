@@ -122,7 +122,14 @@ main :: proc() {
 	attrs := []rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}}
 	pipe := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex), depth_test = true}
 
-	track_mesh := build_track_mesh(&dev, tr)
+	track_parts := build_track_parts(&dev, tr)
+	track_tex: [3]rhi.Texture
+	{
+		dir := "reference/speed-dreams-data/data/tracks/circuit/jarama/"
+		for part, i in track_parts {
+			track_tex[i] = load_texture(&dev, strings.concatenate({dir, part.texture_name}))
+		}
+	}
 	car_mesh, car_tex := build_car(&dev)
 	use_tex := car_tex.id != 0
 
@@ -213,9 +220,11 @@ main :: proc() {
 			view = mat_look_at(eye, tgt, {0, 0, 1})
 		}
 		vp := mat_mul(proj, view)
-		dev.set_uniform_i32(&dev, prog, "u_use_tex", 0)
 		dev.set_uniform_mat4(&dev, prog, "u_mvp", &vp)
-		dev.draw(&dev, &pipe, track_mesh.vbuf, track_mesh.ibuf, track_mesh.index_count, nil)
+		for part, i in track_parts {
+			dev.set_uniform_i32(&dev, prog, "u_use_tex", track_tex[i].id != 0 ? 1 : 0)
+			dev.draw(&dev, &pipe, part.mesh.vbuf, part.mesh.ibuf, part.mesh.index_count, &track_tex[i])
+		}
 
 		model := mat_translate_rotz(f32(car.st.pos.x), f32(car.st.pos.y), f32(car.st.pos.z), f32(car.st.yaw))
 		mvp := mat_mul(vp, model)
@@ -275,17 +284,22 @@ build_car :: proc(dev: ^rhi.Device) -> (Mesh, rhi.Texture) {
 
 	tex: rhi.Texture
 	if acc.texture != "" {
-		path := strings.concatenate({dir, acc.texture})
-		defer delete(path)
-		cpath := strings.clone_to_cstring(path)
-		defer delete(cpath)
-		w, h, comp: c.int
-		pixels := stbi.load(cpath, &w, &h, &comp, 4)
-		if pixels != nil {
-			defer stbi.image_free(pixels)
-			tex = dev.create_texture_rgba(dev, int(w), int(h), pixels[:w*h*4])
-			fmt.printf("[client] car texture %dx%d\n", w, h)
-		}
+		tex = load_texture(dev, strings.concatenate({dir, acc.texture}))
 	}
 	return mesh, tex
+}
+
+load_texture :: proc(dev: ^rhi.Device, path: string) -> rhi.Texture {
+	defer delete(path)
+	cpath := strings.clone_to_cstring(path)
+	defer delete(cpath)
+	w, h, comp: c.int
+	pixels := stbi.load(cpath, &w, &h, &comp, 4)
+	if pixels == nil {
+		fmt.eprintf("[client] texture load failed: %s\n", path)
+		return {}
+	}
+	defer stbi.image_free(pixels)
+	fmt.printf("[client] texture %s %dx%d\n", path, w, h)
+	return dev.create_texture_rgba(dev, int(w), int(h), pixels[:w*h*4])
 }
