@@ -50,6 +50,7 @@ main :: proc() {
 	screenshot := ""
 	topdown := false
 	autopilot := false
+	show_menu := false
 	track_path := "reference/speed-dreams-data/data/tracks/circuit/jarama/jarama.xml"
 	args := os.args
 	for i := 1; i < len(args); i += 1 {
@@ -62,6 +63,8 @@ main :: proc() {
 			topdown = true
 		case "--autopilot":
 			autopilot = true
+		case "--menu":
+			show_menu = true
 		case "--track":
 			if i + 1 < len(args) { track_path = args[i+1]; i += 1 }
 		}
@@ -117,6 +120,20 @@ main :: proc() {
 	})
 	fmt.printf("[client] GL version: %s\n", rhi.gl_version_string())
 
+	audio: Audio
+	audio_init(&audio, "reference/speed-dreams-data/data/cars/models/sc-cavallo-360/360.wav")
+	defer audio_shutdown(&audio)
+	_ = sdl.InitSubSystem(sdl.INIT_GAMEPAD)
+	gamepad: ^sdl.Gamepad
+	{
+		count: i32
+		ids := sdl.GetGamepads(&count)
+		if count > 0 && ids != nil {
+			gamepad = sdl.OpenGamepad(ids[0])
+			fmt.printf("[client] gamepad: %s\n", sdl.GetGamepadName(gamepad))
+		}
+	}
+
 	prog, ok := dev.create_program(&dev, VS, FS)
 	if !ok { os.exit(1) }
 	attrs := []rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}}
@@ -152,7 +169,8 @@ main :: proc() {
 	race.bind(&binding, &car)
 	driver := race.Test_Driver{gear = 1}
 	gear := 1
-	paused := false
+	paused := show_menu
+	menu_sel := 0
 	accum := 0.0
 	last_ticks := sdl.GetTicks()
 	lt: race.Lap_Timer
@@ -167,6 +185,9 @@ main :: proc() {
 				switch ev.key.key {
 				case sdl.K_ESCAPE: running = false
 				case sdl.K_P: paused = !paused
+				case sdl.K_RETURN: if show_menu { show_menu = false; paused = false }
+				case sdl.K_DOWN: menu_sel = min(menu_sel + 1, 1)
+				case sdl.K_UP: menu_sel = max(menu_sel - 1, 0)
 				case sdl.K_R:
 					sim.car_init(&car, sim.cavallo_360_params(), start.pos.x, start.pos.y, start.heading)
 					race.bind(&binding, &car)
@@ -197,6 +218,14 @@ main :: proc() {
 					if keys[sdl.Scancode.D] || keys[sdl.Scancode.RIGHT] { ctrl.steer = -1 }
 					if keys[sdl.Scancode.SPACE] { ctrl.ebrake = 1 }
 					ctrl.gear = gear
+					if gamepad != nil {
+						ax := f64(sdl.GetGamepadAxis(gamepad, .LEFTX)) / 32768
+						if abs(ax) > 0.08 { ctrl.steer = -ax }
+						rt := f64(sdl.GetGamepadAxis(gamepad, .RIGHT_TRIGGER)) / 32768
+						lt2 := f64(sdl.GetGamepadAxis(gamepad, .LEFT_TRIGGER)) / 32768
+						if rt > 0.02 { ctrl.throttle = rt }
+						if lt2 > 0.02 { ctrl.brake = lt2 }
+					}
 				}
 				if launch_steps < 100 { ctrl.throttle = 0; ctrl.clutch = 1 }
 				else if launch_steps < 600 { ctrl.clutch = 1 - f64(launch_steps - 100) / 500 }
@@ -234,7 +263,11 @@ main :: proc() {
 
 		speed_kmh := math.sqrt(car.st.vel_local.x*car.st.vel_local.x + car.st.vel_local.y*car.st.vel_local.y) * 3.6
 		cur_lap := lt.started ? car.st.time - lt.lap_start : 0
-		draw_hud(&dev, &pipe, prog, speed_kmh, car.st.engine.rads / race.RPM, car.st.trans.gear, cur_lap, lt.best_lap, paused)
+		draw_hud(&dev, &pipe, prog, speed_kmh, car.st.engine.rads / race.RPM, car.st.trans.gear, cur_lap, lt.best_lap, paused && !show_menu)
+		audio_update(&audio, car.st.engine.rads / race.RPM, autopilot ? 0.8 : 0.3)
+		if show_menu {
+			draw_menu(&dev, &pipe, prog, menu_sel)
+		}
 
 		if screenshot != "" && frame == frames_limit - 1 {
 			save_ppm(screenshot, W, H)

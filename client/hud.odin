@@ -109,3 +109,29 @@ draw_hud :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program, speed
 	pipe2.vao = 0
 	dev.draw(dev, &pipe2, mesh.vbuf, mesh.ibuf, mesh.index_count, nil)
 }
+
+draw_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program, sel: int) {
+	verts: [dynamic]Vertex
+	indices: [dynamic]u32
+	defer delete(verts)
+	defer delete(indices)
+	white := [3]f32{1, 1, 1}
+	yellow := [3]f32{1, 0.85, 0.2}
+	hud_text(&verts, &indices, "TORCS-ODIN", -0.45, 0.75, 0.16, yellow)
+	hud_text(&verts, &indices, sel == 0 ? "> TRACK JARAMA" : "  TRACK JARAMA", -0.55, 0.35, 0.09, sel == 0 ? yellow : white)
+	hud_text(&verts, &indices, sel == 1 ? "> CAR CAVALLO 360" : "  CAR CAVALLO 360", -0.55, 0.18, 0.09, sel == 1 ? yellow : white)
+	hud_text(&verts, &indices, "ENTER START  WASD DRIVE  QE GEAR", -0.75, -0.25, 0.06, white)
+	hud_text(&verts, &indices, "R RESET  P PAUSE  ESC QUIT", -0.75, -0.38, 0.06, white)
+	mesh := upload_mesh(dev, verts[:], indices[:])
+	defer {
+		dev.destroy_buffer(dev, &mesh.vbuf)
+		dev.destroy_buffer(dev, &mesh.ibuf)
+	}
+	ident := mat_identity()
+	dev.set_uniform_i32(dev, prog, "u_use_tex", 0)
+	dev.set_uniform_mat4(dev, prog, "u_mvp", &ident)
+	pipe2 := pipe^
+	pipe2.depth_test = false
+	pipe2.vao = 0
+	dev.draw(dev, &pipe2, mesh.vbuf, mesh.ibuf, mesh.index_count, nil)
+}
