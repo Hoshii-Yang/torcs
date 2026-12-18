@@ -12,6 +12,8 @@ import gl "vendor:OpenGL"
 import "../rhi"
 import "../track"
 import "../assets"
+import "../race"
+import "../sim"
 import stbi "vendor:stb/image"
 import "core:c"
 import "core:strings"
@@ -47,6 +49,7 @@ main :: proc() {
 	frames_limit := -1
 	screenshot := ""
 	topdown := false
+	autopilot := false
 	track_path := "reference/speed-dreams-data/data/tracks/circuit/jarama/jarama.xml"
 	args := os.args
 	for i := 1; i < len(args); i += 1 {
@@ -57,6 +60,8 @@ main :: proc() {
 			if i + 1 < len(args) { screenshot = args[i+1]; i += 1 }
 		case "--topdown":
 			topdown = true
+		case "--autopilot":
+			autopilot = true
 		case "--track":
 			if i + 1 < len(args) { track_path = args[i+1]; i += 1 }
 		}
@@ -134,13 +139,65 @@ main :: proc() {
 	span := max(max_x - min_x, max_y - min_y)
 
 	start := track.point_at(tr, 0, 0)
+	car: sim.Car
+	sim.car_init(&car, sim.cavallo_360_params(), start.pos.x, start.pos.y, start.heading)
+	binding := race.Track_Binding{tr = tr}
+	race.bind(&binding, &car)
+	driver := race.Test_Driver{gear = 1}
+	gear := 1
+	paused := false
+	accum := 0.0
+	last_ticks := sdl.GetTicks()
+	lt: race.Lap_Timer
+	launch_steps := 0
 	frame := 0
 	running := true
 	for running {
 		ev: sdl.Event
 		for sdl.PollEvent(&ev) {
 			if ev.type == .QUIT { running = false }
-			if ev.type == .KEY_DOWN && ev.key.key == sdl.K_ESCAPE { running = false }
+			if ev.type == .KEY_DOWN {
+				switch ev.key.key {
+				case sdl.K_ESCAPE: running = false
+				case sdl.K_P: paused = !paused
+				case sdl.K_R:
+					sim.car_init(&car, sim.cavallo_360_params(), start.pos.x, start.pos.y, start.heading)
+					race.bind(&binding, &car)
+					gear = 1; driver.gear = 1; launch_steps = 0; lt = {}
+				case sdl.K_E: gear = min(gear + 1, 6)
+				case sdl.K_Q: gear = max(gear - 1, -1)
+				}
+			}
+		}
+		// --- physics fixed-step accumulator (500 Hz) ---
+		now := sdl.GetTicks()
+		dt_frame := f64(now - last_ticks) / 1000
+		last_ticks = now
+		if autopilot { dt_frame = 1.0 / 30 }
+		if dt_frame > 0.1 { dt_frame = 0.1 }
+		if !paused {
+			accum += dt_frame
+			keys := sdl.GetKeyboardState(nil)
+			for accum >= sim.DT_500HZ {
+				accum -= sim.DT_500HZ
+				ctrl: sim.Control
+				if autopilot {
+					ctrl = race.driver_control(&driver, tr, &car)
+				} else {
+					if keys[sdl.Scancode.W] || keys[sdl.Scancode.UP] { ctrl.throttle = 1 }
+					if keys[sdl.Scancode.S] || keys[sdl.Scancode.DOWN] { ctrl.brake = 1 }
+					if keys[sdl.Scancode.A] || keys[sdl.Scancode.LEFT] { ctrl.steer = 1 }
+					if keys[sdl.Scancode.D] || keys[sdl.Scancode.RIGHT] { ctrl.steer = -1 }
+					if keys[sdl.Scancode.SPACE] { ctrl.ebrake = 1 }
+					ctrl.gear = gear
+				}
+				if launch_steps < 100 { ctrl.throttle = 0; ctrl.clutch = 1 }
+				else if launch_steps < 600 { ctrl.clutch = 1 - f64(launch_steps - 100) / 500 }
+				launch_steps += 1
+				sim.step(&car, ctrl, sim.DT_500HZ)
+			}
+			q := track.query(tr, car.st.pos.x, car.st.pos.y, binding.last_s)
+			race.lap_update(&lt, q.s, tr.total_length, car.st.time)
 		}
 		dev.set_viewport(&dev, W, H)
 		dev.begin_frame(&dev, 0.45, 0.65, 0.85, 1)
@@ -150,9 +207,9 @@ main :: proc() {
 		if topdown {
 			view = mat_look_at({cx, cy, span * 0.75}, {cx, cy, 0}, {0, 1, 0})
 		} else {
-			h := f32(start.heading)
-			eye := [3]f32{f32(start.pos.x) - math.cos(h)*14, f32(start.pos.y) - math.sin(h)*14, f32(start.z) + 6}
-			tgt := [3]f32{f32(start.pos.x) + math.cos(h)*20, f32(start.pos.y) + math.sin(h)*20, f32(start.z) + 1}
+			h := f32(car.st.yaw)
+			eye := [3]f32{f32(car.st.pos.x) - math.cos(h)*13, f32(car.st.pos.y) - math.sin(h)*13, f32(car.st.pos.z) + 5.5}
+			tgt := [3]f32{f32(car.st.pos.x) + math.cos(h)*18, f32(car.st.pos.y) + math.sin(h)*18, f32(car.st.pos.z) + 1}
 			view = mat_look_at(eye, tgt, {0, 0, 1})
 		}
 		vp := mat_mul(proj, view)
@@ -160,13 +217,17 @@ main :: proc() {
 		dev.set_uniform_mat4(&dev, prog, "u_mvp", &vp)
 		dev.draw(&dev, &pipe, track_mesh.vbuf, track_mesh.ibuf, track_mesh.index_count, nil)
 
-		model := mat_translate_rotz(f32(start.pos.x), f32(start.pos.y), f32(start.z), f32(start.heading))
+		model := mat_translate_rotz(f32(car.st.pos.x), f32(car.st.pos.y), f32(car.st.pos.z), f32(car.st.yaw))
 		mvp := mat_mul(vp, model)
 		dev.set_uniform_mat4(&dev, prog, "u_mvp", &mvp)
 		dev.set_uniform_i32(&dev, prog, "u_use_tex", use_tex ? 1 : 0)
 		dev.draw(&dev, &pipe, car_mesh.vbuf, car_mesh.ibuf, car_mesh.index_count, &car_tex)
 
-		if screenshot != "" && frame == 2 {
+		speed_kmh := math.sqrt(car.st.vel_local.x*car.st.vel_local.x + car.st.vel_local.y*car.st.vel_local.y) * 3.6
+		cur_lap := lt.started ? car.st.time - lt.lap_start : 0
+		draw_hud(&dev, &pipe, prog, speed_kmh, car.st.engine.rads / race.RPM, car.st.trans.gear, cur_lap, lt.best_lap, paused)
+
+		if screenshot != "" && frame == frames_limit - 1 {
 			save_ppm(screenshot, W, H)
 			fmt.printf("[client] screenshot saved: %s\n", screenshot)
 		}
