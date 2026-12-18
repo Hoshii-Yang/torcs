@@ -11,6 +11,10 @@ import sdl "vendor:sdl3"
 import gl "vendor:OpenGL"
 import "../rhi"
 import "../track"
+import "../assets"
+import stbi "vendor:stb/image"
+import "core:c"
+import "core:strings"
 
 VS :: `#version 450 core
 layout(location=0) in vec3 pos;
@@ -114,7 +118,8 @@ main :: proc() {
 	pipe := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex), depth_test = true}
 
 	track_mesh := build_track_mesh(&dev, tr)
-	car_mesh := build_box(&dev, 4.4, 1.9, 1.2, {0.8, 0.1, 0.1})
+	car_mesh, car_tex := build_car(&dev)
+	use_tex := car_tex.id != 0
 
 	// Track bounds for topdown camera.
 	min_x, min_y := f32(1e9), f32(1e9)
@@ -158,7 +163,8 @@ main :: proc() {
 		model := mat_translate_rotz(f32(start.pos.x), f32(start.pos.y), f32(start.z), f32(start.heading))
 		mvp := mat_mul(vp, model)
 		dev.set_uniform_mat4(&dev, prog, "u_mvp", &mvp)
-		dev.draw(&dev, &pipe, car_mesh.vbuf, car_mesh.ibuf, car_mesh.index_count, nil)
+		dev.set_uniform_i32(&dev, prog, "u_use_tex", use_tex ? 1 : 0)
+		dev.draw(&dev, &pipe, car_mesh.vbuf, car_mesh.ibuf, car_mesh.index_count, &car_tex)
 
 		if screenshot != "" && frame == 2 {
 			save_ppm(screenshot, W, H)
@@ -183,4 +189,42 @@ save_ppm :: proc(path: string, w, h: int) {
 	for y := h - 1; y >= 0; y -= 1 {
 		os.write(f, pixels[y * row:(y + 1) * row])
 	}
+}
+
+// Load the official ACC car model + PNG texture; fall back to a box.
+build_car :: proc(dev: ^rhi.Device) -> (Mesh, rhi.Texture) {
+	dir := "reference/speed-dreams-data/data/cars/models/sc-cavallo-360/"
+	acc, ok := assets.load_acc("reference/speed-dreams-data/data/cars/models/sc-cavallo-360/sc-cavallo-360.acc")
+	if !ok {
+		fmt.eprintln("[client] ACC load failed, using box")
+		return build_box(dev, 4.4, 1.9, 1.2, {0.8, 0.1, 0.1}), {}
+	}
+	defer assets.destroy_acc(&acc)
+	verts := make([]Vertex, len(acc.vertices))
+	defer delete(verts)
+	for v, i in acc.vertices {
+		// model: x forward, y up, z lateral -> world local: x fwd, y left, z up
+		verts[i] = Vertex{{v.pos.x, -v.pos.z, v.pos.y}, {1, 1, 1}, {v.uv.x, 1 - v.uv.y}}
+	}
+	indices := make([]u32, len(verts))
+	defer delete(indices)
+	for i in 0..<len(indices) { indices[i] = u32(i) }
+	mesh := upload_mesh(dev, verts, indices)
+	fmt.printf("[client] ACC car: %d verts, texture %s\n", len(verts), acc.texture)
+
+	tex: rhi.Texture
+	if acc.texture != "" {
+		path := strings.concatenate({dir, acc.texture})
+		defer delete(path)
+		cpath := strings.clone_to_cstring(path)
+		defer delete(cpath)
+		w, h, comp: c.int
+		pixels := stbi.load(cpath, &w, &h, &comp, 4)
+		if pixels != nil {
+			defer stbi.image_free(pixels)
+			tex = dev.create_texture_rgba(dev, int(w), int(h), pixels[:w*h*4])
+			fmt.printf("[client] car texture %dx%d\n", w, h)
+		}
+	}
+	return mesh, tex
 }
