@@ -1,0 +1,18 @@
+# Upstream reference clones (not part of this repo)
+reference/
+
+# Build artifacts
+build/
+*.so
+*.o
+*.a
+*.dll
+*.exe
+*.pdb
+
+# Built executables (no extension, common binary names / dirs)
+examples/hello/hello
+host/host
+game/libgame.so
+*.out
+bin/
