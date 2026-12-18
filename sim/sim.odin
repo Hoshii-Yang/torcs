@@ -195,6 +195,7 @@ Car_Params :: struct {
 	aero_clift:      [2]f64, // front, rear
 	wings:           [2]Wing_Params, // front, rear
 	skill_level:     int, // 0..5, indexes SKID_FACTOR / DAMAGE_FACTOR
+	features:        Features, // SimuV4 switches, all off by default (features.odin)
 }
 
 // ---------------------------------------------------------------- control
@@ -206,6 +207,10 @@ Control :: struct {
 	clutch:   f64, // 0..1, 1 = pedal pressed (clutchCmd)
 	ebrake:   f64, // 0..1 (ebrakeCmd)
 	gear:     int, // -1 reverse, 0 neutral, 1.. gearMax
+	// SimuV4 commands, ignored unless the matching feature is on:
+	single_wheel_brake: bool, // singleWheelBrakeMode
+	brake_cmds:         [4]f64, // per-wheel brake 0..1, wheel index order
+	air_brake:          f64, // air brake deployment 0..1 (brake pedal also deploys it)
 }
 
 // ---------------------------------------------------------- track surface
@@ -344,6 +349,12 @@ Wheel_State :: struct {
 	axis_fb: Dyn_Axis,
 	pre_fn, pre_ft: f64,
 	rel_vel:        f64,
+	// SimuV4 feature state (features.odin)
+	abs_factor:  f64, // brake torque release factor, 1 = full
+	tcl_brake:   f64, // pending TCL brake command (-sx when spinning)
+	tire_temp:   f64, // K
+	tread_depth: f64, // 1 = new, 0 = worn out
+	tire_cond:   f64, // last grip factor from temp/wear
 }
 
 WH_SPINNING :: 4
@@ -392,6 +403,7 @@ Engine_State :: struct {
 	revs_limiter: f64, // possibly clamped in config
 	revs_max:     f64, // possibly clamped in config
 	brake_coeff:  f64, // params value * max_tq (original)
+	tcl_factor:   f64, // SimuV4 TCL engine torque cap, 1 = no cut
 }
 
 Trans_State :: struct {
@@ -457,6 +469,7 @@ Car_State :: struct {
 	wheeltrack: f64,
 	corner_rel: [4]Vec2, // corner pos relative to GC
 	surface:    Surface_Info, // last query at GC
+	air_brake_deploy: f64, // SimuV4 air brake deployment this step, 0..1
 }
 
 Car :: struct {
@@ -501,10 +514,12 @@ ctrl_check :: proc(car: ^Car, ctrl: ^Control) {
 	if math.is_nan(ctrl.brake) || math.is_inf(ctrl.brake) {ctrl.brake = 0}
 	if math.is_nan(ctrl.clutch) || math.is_inf(ctrl.clutch) {ctrl.clutch = 0}
 	if math.is_nan(ctrl.steer) || math.is_inf(ctrl.steer) {ctrl.steer = 0}
+	if math.is_nan(ctrl.air_brake) || math.is_inf(ctrl.air_brake) {ctrl.air_brake = 0}
 	ctrl.throttle = clamp(ctrl.throttle, 0, 1)
 	ctrl.brake = clamp(ctrl.brake, 0, 1)
 	ctrl.clutch = clamp(ctrl.clutch, 0, 1)
 	ctrl.steer = clamp(ctrl.steer, -1, 1)
+	ctrl.air_brake = clamp(ctrl.air_brake, 0, 1)
 	car.st.trans.clutch_transfer = 1.0 - ctrl.clutch
 }
 
@@ -518,6 +533,12 @@ step :: proc(car: ^Car, control: Control, dt: f64) {
 	car.st.blocked = false
 
 	ctrl_check(car, &ctrl)
+	// air brake deploys with its command or the brake pedal
+	if car.params.features.air_brake {
+		car.st.air_brake_deploy = max(ctrl.air_brake, ctrl.brake)
+	} else {
+		car.st.air_brake_deploy = 0
+	}
 	steer_update(car, &ctrl, dt)
 	gearbox_update(car, &ctrl, dt)
 	engine_update_tq(car, &ctrl, dt)

@@ -47,6 +47,15 @@ aero_update :: proc(car: ^Car) {
 	hm = 2 * math.exp(-3.0 * hm)
 	a.lift[0] = -car.params.aero_clift[0] * v2 * hm
 	a.lift[1] = -car.params.aero_clift[1] * v2 * hm
+
+	// Air brake (simplified variable rear wing, features.odin):
+	// deployment adds quadratic drag and rear downforce.
+	if car.params.features.air_brake && car.st.air_brake_deploy > 0 &&
+	   car.st.vel_local.x > 0 {
+		f := car.params.features
+		a.drag -= f.air_brake_drag_k * car.st.air_brake_deploy * v2
+		a.lift[1] -= f.air_brake_downforce_k * car.st.air_brake_deploy * v2
+	}
 }
 
 // SimWingUpdate

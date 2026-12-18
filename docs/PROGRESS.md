@@ -12,3 +12,4 @@
 - 2026-12-18 15:30 Phase 4.5 遥测录制+确定性回放（控制量逐位序列化，30s 回放 hash 一致，race 测试通过）
 - 2026-12-18 15:30 Phase 4.3-4.4 菜单(--menu 选赛道/车+操作说明，截图验证)+miniaudio 引擎声(官方360.wav 循环 pitch 随转速，本机无声卡走 null 设备)+SDL3 手柄轴映射(无实机验证)
 - 2026-12-18 15:31 Phase 5.4 发布构建 build.sh release（-o:speed 单二进制）+README，Xvfb 运行验证
+- 2026-12-18 15:39 Phase 5.1-5.2 Vulkan 后端(1166行,SwiftShader 软件验证)+D3D11 后端(windows_amd64 check 通过,未实机);5.3 SimuV4 六开关(ABS/TCL/ESP/单轮制动/胎温胎损/空气刹车)27测试全绿,黄金 hash 不变

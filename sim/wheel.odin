@@ -100,6 +100,12 @@ wheel_update_ride :: proc(car: ^Car, index: int, dt: f64) {
 	w.susp.v = (prex - w.susp.x) / dt
 
 	brake_update(car, w)
+
+	// Option TCL (simuv4): after the last wheel, reset the engine
+	// TCL command; wheel_update_force re-captures it this step.
+	if car.params.features.tcl && index == 3 {
+		car.st.engine.tcl_factor = 1
+	}
 }
 
 // Pacejka magic formula magnitude, factored out of SimWheelUpdateForce
@@ -179,6 +185,11 @@ wheel_update_force :: proc(car: ^Car, index: int, dt: f64) {
 	skid := skill_factor(SKID_FACTOR, car.params.skill_level)
 	f := pacejka_f(w.mf_b, w.mf_c, w.mf_e, s, skid)
 	mu := wheel_mu(w, w.forces.z)
+	// temperature and degradation (simuv4)
+	if car.params.features.tire_temp_deg {
+		w.tire_cond = tire_condition(car.params.features, w.tire_temp, w.tread_depth)
+		mu *= w.tire_cond
+	}
 	f *= w.forces.z * mu * w.surface.k_friction
 	w.roll_res = w.forces.z * w.surface.k_roll_res
 
@@ -188,7 +199,7 @@ wheel_update_force :: proc(car: ^Car, index: int, dt: f64) {
 		ft -= f * sx / s
 		fn -= f * sy / s
 	}
-	_ = reaction_force // skid/reaction telemetry in original
+	// reaction_force feeds the skid formula in features_wheel_force
 
 	fn, w.pre_fn = relaxation2(fn, w.pre_fn)
 	ft, w.pre_ft = relaxation2(ft, w.pre_ft)
@@ -203,6 +214,13 @@ wheel_update_force :: proc(car: ^Car, index: int, dt: f64) {
 	w.axis_fb.spin_vel = w.spin_vel
 	w.axis_fb.tq = w.spin_tq
 	w.axis_fb.brk_tq = w.brake_tq
+
+	// SimuV4 tail: tire temp/wear, TCL capture, ABS factor
+	feat := car.params.features
+	if feat.tire_temp_deg || feat.tcl || feat.abs {
+		features_wheel_force(car, index, sx, s, v, wrl, cos_a, sin_a,
+			reaction_force, dt)
+	}
 }
 
 // SimWheelUpdateRotation: gyroscopic torques and spin integration.
@@ -225,6 +243,10 @@ wheel_update_rotation :: proc(car: ^Car, dt: f64) {
 		// update rotation
 		w.spin_vel, w.prespin_vel = relaxation2(w.axis_in.spin_vel, w.prespin_vel)
 		w.rel_pitch = norm_pi_pi(w.rel_pitch + w.spin_vel * dt)
+	}
+	// Option TCL (simuv4): only the worst spinning wheel is braked
+	if car.params.features.tcl {
+		features_tcl_rotation_filter(car)
 	}
 }
 

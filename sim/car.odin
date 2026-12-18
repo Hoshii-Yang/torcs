@@ -90,6 +90,7 @@ car_init :: proc(car: ^Car, params: Car_Params, x, y, yaw: f64) {
 		st.wheels[i].ride_height = p.wheels[i].ride_height
 		st.wheels[i].surface = st.surface
 	}
+	features_config(car)
 	car_update_wheel_pos(car)
 	car_update_corner_pos(car)
 }

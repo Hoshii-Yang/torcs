@@ -109,6 +109,11 @@ engine_update_tq :: proc(car: ^Car, ctrl: ^Control, dt: f64) {
 		e.rads = p.tickover
 	} else {
 		tq_max := engine_curve_tq(car, e.rads)
+		// Option TCL (simuv4): cap engine torque when a driven
+		// wheel spins; tcl_factor set in wheel_update_force.
+		if car.params.features.tcl {
+			tq_max *= clamp(e.tcl_factor, 0, 1)
+		}
 		alpha := ctrl.throttle
 		if e.rads > e.revs_limiter {
 			alpha = 0 // rev limiter cuts the throttle

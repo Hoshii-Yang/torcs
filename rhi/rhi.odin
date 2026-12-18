@@ -1,6 +1,8 @@
 // RHI: backend-agnostic rendering interface.
-// Backends: OpenGL 4.6 (implemented), Vulkan / D3D11 (interface reserved,
-// implemented in later iterations per IMPLEMENT_PLAN Phase 5).
+// Backends: OpenGL 4.6 (gl46.odin, windowed via caller's GL context),
+// Vulkan (vulkan.odin, offscreen render target -- the interface has no
+// surface/swapchain hooks yet), D3D11 (d3d11.odin, Windows only, offscreen
+// render target for the same reason; d3d11_stub.odin elsewhere).
 package rhi
 
 Backend :: enum {
@@ -48,6 +50,9 @@ Pipeline :: struct {
 
 Device :: struct {
 	backend: Backend,
+	// Backend-private state (Vulkan/D3D11 keep their device objects and
+	// resource tables here; GL is stateless and leaves it nil).
+	impl: rawptr,
 	// vtable filled by backend init
 	create_buffer:  proc(dev: ^Device, kind: Buffer_Kind, data: []byte, elem_size: int) -> Buffer,
 	destroy_buffer: proc(dev: ^Device, buf: ^Buffer),
@@ -65,13 +70,7 @@ Device :: struct {
 	set_uniform_i32: proc(dev: ^Device, prog: Program, name: cstring, v: i32),
 }
 
-// Reserved backend constructors (Phase 5). Return ok=false until implemented.
-init_vulkan :: proc(dev: ^Device) -> bool {
-	dev.backend = .Vulkan
-	return false
-}
-
-init_d3d11 :: proc(dev: ^Device) -> bool {
-	dev.backend = .D3D11
-	return false
-}
+// Backend constructors live with their backends:
+//   init_gl46   (gl46.odin)
+//   init_vulkan (vulkan.odin)    -- false when no Vulkan loader/ICD/device
+//   init_d3d11  (d3d11.odin on Windows, d3d11_stub.odin elsewhere)
