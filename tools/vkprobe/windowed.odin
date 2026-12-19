@@ -58,17 +58,17 @@ run_windowed :: proc() {
 	defer dev.destroy_program(&dev, &prog)
 
 	verts := [?]Vertex{
-		{{-1, 1, 0}, {1, 0, 0}, {0, 0}},
-		{{1, 1, 0}, {0, 1, 0}, {1, 0}},
-		{{1, -1, 0}, {0, 0, 1}, {1, 1}},
-		{{-1, -1, 0}, {1, 1, 0}, {0, 1}},
+		{{-1, 1, 0}, {1, 0, 0}, {0, 0}, {0, 0, 1}},
+		{{1, 1, 0}, {0, 1, 0}, {1, 0}, {0, 0, 1}},
+		{{1, -1, 0}, {0, 0, 1}, {1, 1}, {0, 0, 1}},
+		{{-1, -1, 0}, {1, 1, 0}, {0, 1}, {0, 0, 1}},
 	}
 	indices := [?]u32{0, 1, 2, 0, 2, 3}
 	vbuf := dev.create_buffer(&dev, .Vertex, mem.slice_to_bytes(verts[:]), size_of(Vertex))
 	ibuf := dev.create_buffer(&dev, .Index, mem.slice_to_bytes(indices[:]), size_of(u32))
 	defer dev.destroy_buffer(&dev, &vbuf)
 	defer dev.destroy_buffer(&dev, &ibuf)
-	attrs := []rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}}
+	attrs := []rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}, {3, 3, 32}}
 	pipe := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex), depth_test = false}
 	ident := [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
 
@@ -87,6 +87,7 @@ run_windowed :: proc() {
 		sdl.GetWindowSizeInPixels(window, &w, &h)
 		dev.set_viewport(&dev, int(w), int(h))
 		dev.begin_frame(&dev, 0.1, 0.2, 0.3, 1)
+		dev.begin_main_pass(&dev)
 		dev.set_uniform_mat4(&dev, prog, "u_mvp", &ident)
 		dev.set_uniform_i32(&dev, prog, "u_use_tex", 0)
 		dev.draw(&dev, &pipe, vbuf, ibuf, 6, nil)

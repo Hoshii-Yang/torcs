@@ -10,13 +10,14 @@
 //    set_viewport; capture reads it back. Used by tools/vkprobe.
 //
 // Scope / compromises vs the GL backend:
-//  - create_program receives GLSL source, but there is no GLSL->SPIR-V
-//    compiler on the dev machine, so the backend ignores the source text
-//    and uses the embedded SPIR-V equivalent of the client's shader pair
-//    (vulkan_spirv.odin, sources in rhi/shaders/). Uniforms wired via push
-//    constants: u_mvp (mat4), u_use_tex / u_alpha_test (int); u_tex is the
-//    combined image sampler at set 0 binding 0. Other set_uniform_* calls
-//    are accepted and ignored.
+//  - create_program receives GLSL source but ignores the text and uses
+//    the embedded SPIR-V compiled from rhi/shaders/ by glslang
+//    (vulkan_spirv.odin, tools/spirv/gen_spirv.py). create_program_kind
+//    picks Client/Sky/Shadow_Depth. Per-draw uniforms are push constants
+//    (128B: mvp, model_pos_yaw, material amb/emis+flags/spec); per-frame
+//    lighting is a UBO at set 1 binding 0 (one per frame slot,
+//    host-visible), shadow map sampler set 1 binding 1, diffuse texture
+//    set 0 binding 0. Other set_uniform_* calls are accepted/ignored.
 //  - Vertex/index buffers live in host-visible coherent memory (no staging
 //    copies): simple and correct, slower than device-local on discrete
 //    GPUs. Textures use a staging buffer + layout transitions, uploaded
@@ -54,18 +55,20 @@ Vk_Texture :: struct {
 	mem:  vk.DeviceMemory,
 	view: vk.ImageView,
 	set:  vk.DescriptorSet, // bound once at creation (sampler + view)
+	is_shadow: bool, // depth map: no set0 descriptor, sampled via set1
 }
 
 @(private)
 Vk_Program :: struct {
 	vs: vk.ShaderModule,
 	fs: vk.ShaderModule,
-	// push-constant block, mirrors vulkan_spirv.odin layout
+	// push-constant block, mirrors vulkan_spirv.odin layout (128B)
 	push: struct {
-		mvp:        [16]f32,
-		use_tex:    i32,
-		alpha_test: i32,
-		_pad:       [2]i32,
+		mvp:            [16]f32,
+		model_pos_yaw:  [4]f32,
+		mat_amb:        [4]f32,
+		mat_emis_flags: [4]f32,
+		mat_spec:       [4]f32,
 	},
 }
 
@@ -77,6 +80,11 @@ Vk_Pipeline :: struct {
 	depth_test: bool,
 	blend:      bool,
 	cull_back:  bool,
+	depth_write_disable: bool,
+	depth_lequal: bool,
+	no_color_write: bool,
+	shadow_pass: bool,
+	depth_bias: f32,
 	attrs:      [8]Vertex_Attr,
 	attr_count: int,
 }
@@ -153,11 +161,31 @@ Vk_State :: struct {
 	depth_view:   vk.ImageView,
 	framebuffer:  vk.Framebuffer,
 
-	desc_layout:     vk.DescriptorSetLayout,
+	desc_layout:     vk.DescriptorSetLayout, // set 0: diffuse sampler
+	frame_layout:    vk.DescriptorSetLayout, // set 1: frame UBO + shadow
 	pipeline_layout: vk.PipelineLayout,
 	desc_pool:       vk.DescriptorPool,
 	sampler:         vk.Sampler,
+	shadow_sampler:  vk.Sampler, // clamp-to-border, border depth 1
 	white_tex:       u32, // 1x1 white, bound when draw tex is nil
+	// per-frame-slot lighting UBO + descriptor set (set 1)
+	frame_ubo:       [2]vk.Buffer,
+	frame_ubo_mem:   [2]vk.DeviceMemory,
+	frame_ubo_ptr:   [2]rawptr, // persistently mapped
+	frame_set:       [2]vk.DescriptorSet,
+	frame_uniforms:  Frame_Uniforms,
+	frame_dirty:     bool,
+	shadow_bound_id: u32, // texture id currently in frame sets binding 1
+	default_shadow:  u32, // 1x1 depth, bound when no shadow map set
+	// shadow render pass + cached framebuffer for the current map
+	shadow_render_pass: vk.RenderPass,
+	shadow_fb:       vk.Framebuffer,
+	shadow_fb_tex:   u32,
+	// frame contract state
+	clear:           [4]f32,
+	pass_open:       bool, // a render pass (shadow or main) is recording
+	main_fb:         vk.Framebuffer,
+	main_w, main_h:  int,
 
 	buffers:   [dynamic]Vk_Buffer,
 	textures:  [dynamic]Vk_Texture,
@@ -265,15 +293,28 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil) -> bool {
 	white := [4]u8{255, 255, 255, 255}
 	wt := vk_create_texture(dev, 1, 1, white[:])
 	st.white_tex = wt.id
+	// Default 1x1 shadow map so frame sets always have a valid binding 1.
+	ds := vk_create_shadow_map(dev, 1)
+	st.default_shadow = ds.id
+	if ds.id != 0 {
+		vk_bind_shadow_view(st, st.textures[ds.id].view)
+		st.shadow_bound_id = ds.id
+	}
 
 	dev.create_buffer = vk_create_buffer
 	dev.destroy_buffer = vk_destroy_buffer
 	dev.create_texture_rgba = vk_create_texture
+	dev.create_shadow_map = vk_create_shadow_map
 	dev.destroy_texture = vk_destroy_texture
 	dev.create_program = vk_create_program
+	dev.create_program_kind = vk_create_program_kind
 	dev.destroy_program = vk_destroy_program
 	dev.begin_frame = vk_begin_frame
+	dev.begin_shadow_pass = vk_begin_shadow_pass
+	dev.begin_main_pass = vk_begin_main_pass
 	dev.end_frame = vk_flush_frame
+	dev.set_frame_uniforms = vk_set_frame_uniforms
+	dev.set_shadow_texture = vk_set_shadow_texture
 	dev.shutdown = vk_shutdown
 	dev.capture = vk_readback
 	dev.set_viewport = vk_set_viewport
@@ -503,6 +544,7 @@ vk_create_frame_objects :: proc(st: ^Vk_State) -> bool {
 
 @(private)
 vk_create_descriptor_objects :: proc(st: ^Vk_State) -> bool {
+	// Set 0: diffuse combined image sampler (per texture).
 	binding := vk.DescriptorSetLayoutBinding{
 		binding = 0,
 		descriptorType = .COMBINED_IMAGE_SAMPLER,
@@ -517,28 +559,48 @@ vk_create_descriptor_objects :: proc(st: ^Vk_State) -> bool {
 	if !vk_check(vk.CreateDescriptorSetLayout(st.device, &layout_info, nil, &st.desc_layout), "vkCreateDescriptorSetLayout") {
 		return false
 	}
+	// Set 1: frame UBO (binding 0) + shadow map sampler (binding 1).
+	frame_bindings := [2]vk.DescriptorSetLayoutBinding{
+		{binding = 0, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1,
+			stageFlags = {.VERTEX, .FRAGMENT}},
+		{binding = 1, descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1,
+			stageFlags = {.FRAGMENT}},
+	}
+	frame_layout_info := vk.DescriptorSetLayoutCreateInfo{
+		sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		bindingCount = 2,
+		pBindings = &frame_bindings[0],
+	}
+	if !vk_check(vk.CreateDescriptorSetLayout(st.device, &frame_layout_info, nil, &st.frame_layout),
+		"vkCreateDescriptorSetLayout(frame)") {
+		return false
+	}
 	push_range := vk.PushConstantRange{
 		stageFlags = {.VERTEX, .FRAGMENT},
 		offset = 0,
-		size = 80, // mat4 + int + padding, see Vk_Program.push
+		size = 128, // mvp + model_pos_yaw + material, see Vk_Program.push
 	}
+	set_layouts := [2]vk.DescriptorSetLayout{st.desc_layout, st.frame_layout}
 	pl_info := vk.PipelineLayoutCreateInfo{
 		sType = .PIPELINE_LAYOUT_CREATE_INFO,
-		setLayoutCount = 1,
-		pSetLayouts = &st.desc_layout,
+		setLayoutCount = 2,
+		pSetLayouts = &set_layouts[0],
 		pushConstantRangeCount = 1,
 		pPushConstantRanges = &push_range,
 	}
 	if !vk_check(vk.CreatePipelineLayout(st.device, &pl_info, nil, &st.pipeline_layout), "vkCreatePipelineLayout") {
 		return false
 	}
-	pool_size := vk.DescriptorPoolSize{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1024}
+	pool_sizes := [2]vk.DescriptorPoolSize{
+		{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1024},
+		{type = .UNIFORM_BUFFER, descriptorCount = 4},
+	}
 	pool_info := vk.DescriptorPoolCreateInfo{
 		sType = .DESCRIPTOR_POOL_CREATE_INFO,
 		flags = {.FREE_DESCRIPTOR_SET},
-		maxSets = 1024,
-		poolSizeCount = 1,
-		pPoolSizes = &pool_size,
+		maxSets = 1026,
+		poolSizeCount = 2,
+		pPoolSizes = &pool_sizes[0],
 	}
 	if !vk_check(vk.CreateDescriptorPool(st.device, &pool_info, nil, &st.desc_pool), "vkCreateDescriptorPool") {
 		return false
@@ -550,7 +612,130 @@ vk_create_descriptor_objects :: proc(st: ^Vk_State) -> bool {
 		addressModeU = .REPEAT, addressModeV = .REPEAT, addressModeW = .REPEAT,
 		maxLod = vk.LOD_CLAMP_NONE,
 	}
-	return vk_check(vk.CreateSampler(st.device, &sampler_info, nil, &st.sampler), "vkCreateSampler")
+	if !vk_check(vk.CreateSampler(st.device, &sampler_info, nil, &st.sampler), "vkCreateSampler") {
+		return false
+	}
+	shadow_sampler_info := vk.SamplerCreateInfo{
+		sType = .SAMPLER_CREATE_INFO,
+		magFilter = .LINEAR, minFilter = .LINEAR,
+		mipmapMode = .NEAREST,
+		addressModeU = .CLAMP_TO_BORDER, addressModeV = .CLAMP_TO_BORDER,
+		addressModeW = .CLAMP_TO_BORDER,
+		borderColor = .FLOAT_OPAQUE_WHITE, // depth 1 = lit outside the map
+		maxLod = 0,
+	}
+	if !vk_check(vk.CreateSampler(st.device, &shadow_sampler_info, nil, &st.shadow_sampler),
+		"vkCreateSampler(shadow)") {
+		return false
+	}
+	// Shadow render pass: depth only, left in SHADER_READ_ONLY for the
+	// main pass to sample in the same command buffer.
+	attachment := vk.AttachmentDescription{
+		format = .D32_SFLOAT, samples = {._1},
+		loadOp = .CLEAR, storeOp = .STORE,
+		stencilLoadOp = .DONT_CARE, stencilStoreOp = .DONT_CARE,
+		initialLayout = .UNDEFINED, finalLayout = .SHADER_READ_ONLY_OPTIMAL,
+	}
+	depth_ref := vk.AttachmentReference{attachment = 0, layout = .DEPTH_STENCIL_ATTACHMENT_OPTIMAL}
+	subpass := vk.SubpassDescription{
+		pipelineBindPoint = .GRAPHICS,
+		pDepthStencilAttachment = &depth_ref,
+	}
+	deps := [2]vk.SubpassDependency{
+		{ // previous frame's sampling -> this pass's depth writes
+			srcSubpass = vk.SUBPASS_EXTERNAL, dstSubpass = 0,
+			srcStageMask = {.FRAGMENT_SHADER},
+			dstStageMask = {.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
+			srcAccessMask = {.SHADER_READ},
+			dstAccessMask = {.DEPTH_STENCIL_ATTACHMENT_WRITE},
+		},
+		{ // depth writes -> main pass sampling
+			srcSubpass = 0, dstSubpass = vk.SUBPASS_EXTERNAL,
+			srcStageMask = {.LATE_FRAGMENT_TESTS},
+			dstStageMask = {.FRAGMENT_SHADER},
+			srcAccessMask = {.DEPTH_STENCIL_ATTACHMENT_WRITE},
+			dstAccessMask = {.SHADER_READ},
+		},
+	}
+	rp_info := vk.RenderPassCreateInfo{
+		sType = .RENDER_PASS_CREATE_INFO,
+		attachmentCount = 1,
+		pAttachments = &attachment,
+		subpassCount = 1,
+		pSubpasses = &subpass,
+		dependencyCount = 2,
+		pDependencies = &deps[0],
+	}
+	if !vk_check(vk.CreateRenderPass(st.device, &rp_info, nil, &st.shadow_render_pass),
+		"vkCreateRenderPass(shadow)") {
+		return false
+	}
+	// Per-slot frame UBOs (persistently mapped, host coherent) + sets.
+	// Binding 1 starts on the default 1x1 shadow map, created by the
+	// caller right after init (vk_finish_init) because texture creation
+	// needs the descriptor pool.
+	for slot in 0 ..< 2 {
+		zeros := make([]byte, size_of(Frame_Uniforms))
+		buf, mem, ok := vk_make_host_buffer(st, {.UNIFORM_BUFFER}, zeros)
+		delete(zeros)
+		if !ok { return false }
+		st.frame_ubo[slot] = buf
+		st.frame_ubo_mem[slot] = mem
+		ptr: rawptr
+		if !vk_check(vk.MapMemory(st.device, mem, 0,
+			vk.DeviceSize(size_of(Frame_Uniforms)), {}, &ptr), "vkMapMemory(frame ubo)") {
+			return false
+		}
+		st.frame_ubo_ptr[slot] = ptr
+		alloc := vk.DescriptorSetAllocateInfo{
+			sType = .DESCRIPTOR_SET_ALLOCATE_INFO,
+			descriptorPool = st.desc_pool,
+			descriptorSetCount = 1,
+			pSetLayouts = &st.frame_layout,
+		}
+		if !vk_check(vk.AllocateDescriptorSets(st.device, &alloc, &st.frame_set[slot]),
+			"vkAllocateDescriptorSets(frame)") {
+			return false
+		}
+		buf_info := vk.DescriptorBufferInfo{
+			buffer = buf, offset = 0, range = vk.DeviceSize(size_of(Frame_Uniforms)),
+		}
+		write := vk.WriteDescriptorSet{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = st.frame_set[slot],
+			dstBinding = 0,
+			descriptorCount = 1,
+			descriptorType = .UNIFORM_BUFFER,
+			pBufferInfo = &buf_info,
+		}
+		vk.UpdateDescriptorSets(st.device, 1, &write, 0, nil)
+	}
+	return true
+}
+
+// Bind a shadow texture view into both frame sets (binding 1). Only
+// called when the bound id changes; the caller guarantees the previous
+// frames using the old view have completed or the view outlives them
+// (session resources are destroyed after a device-idle backend switch,
+// and within a session the map never changes).
+@(private)
+vk_bind_shadow_view :: proc(st: ^Vk_State, view: vk.ImageView) {
+	for slot in 0 ..< 2 {
+		img_info := vk.DescriptorImageInfo{
+			sampler = st.shadow_sampler,
+			imageView = view,
+			imageLayout = .SHADER_READ_ONLY_OPTIMAL,
+		}
+		write := vk.WriteDescriptorSet{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = st.frame_set[slot],
+			dstBinding = 1,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &img_info,
+		}
+		vk.UpdateDescriptorSets(st.device, 1, &write, 0, nil)
+	}
 }
 
 // ------------------------------------------------------------- memory ----
@@ -859,13 +1044,73 @@ vk_destroy_texture :: proc(dev: ^Device, tex: ^Texture) {
 	}
 }
 
+// Depth texture for shadow mapping (sampled manually, no compare mode).
+// Layout ends in SHADER_READ_ONLY; the shadow render pass transitions
+// UNDEFINED -> attachment -> SHADER_READ_ONLY each frame.
+@(private)
+vk_create_shadow_map :: proc(dev: ^Device, size: int) -> Texture {
+	st := vk_state(dev)
+	if size <= 0 { return {} }
+	img, mem, view, ok := vk_make_image(st, size, size, .D32_SFLOAT,
+		{.DEPTH_STENCIL_ATTACHMENT, .SAMPLED}, {.DEPTH})
+	if !ok { return {} }
+	// Initial transition so the first sampling (before any shadow pass
+	// writes it) reads a defined layout.
+	transitioned := vk_one_time_submit(st, proc(st: ^Vk_State, cmd: vk.CommandBuffer, user: rawptr) {
+		img := (^vk.Image)(user)^
+		barrier := vk.ImageMemoryBarrier{
+			sType = .IMAGE_MEMORY_BARRIER,
+			srcAccessMask = {},
+			dstAccessMask = {.SHADER_READ},
+			oldLayout = .UNDEFINED,
+			newLayout = .SHADER_READ_ONLY_OPTIMAL,
+			srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+			dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+			image = img,
+			subresourceRange = {aspectMask = {.DEPTH}, levelCount = 1, layerCount = 1},
+		}
+		vk.CmdPipelineBarrier(cmd, {.TOP_OF_PIPE}, {.FRAGMENT_SHADER},
+			{}, 0, nil, 0, nil, 1, &barrier)
+	}, &img)
+	if !transitioned {
+		vk.DestroyImageView(st.device, view, nil)
+		vk.DestroyImage(st.device, img, nil)
+		vk.FreeMemory(st.device, mem, nil)
+		return {}
+	}
+	append(&st.textures, Vk_Texture{img = img, mem = mem, view = view, is_shadow = true})
+	return Texture{id = u32(len(st.textures) - 1), width = size, height = size}
+}
+
+@(private)
+vk_set_shadow_texture :: proc(dev: ^Device, tex: ^Texture) {
+	st := vk_state(dev)
+	id := tex != nil && tex.id != 0 ? tex.id : st.default_shadow
+	if id == st.shadow_bound_id || id == 0 { return }
+	if int(id) < len(st.textures) && st.textures[id].view != 0 {
+		vk_bind_shadow_view(st, st.textures[id].view)
+		st.shadow_bound_id = id
+	}
+}
+
+@(private)
+vk_set_frame_uniforms :: proc(dev: ^Device, fu: ^Frame_Uniforms) {
+	st := vk_state(dev)
+	st.frame_uniforms = fu^
+	st.frame_dirty = true
+}
+
 @(private)
 vk_create_program :: proc(dev: ^Device, vertex_src, fragment_src: string) -> (Program, bool) {
-	st := vk_state(dev)
-	// GLSL source is intentionally ignored; see file header. The embedded
-	// SPIR-V is the equivalent of the client's shader pair.
 	_ = vertex_src
 	_ = fragment_src
+	return vk_create_program_kind(dev, .Client)
+}
+
+@(private)
+vk_create_program_kind :: proc(dev: ^Device, kind: Program_Kind) -> (Program, bool) {
+	st := vk_state(dev)
+	// Embedded SPIR-V compiled from rhi/shaders/; see file header.
 	make_module :: proc(st: ^Vk_State, code: []u32) -> (vk.ShaderModule, bool) {
 		info := vk.ShaderModuleCreateInfo{
 			sType = .SHADER_MODULE_CREATE_INFO,
@@ -878,9 +1123,15 @@ vk_create_program :: proc(dev: ^Device, vertex_src, fragment_src: string) -> (Pr
 		}
 		return mod, true
 	}
-	vs, ok1 := make_module(st, vk_spirv_vs[:])
+	vs_code, fs_code: []u32
+	switch kind {
+	case .Client: vs_code, fs_code = vk_spirv_vs[:], vk_spirv_fs[:]
+	case .Sky: vs_code, fs_code = vk_spirv_sky_vs[:], vk_spirv_sky_fs[:]
+	case .Shadow_Depth: vs_code, fs_code = vk_spirv_shadow_vs[:], vk_spirv_shadow_fs[:]
+	}
+	vs, ok1 := make_module(st, vs_code)
 	if !ok1 { return {}, false }
-	fs, ok2 := make_module(st, vk_spirv_fs[:])
+	fs, ok2 := make_module(st, fs_code)
 	if !ok2 { vk.DestroyShaderModule(st.device, vs, nil); return {}, false }
 	prog := Vk_Program{vs = vs, fs = fs}
 	prog.push.mvp = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}
@@ -1150,6 +1401,8 @@ vk_set_viewport :: proc(dev: ^Device, w, h: int) {
 vk_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
 	st := vk_state(dev)
 	if st.frame_open { vk_flush_frame(dev) } // caller skipped end_frame
+	st.clear = {r, g, b, a}
+	st.pass_open = false
 	if st.surface != 0 {
 		vk_begin_frame_windowed(dev, r, g, b, a)
 		return
@@ -1168,8 +1421,9 @@ vk_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
 		return
 	}
 	st.frame_open = true
+	st.main_fb = st.framebuffer
+	st.main_w, st.main_h = st.target_w, st.target_h
 	vk_set_viewport(dev, st.width, st.height)
-	vk_begin_render_pass(st, st.framebuffer, st.target_w, st.target_h, r, g, b, a)
 }
 
 @(private)
@@ -1228,9 +1482,68 @@ vk_begin_frame_windowed :: proc(dev: ^Device, r, g, b, a: f32) {
 		return
 	}
 	st.frame_open = true
+	st.main_fb = st.swap_framebuffers[st.image_index]
+	st.main_w, st.main_h = st.swap_w, st.swap_h
 	vk_set_viewport(dev, st.swap_w, st.swap_h)
-	vk_begin_render_pass(st, st.swap_framebuffers[st.image_index],
-		st.swap_w, st.swap_h, r, g, b, a)
+}
+
+// Shadow pass: depth-only render pass into the shadow map. Must be
+// recorded between begin_frame and begin_main_pass.
+@(private)
+vk_begin_shadow_pass :: proc(dev: ^Device, shadow_tex: ^Texture) {
+	st := vk_state(dev)
+	if !st.frame_open || shadow_tex == nil || shadow_tex.id == 0 { return }
+	if int(shadow_tex.id) >= len(st.textures) { return }
+	tex := &st.textures[shadow_tex.id]
+	if st.shadow_fb == 0 || st.shadow_fb_tex != shadow_tex.id {
+		if st.shadow_fb != 0 { vk.DestroyFramebuffer(st.device, st.shadow_fb, nil) }
+		fb_info := vk.FramebufferCreateInfo{
+			sType = .FRAMEBUFFER_CREATE_INFO,
+			renderPass = st.shadow_render_pass,
+			attachmentCount = 1,
+			pAttachments = &tex.view,
+			width = u32(shadow_tex.width),
+			height = u32(shadow_tex.height),
+			layers = 1,
+		}
+		if !vk_check(vk.CreateFramebuffer(st.device, &fb_info, nil, &st.shadow_fb),
+			"vkCreateFramebuffer(shadow)") {
+			st.shadow_fb = 0
+			return
+		}
+		st.shadow_fb_tex = shadow_tex.id
+	}
+	viewport := vk.Viewport{x = 0, y = 0,
+		width = f32(shadow_tex.width), height = f32(shadow_tex.height),
+		minDepth = 0, maxDepth = 1}
+	vk.CmdSetViewport(st.cmd, 0, 1, &viewport)
+	scissor := vk.Rect2D{extent = {u32(shadow_tex.width), u32(shadow_tex.height)}}
+	vk.CmdSetScissor(st.cmd, 0, 1, &scissor)
+	clear := vk.ClearValue{depthStencil = {depth = 1, stencil = 0}}
+	rp_begin := vk.RenderPassBeginInfo{
+		sType = .RENDER_PASS_BEGIN_INFO,
+		renderPass = st.shadow_render_pass,
+		framebuffer = st.shadow_fb,
+		renderArea = {extent = {u32(shadow_tex.width), u32(shadow_tex.height)}},
+		clearValueCount = 1,
+		pClearValues = &clear,
+	}
+	vk.CmdBeginRenderPass(st.cmd, &rp_begin, .INLINE)
+	st.pass_open = true
+}
+
+@(private)
+vk_begin_main_pass :: proc(dev: ^Device) {
+	st := vk_state(dev)
+	if !st.frame_open { return }
+	if st.pass_open {
+		vk.CmdEndRenderPass(st.cmd)
+		st.pass_open = false
+	}
+	vk_set_viewport(dev, st.main_w, st.main_h)
+	vk_begin_render_pass(st, st.main_fb, st.main_w, st.main_h,
+		st.clear.r, st.clear.g, st.clear.b, st.clear.a)
+	st.pass_open = true
 }
 
 // end_frame: submit + present (windowed) or submit + wait (offscreen).
@@ -1242,7 +1555,10 @@ vk_flush_frame :: proc(dev: ^Device) {
 		if st.surface == 0 { vk_process_pending_destroys(st) }
 		return
 	}
-	vk.CmdEndRenderPass(st.cmd)
+	if st.pass_open {
+		vk.CmdEndRenderPass(st.cmd)
+		st.pass_open = false
+	}
 	vk_submit_and_present(st, nil)
 }
 
@@ -1325,7 +1641,12 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 		if i == 0 { continue }
 		if p.program_id == pipe.program.id && p.stride == pipe.stride &&
 		   p.depth_test == pipe.depth_test && p.blend == pipe.blend &&
-		   p.cull_back == pipe.cull_back && p.attr_count == attr_count {
+		   p.cull_back == pipe.cull_back && p.attr_count == attr_count &&
+		   p.depth_write_disable == pipe.depth_write_disable &&
+		   p.depth_lequal == pipe.depth_lequal &&
+		   p.no_color_write == pipe.no_color_write &&
+		   p.shadow_pass == pipe.shadow_pass &&
+		   p.depth_bias == pipe.depth_bias {
 			match := true
 			for j in 0 ..< attr_count {
 				if p.attrs[j] != pipe.attrs[j] { match = false; break }
@@ -1380,6 +1701,9 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 		// comparison in Phase 8.4).
 		frontFace = .COUNTER_CLOCKWISE,
 		lineWidth = 1,
+		depthBiasEnable = b32(pipe.depth_bias != 0),
+		depthBiasConstantFactor = pipe.depth_bias,
+		depthBiasSlopeFactor = pipe.depth_bias,
 	}
 	multisample := vk.PipelineMultisampleStateCreateInfo{
 		sType = .PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
@@ -1388,8 +1712,8 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 	depth_stencil := vk.PipelineDepthStencilStateCreateInfo{
 		sType = .PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
 		depthTestEnable = b32(pipe.depth_test),
-		depthWriteEnable = b32(pipe.depth_test),
-		depthCompareOp = .LESS,
+		depthWriteEnable = b32(pipe.depth_test && !pipe.depth_write_disable),
+		depthCompareOp = pipe.depth_lequal ? .LESS_OR_EQUAL : .LESS,
 	}
 	blend_attachment := vk.PipelineColorBlendAttachmentState{
 		blendEnable = b32(pipe.blend),
@@ -1399,12 +1723,13 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 		srcAlphaBlendFactor = .ONE,
 		dstAlphaBlendFactor = .ZERO,
 		alphaBlendOp = .ADD,
-		colorWriteMask = {.R, .G, .B, .A},
+		colorWriteMask = pipe.no_color_write ? {} : {.R, .G, .B, .A},
 	}
+	// Shadow render pass has no color attachments.
 	blend_state := vk.PipelineColorBlendStateCreateInfo{
 		sType = .PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-		attachmentCount = 1,
-		pAttachments = &blend_attachment,
+		attachmentCount = pipe.shadow_pass ? 0 : 1,
+		pAttachments = pipe.shadow_pass ? nil : &blend_attachment,
 	}
 	dynamic_states := [2]vk.DynamicState{.VIEWPORT, .SCISSOR}
 	dynamic_state := vk.PipelineDynamicStateCreateInfo{
@@ -1425,7 +1750,7 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 		pColorBlendState = &blend_state,
 		pDynamicState = &dynamic_state,
 		layout = st.pipeline_layout,
-		renderPass = st.render_pass,
+		renderPass = pipe.shadow_pass ? st.shadow_render_pass : st.render_pass,
 		subpass = 0,
 	}
 	pipe_handle: vk.Pipeline
@@ -1439,6 +1764,11 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 		depth_test = pipe.depth_test,
 		blend = pipe.blend,
 		cull_back = pipe.cull_back,
+		depth_write_disable = pipe.depth_write_disable,
+		depth_lequal = pipe.depth_lequal,
+		no_color_write = pipe.no_color_write,
+		shadow_pass = pipe.shadow_pass,
+		depth_bias = pipe.depth_bias,
 		attr_count = attr_count,
 	}
 	for j in 0 ..< attr_count { entry.attrs[j] = pipe.attrs[j] }
@@ -1464,9 +1794,19 @@ vk_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index
 		set := st.textures[tex_id].set
 		vk.CmdBindDescriptorSets(st.cmd, .GRAPHICS, st.pipeline_layout, 0, 1, &set, 0, nil)
 	}
+	// Frame set (lighting UBO + shadow map) for this frame slot; the
+	// slot's fence was waited in begin_frame, so rewriting its UBO is
+	// safe. Offscreen mode always uses slot 0.
+	if st.frame_dirty {
+		mem_pkg.copy(st.frame_ubo_ptr[st.frame_index], &st.frame_uniforms,
+			size_of(Frame_Uniforms))
+		st.frame_dirty = false
+	}
+	frame_set := st.frame_set[st.frame_index]
+	vk.CmdBindDescriptorSets(st.cmd, .GRAPHICS, st.pipeline_layout, 1, 1, &frame_set, 0, nil)
 	if int(pipe.program.id) < len(st.programs) {
 		push := st.programs[pipe.program.id].push
-		vk.CmdPushConstants(st.cmd, st.pipeline_layout, {.VERTEX, .FRAGMENT}, 0, 80, &push)
+		vk.CmdPushConstants(st.cmd, st.pipeline_layout, {.VERTEX, .FRAGMENT}, 0, 128, &push)
 	}
 	offset: vk.DeviceSize = 0
 	vk.CmdBindVertexBuffers(st.cmd, 0, 1, &vb, &offset)
@@ -1479,7 +1819,7 @@ vk_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index
 }
 
 // -------------------------------------------------------------- uniforms ----
-// Only u_mvp / u_use_tex exist in the embedded shaders; the rest are no-ops
+// Per-draw names map into push constants; frame state goes via UBO.
 // (the GL backend would also no-op unknown names via location -1).
 
 @(private)
@@ -1497,16 +1837,29 @@ vk_uniform_mat4 :: proc(dev: ^Device, prog: Program, name: cstring, m: ^[16]f32)
 
 @(private)
 vk_uniform_i32 :: proc(dev: ^Device, prog: Program, name: cstring, v: i32) {
+	// Legacy flag names map into the packed flags float.
 	p := vk_program(dev, prog)
 	if p == nil { return }
+	flags := int(p.push.mat_emis_flags.w + 0.5)
 	switch string(name) {
-	case "u_use_tex": p.push.use_tex = v
-	case "u_alpha_test": p.push.alpha_test = v
+	case "u_use_tex": flags = v != 0 ? flags | 1 : flags &~ 1
+	case "u_alpha_test": flags = v != 0 ? flags | 2 : flags &~ 2
+	case "u_lit": flags = v != 0 ? flags | 4 : flags &~ 4
 	}
+	p.push.mat_emis_flags.w = f32(flags)
 }
 
 @(private)
-vk_uniform_vec4 :: proc(dev: ^Device, prog: Program, name: cstring, v: [4]f32) {}
+vk_uniform_vec4 :: proc(dev: ^Device, prog: Program, name: cstring, v: [4]f32) {
+	p := vk_program(dev, prog)
+	if p == nil { return }
+	switch string(name) {
+	case "u_model_pos_yaw": p.push.model_pos_yaw = v
+	case "u_mat_amb": p.push.mat_amb = v
+	case "u_mat_emis_flags": p.push.mat_emis_flags = v
+	case "u_mat_spec": p.push.mat_spec = v
+	}
+}
 @(private)
 vk_uniform_vec3 :: proc(dev: ^Device, prog: Program, name: cstring, v: [3]f32) {}
 @(private)
@@ -1540,7 +1893,10 @@ vk_capture_windowed :: proc(dev: ^Device) -> (pixels: []u8, w, h: int, ok: bool)
 		vk.DestroyBuffer(st.device, staging, nil)
 		vk.FreeMemory(st.device, staging_mem, nil)
 	}
-	vk.CmdEndRenderPass(st.cmd)
+	if st.pass_open {
+		vk.CmdEndRenderPass(st.cmd)
+		st.pass_open = false
+	}
 	img := st.swap_images[st.image_index]
 	barrier := vk.ImageMemoryBarrier{
 		sType = .IMAGE_MEMORY_BARRIER,
@@ -1679,12 +2035,23 @@ vk_shutdown_state :: proc(st: ^Vk_State) {
 		if st.depth_view != 0 { vk.DestroyImageView(st.device, st.depth_view, nil) }
 		if st.depth_img != 0 { vk.DestroyImage(st.device, st.depth_img, nil) }
 		if st.depth_mem != 0 { vk.FreeMemory(st.device, st.depth_mem, nil) }
+		if st.shadow_fb != 0 { vk.DestroyFramebuffer(st.device, st.shadow_fb, nil) }
+		for slot in 0 ..< 2 {
+			if st.frame_ubo_ptr[slot] != nil {
+				vk.UnmapMemory(st.device, st.frame_ubo_mem[slot])
+			}
+			if st.frame_ubo[slot] != 0 { vk.DestroyBuffer(st.device, st.frame_ubo[slot], nil) }
+			if st.frame_ubo_mem[slot] != 0 { vk.FreeMemory(st.device, st.frame_ubo_mem[slot], nil) }
+		}
 		if st.sampler != 0 { vk.DestroySampler(st.device, st.sampler, nil) }
+		if st.shadow_sampler != 0 { vk.DestroySampler(st.device, st.shadow_sampler, nil) }
 		if st.desc_pool != 0 { vk.DestroyDescriptorPool(st.device, st.desc_pool, nil) }
 		if st.pipeline_layout != 0 { vk.DestroyPipelineLayout(st.device, st.pipeline_layout, nil) }
 		if st.desc_layout != 0 { vk.DestroyDescriptorSetLayout(st.device, st.desc_layout, nil) }
+		if st.frame_layout != 0 { vk.DestroyDescriptorSetLayout(st.device, st.frame_layout, nil) }
 		vk_destroy_swapchain(st)
 		if st.render_pass != 0 { vk.DestroyRenderPass(st.device, st.render_pass, nil) }
+		if st.shadow_render_pass != 0 { vk.DestroyRenderPass(st.device, st.shadow_render_pass, nil) }
 		for frame in st.frames {
 			if frame.fence != 0 { vk.DestroyFence(st.device, frame.fence, nil) }
 			if frame.image_available != 0 {
