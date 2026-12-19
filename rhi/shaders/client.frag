@@ -17,6 +17,7 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 u_cam_pos;
 	vec4 u_sky_horizon;
 	vec4 u_sky_zenith;
+	vec4 u_grade;
 } frame;
 layout(set = 1, binding = 1) uniform sampler2D u_shadow;
 layout(push_constant) uniform Push {
@@ -27,6 +28,14 @@ layout(push_constant) uniform Push {
 	vec4 u_mat_spec;
 } push;
 layout(location = 0) out vec4 frag;
+
+vec3 apply_grade(vec3 c) {
+	if (frame.u_grade.x < 0.5) return c;
+	c *= max(frame.u_grade.y, 0.01);
+	c *= vec3(1.0 + 0.08 * frame.u_grade.z, 1.0, 1.0 - 0.08 * frame.u_grade.z);
+	c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+	return c;
+}
 
 float shadow_factor(vec3 world_pos, vec3 n) {
 	if (frame.u_sun_dir.w < 0.5) return 1.0;
@@ -82,8 +91,11 @@ void main() {
 			float dist = length(frame.u_cam_pos.xyz - v_world_pos);
 			float f = clamp((dist - frame.u_fog_params.x) /
 				max(frame.u_fog_params.y - frame.u_fog_params.x, 1.0), 0.0, 1.0);
+			float hf = exp(-max(v_world_pos.z - frame.u_cam_pos.z, 0.0) / 40.0);
+			f = clamp(f * (1.0 + frame.u_grade.w * hf), 0.0, 1.0);
 			c = mix(c, frame.u_fog_color.rgb, f);
 		}
 	}
+	if (lit_mode) c = apply_grade(c);
 	frag = vec4(c, a);
 }

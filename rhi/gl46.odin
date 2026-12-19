@@ -27,7 +27,7 @@ Gl_State :: struct {
 	in_shadow_pass: bool,
 	// Frame-uniform locations cached per program (GetUniformLocation
 	// per draw is measurable on software GL).
-	loc_cache: [16]struct { prog: u32, locs: [9]i32 },
+	loc_cache: [16]struct { prog: u32, locs: [10]i32 },
 	loc_cache_n: int,
 	// Phase 11 state cache: avoid redundant GL calls per draw.
 	uloc_cache: [64]struct { prog: u32, name: cstring, loc: i32 },
@@ -43,6 +43,7 @@ Gl_State :: struct {
 	// VAO cache keyed by (vbuf, ibuf); attribs are uniform across the
 	// client pipelines (same layout), stride stored for safety.
 	vao_cache: [dynamic]struct { vbuf, ibuf, vao: u32, stride: int },
+	aniso: f32, // Phase 13 diffuse anisotropy (0/1 = off)
 }
 
 init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
@@ -72,6 +73,7 @@ init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
 	dev.draw_range = gl_draw_range
 	dev.set_frame_uniforms = gl_set_frame_uniforms
 	dev.set_shadow_texture = gl_set_shadow_texture
+	dev.set_anisotropy = gl_set_anisotropy
 	dev.set_uniform_mat4 = gl_uniform_mat4
 	dev.set_uniform_vec4 = gl_uniform_vec4
 	dev.set_uniform_vec3 = gl_uniform_vec3
@@ -155,6 +157,11 @@ gl_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
+	if st := gl_state(dev); st.aniso > 1 {
+		max_aniso: f32 = 1
+		gl.GetFloatv(gl.MAX_TEXTURE_MAX_ANISOTROPY, &max_aniso)
+		gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_ANISOTROPY, min(st.aniso, max_aniso))
+	}
 	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, i32(w), i32(h), 0, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(pixels))
 	gl.GenerateMipmap(gl.TEXTURE_2D)
 	gl.BindTexture(gl.TEXTURE_2D, 0)
@@ -370,14 +377,19 @@ gl_set_shadow_texture :: proc(dev: ^Device, tex: ^Texture) {
 	st.shadow_tex_id = tex != nil ? tex.id : 0
 }
 
+@(private)
+gl_set_anisotropy :: proc(dev: ^Device, level: f32) {
+	gl_state(dev).aniso = level
+}
+
 // Apply the frame block to the currently bound program (unknown uniform
 // names resolve to -1 and are skipped, e.g. sky/shadow programs).
 @(private)
 gl_apply_frame_uniforms :: proc(st: ^Gl_State, prog: u32) {
 	f := &st.frame
-	names := [9]cstring{"u_light_vp", "u_sun_dir", "u_sun_color", "u_ambient",
-		"u_fog_color", "u_fog_params", "u_cam_pos", "u_sky_horizon", "u_sky_zenith"}
-	locs: ^[9]i32
+	names := [10]cstring{"u_light_vp", "u_sun_dir", "u_sun_color", "u_ambient",
+		"u_fog_color", "u_fog_params", "u_cam_pos", "u_sky_horizon", "u_sky_zenith", "u_grade"}
+	locs: ^[10]i32
 	for i in 0 ..< st.loc_cache_n {
 		if st.loc_cache[i].prog == prog { locs = &st.loc_cache[i].locs; break }
 	}
@@ -390,8 +402,8 @@ gl_apply_frame_uniforms :: proc(st: ^Gl_State, prog: u32) {
 		locs = &entry.locs
 	}
 	if locs[0] >= 0 { gl.UniformMatrix4fv(locs[0], 1, false, &f.light_vp[0]) }
-	vecs := [8][4]f32{f.sun_dir, f.sun_color, f.ambient, f.fog_color,
-		f.fog_params, f.cam_pos, f.sky_horizon, f.sky_zenith}
+	vecs := [9][4]f32{f.sun_dir, f.sun_color, f.ambient, f.fog_color,
+		f.fog_params, f.cam_pos, f.sky_horizon, f.sky_zenith, f.grade}
 	for v, i in vecs {
 		if locs[i + 1] >= 0 { gl.Uniform4f(locs[i + 1], v.x, v.y, v.z, v.w) }
 	}

@@ -36,7 +36,7 @@ RENDERER_ATTRS := [4]rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}, {3, 3, 3
 // (no display-mode switch), w/h are restored on leaving fullscreen.
 // On failure returns ok=false and leaves nothing allocated (caller may
 // fall back to GL).
-create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = false) -> (rend: Renderer, ok: bool) {
+create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = false, aniso: f32 = 8, msaa: int = 0) -> (rend: Renderer, ok: bool) {
 	rend.backend = backend
 	flags := sdl.WINDOW_RESIZABLE
 	if fullscreen { flags += sdl.WINDOW_FULLSCREEN }
@@ -52,8 +52,21 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = fals
 			i32(transmute(u32)sdl.GL_CONTEXT_PROFILE_CORE))
 		sdl.GL_SetAttribute(sdl.GLAttr.DOUBLEBUFFER, 1)
 		sdl.GL_SetAttribute(sdl.GLAttr.DEPTH_SIZE, 24)
+		if msaa > 1 {
+			sdl.GL_SetAttribute(sdl.GLAttr.MULTISAMPLEBUFFERS, 1)
+			sdl.GL_SetAttribute(sdl.GLAttr.MULTISAMPLESAMPLES, i32(msaa))
+		}
 	}
 	rend.window = sdl.CreateWindow("TORCS-Odin", i32(w), i32(h), flags)
+	if rend.window == nil && backend == .OpenGL46 && msaa > 1 {
+		// Some drivers/GLX configs have no multisample visual
+		// (llvmpipe Xvfb): retry without MSAA instead of failing.
+		fmt.eprintf("[client] MSAA %dx window failed (%s), retrying without MSAA\n",
+			msaa, sdl.GetError())
+		sdl.GL_SetAttribute(sdl.GLAttr.MULTISAMPLEBUFFERS, 0)
+		sdl.GL_SetAttribute(sdl.GLAttr.MULTISAMPLESAMPLES, 0)
+		rend.window = sdl.CreateWindow("TORCS-Odin", i32(w), i32(h), flags)
+	}
 	if rend.window == nil {
 		fmt.eprintf("[client] CreateWindow (%s) failed: %s\n",
 			rhi.backend_name(backend), sdl.GetError())
@@ -82,6 +95,7 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = fals
 			sdl.GL_SwapWindow((^sdl.Window)(user))
 		}, rawptr(rend.window))
 		fmt.printf("[client] backend gl, GL version: %s\n", rhi.gl_version_string())
+		if msaa > 1 { fmt.printf("[client] msaa %dx (gl default framebuffer)\n", msaa) }
 	case .Vulkan:
 		ext_count: u32
 		exts := sdl.Vulkan_GetInstanceExtensions(&ext_count)
@@ -132,6 +146,7 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = fals
 	}
 	rend.sky_prog = sky_prog
 	rend.shadow_prog = shadow_prog
+	if rend.dev.set_anisotropy != nil { rend.dev.set_anisotropy(&rend.dev, aniso) }
 	attrs := RENDERER_ATTRS[:]
 	rend.pipe = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
 		depth_test = true}

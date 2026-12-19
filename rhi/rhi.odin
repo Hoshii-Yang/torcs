@@ -83,7 +83,7 @@ Pipeline :: struct {
 	vao: u32,
 }
 
-// Per-frame lighting block, std140 layout (mat4 + vec4s, 192 bytes).
+// Per-frame lighting block, std140 layout (mat4 + vec4s, 208 bytes).
 // sun_dir.xyz points TOWARD the sun; w = shadow sampling enabled.
 // sun_color.rgb is the diffuse light colour, w = shadow strength 0..1.
 // ambient.rgb ambient light, w = fog enabled. fog_params =
@@ -98,6 +98,9 @@ Frame_Uniforms :: struct {
 	cam_pos:     [4]f32,
 	sky_horizon: [4]f32,
 	sky_zenith:  [4]f32,
+	// Phase 13 colour grade: x tonemap on, y exposure, z temperature
+	// (-1 cool..1 warm), w height-fog density (0 = distance fog only).
+	grade:       [4]f32,
 }
 
 Device :: struct {
@@ -131,6 +134,9 @@ Device :: struct {
 	draw_range: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_offset, index_count: int, tex: ^Texture),
 	set_frame_uniforms: proc(dev: ^Device, fu: ^Frame_Uniforms),
 	set_shadow_texture: proc(dev: ^Device, tex: ^Texture),
+	// Phase 13: anisotropic filtering level for diffuse textures
+	// (1 = off). Call before creating textures; clamped to device max.
+	set_anisotropy: proc(dev: ^Device, level: f32),
 	set_uniform_mat4: proc(dev: ^Device, prog: Program, name: cstring, m: ^[16]f32),
 	set_uniform_vec4: proc(dev: ^Device, prog: Program, name: cstring, v: [4]f32),
 	set_uniform_vec3: proc(dev: ^Device, prog: Program, name: cstring, v: [3]f32),

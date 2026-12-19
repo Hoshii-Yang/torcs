@@ -22,6 +22,13 @@ Lighting :: struct {
 	fog_start:    f32,
 	fog_end:      f32,
 	shadow_strength: f32,
+	// Phase 13 colour grade / fog:
+	tonemap:      bool,
+	exposure:     f32,
+	temperature:  f32, // -1 cool .. 1 warm
+	height_fog:   f32, // 0 = distance fog only
+	aniso:        f32, // diffuse anisotropy level (1 = off)
+	msaa:         int, // Phase 13 MSAA samples (0/1 = off)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -36,6 +43,12 @@ lighting_defaults :: proc() -> Lighting {
 		fog_start = 350,
 		fog_end = 2600,
 		shadow_strength = 0.75,
+		tonemap = true,
+		exposure = 0.95,
+		temperature = 0.15,
+		height_fog = 0.35,
+		aniso = 8,
+		msaa = 4,
 	}
 }
 
@@ -156,6 +169,7 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	fu.cam_pos = {cam_pos.x, cam_pos.y, cam_pos.z, 1}
 	fu.sky_horizon = {l.sky_horizon.x, l.sky_horizon.y, l.sky_horizon.z, 1}
 	fu.sky_zenith = {l.sky_zenith.x, l.sky_zenith.y, l.sky_zenith.z, 1}
+	fu.grade = {l.tonemap ? 1 : 0, l.exposure, l.temperature, l.height_fog}
 	return fu
 }
 

@@ -434,11 +434,11 @@ switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	old := rend.backend
 	session_destroy(&rend.dev, sess)
 	destroy_renderer(rend)
-	new_rend, ok := create_renderer(target, win_w, win_h, fullscreen)
+	new_rend, ok := create_renderer(target, win_w, win_h, fullscreen, lighting.aniso, lighting.msaa)
 	if !ok {
 		fmt.eprintf("[client] switch to %s failed, restoring %s\n",
 			rhi.backend_name(target), rhi.backend_name(old))
-		new_rend, ok = create_renderer(old, win_w, win_h, fullscreen)
+		new_rend, ok = create_renderer(old, win_w, win_h, fullscreen, lighting.aniso, lighting.msaa)
 		if !ok { return false }
 	}
 	rend^ = new_rend
@@ -572,6 +572,7 @@ main :: proc() {
 				switch args[i+1] {
 				case "off": lighting.shadow_size = 0
 				case "low": lighting.shadow_size = 1024
+				case "medium": lighting.shadow_size = 1536
 				case "high", "on": lighting.shadow_size = 2048
 				}
 				i += 1
@@ -586,6 +587,36 @@ main :: proc() {
 				}
 				i += 1
 			}
+		case "--aniso":
+			if i + 1 < len(args) {
+				switch args[i+1] {
+				case "off": lighting.aniso = 1
+				case "4": lighting.aniso = 4
+				case "8": lighting.aniso = 8
+				case "16": lighting.aniso = 16
+				case: fmt.eprintf("[client] unknown --aniso %q (off|4|8|16)\n", args[i+1])
+				}
+				i += 1
+			}
+		case "--msaa":
+			if i + 1 < len(args) {
+				switch args[i+1] {
+				case "off": lighting.msaa = 0
+				case "2": lighting.msaa = 2
+				case "4": lighting.msaa = 4
+				case "8": lighting.msaa = 8
+				case: fmt.eprintf("[client] unknown --msaa %q (off|2|4|8)\n", args[i+1])
+				}
+				i += 1
+			}
+		case "--tonemap":
+			if i + 1 < len(args) { lighting.tonemap = args[i+1] != "off"; i += 1 }
+		case "--exposure":
+			if i + 1 < len(args) { lighting.exposure, _ = strconv.parse_f32(args[i+1]); i += 1 }
+		case "--temperature":
+			if i + 1 < len(args) { lighting.temperature, _ = strconv.parse_f32(args[i+1]); i += 1 }
+		case "--height-fog":
+			if i + 1 < len(args) { lighting.height_fog, _ = strconv.parse_f32(args[i+1]); i += 1 }
 		case "--time":
 			if i + 1 < len(args) { lighting.preset = args[i+1]; i += 1 }
 		case "--scene":
@@ -633,12 +664,12 @@ main :: proc() {
 	defer sdl.Quit()
 
 	windowed_w, windowed_h := win_w, win_h
-	rend, rend_ok := create_renderer(backend, win_w, win_h, fullscreen)
+	rend, rend_ok := create_renderer(backend, win_w, win_h, fullscreen, lighting.aniso, lighting.msaa)
 	if !rend_ok && backend != .OpenGL46 {
 		fmt.eprintf("[client] backend %s unavailable, falling back to gl\n",
 			rhi.backend_name(backend))
 		backend = .OpenGL46
-		rend, rend_ok = create_renderer(backend, win_w, win_h, fullscreen)
+		rend, rend_ok = create_renderer(backend, win_w, win_h, fullscreen, lighting.aniso, lighting.msaa)
 	}
 	if !rend_ok { os.exit(1) }
 

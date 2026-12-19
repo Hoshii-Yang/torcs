@@ -20,6 +20,17 @@ uniform vec4 u_fog_params;     // start, end, shadow texel size, depth bias
 uniform vec4 u_cam_pos;
 out vec4 frag;
 
+// Phase 13 colour grade: ACES filmic approximation (Narkowicz) +
+// exposure + temperature tint. u_grade = (on, exposure, temp, height fog).
+uniform vec4 u_grade;
+vec3 apply_grade(vec3 c) {
+	if (u_grade.x < 0.5) return c;
+	c *= max(u_grade.y, 0.01);
+	c *= vec3(1.0 + 0.08 * u_grade.z, 1.0, 1.0 - 0.08 * u_grade.z);
+	c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+	return c;
+}
+
 float shadow_factor(vec3 world_pos, vec3 n) {
 	if (u_sun_dir.w < 0.5) return 1.0;
 	vec4 lp = u_light_vp * vec4(world_pos + n * 0.05, 1.0);
@@ -74,8 +85,13 @@ void main() {
 			float dist = length(u_cam_pos.xyz - v_world_pos);
 			float f = clamp((dist - u_fog_params.x) /
 				max(u_fog_params.y - u_fog_params.x, 1.0), 0.0, 1.0);
+			// Height fog: denser near/below camera height, thins above.
+			float hf = exp(-max(v_world_pos.z - u_cam_pos.z, 0.0) / 40.0);
+			f = clamp(f * (1.0 + u_grade.w * hf), 0.0, 1.0);
 			c = mix(c, u_fog_color.rgb, f);
 		}
 	}
+	// HUD/menu (unlit) skip the grade to stay readable/exact.
+	if (lit_mode) c = apply_grade(c);
 	frag = vec4(c, a);
 }

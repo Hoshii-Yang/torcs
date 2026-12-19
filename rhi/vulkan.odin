@@ -166,6 +166,9 @@ Vk_State :: struct {
 	pipeline_layout: vk.PipelineLayout,
 	desc_pool:       vk.DescriptorPool,
 	sampler:         vk.Sampler,
+	aniso_max:       f32, // Phase 13 device limit (0 = unsupported)
+	aniso_level:     f32, // requested level, applied at sampler creation
+	retired_samplers: [dynamic]vk.Sampler, // replaced by set_anisotropy
 	shadow_sampler:  vk.Sampler, // clamp-to-border, border depth 1
 	white_tex:       u32, // 1x1 white, bound when draw tex is nil
 	// per-frame-slot lighting UBO + descriptor set (set 1)
@@ -269,10 +272,21 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil) -> bool {
 		pQueuePriorities = &prio,
 	}
 	swapchain_ext := [?]cstring{"VK_KHR_swapchain"}
+	// Phase 13: enable sampler anisotropy when the device offers it.
+	feats: vk.PhysicalDeviceFeatures
+	vk.GetPhysicalDeviceFeatures(st.phys, ([^]vk.PhysicalDeviceFeatures)(&feats))
+	props: vk.PhysicalDeviceProperties
+	vk.GetPhysicalDeviceProperties(st.phys, ([^]vk.PhysicalDeviceProperties)(&props))
+	if feats.samplerAnisotropy {
+		st.aniso_max = props.limits.maxSamplerAnisotropy
+	} else {
+		feats = {}
+	}
 	dci := vk.DeviceCreateInfo{
 		sType = .DEVICE_CREATE_INFO,
 		queueCreateInfoCount = 1,
 		pQueueCreateInfos = &qci,
+		pEnabledFeatures = &feats,
 	}
 	if st.surface != 0 {
 		dci.enabledExtensionCount = 1
@@ -315,6 +329,7 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil) -> bool {
 	dev.end_frame = vk_flush_frame
 	dev.set_frame_uniforms = vk_set_frame_uniforms
 	dev.set_shadow_texture = vk_set_shadow_texture
+	dev.set_anisotropy = vk_set_anisotropy
 	dev.shutdown = vk_shutdown
 	dev.capture = vk_readback
 	dev.set_viewport = vk_set_viewport
@@ -612,6 +627,8 @@ vk_create_descriptor_objects :: proc(st: ^Vk_State) -> bool {
 		mipmapMode = .LINEAR,
 		addressModeU = .REPEAT, addressModeV = .REPEAT, addressModeW = .REPEAT,
 		maxLod = vk.LOD_CLAMP_NONE,
+		anisotropyEnable = st.aniso_level > 1 && st.aniso_max > 1,
+		maxAnisotropy = min(max(st.aniso_level, 1), max(st.aniso_max, 1)),
 	}
 	if !vk_check(vk.CreateSampler(st.device, &sampler_info, nil, &st.sampler), "vkCreateSampler") {
 		return false
@@ -1081,6 +1098,29 @@ vk_create_shadow_map :: proc(dev: ^Device, size: int) -> Texture {
 	}
 	append(&st.textures, Vk_Texture{img = img, mem = mem, view = view, is_shadow = true})
 	return Texture{id = u32(len(st.textures) - 1), width = size, height = size}
+}
+
+// Phase 13: recreate the diffuse sampler with anisotropy. Existing
+// texture descriptors keep the retired sampler (kept alive until
+// shutdown); call before loading session textures for full effect.
+@(private)
+vk_set_anisotropy :: proc(dev: ^Device, level: f32) {
+	st := vk_state(dev)
+	st.aniso_level = level
+	info := vk.SamplerCreateInfo{
+		sType = .SAMPLER_CREATE_INFO,
+		magFilter = .LINEAR, minFilter = .LINEAR,
+		mipmapMode = .LINEAR,
+		addressModeU = .REPEAT, addressModeV = .REPEAT, addressModeW = .REPEAT,
+		maxLod = vk.LOD_CLAMP_NONE,
+		anisotropyEnable = level > 1 && st.aniso_max > 1,
+		maxAnisotropy = min(max(level, 1), max(st.aniso_max, 1)),
+	}
+	new_sampler: vk.Sampler
+	if vk_check(vk.CreateSampler(st.device, &info, nil, &new_sampler), "vkCreateSampler(aniso)") {
+		append(&st.retired_samplers, st.sampler)
+		st.sampler = new_sampler
+	}
 }
 
 @(private)
@@ -2050,6 +2090,8 @@ vk_shutdown_state :: proc(st: ^Vk_State) {
 			if st.frame_ubo_mem[slot] != 0 { vk.FreeMemory(st.device, st.frame_ubo_mem[slot], nil) }
 		}
 		if st.sampler != 0 { vk.DestroySampler(st.device, st.sampler, nil) }
+		for s in st.retired_samplers { if s != 0 { vk.DestroySampler(st.device, s, nil) } }
+		delete(st.retired_samplers)
 		if st.shadow_sampler != 0 { vk.DestroySampler(st.device, st.shadow_sampler, nil) }
 		if st.desc_pool != 0 { vk.DestroyDescriptorPool(st.device, st.desc_pool, nil) }
 		if st.pipeline_layout != 0 { vk.DestroyPipelineLayout(st.device, st.pipeline_layout, nil) }

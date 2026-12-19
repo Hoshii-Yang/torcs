@@ -95,7 +95,7 @@ D3D_State :: struct {
 	sampler:        ^d3d11.ISamplerState,
 	shadow_sampler: ^d3d11.ISamplerState,
 	cbuffer:        ^d3d11.IBuffer, // dynamic 128B push, VS/PS b0
-	frame_cbuffer:  ^d3d11.IBuffer, // dynamic 192B Frame_Uniforms, VS/PS b1
+	frame_cbuffer:  ^d3d11.IBuffer, // dynamic 208B Frame_Uniforms, VS/PS b1
 	frame_uniforms: Frame_Uniforms,
 	frame_dirty:    bool,
 	shadow_tex_id:  u32,
@@ -154,6 +154,7 @@ cbuffer Frame : register(b1) {
 	float4 u_cam_pos;
 	float4 u_sky_horizon;
 	float4 u_sky_zenith;
+	float4 u_grade;
 };
 Texture2D u_tex : register(t0);
 SamplerState u_samp : register(s0);
@@ -249,7 +250,14 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		float dist = length(u_cam_pos.xyz - i.world);
 		float f = clamp((dist - u_fog_params.x) /
 			max(u_fog_params.y - u_fog_params.x, 1.0), 0.0, 1.0);
+		float hf = exp(-max(i.world.z - u_cam_pos.z, 0.0) / 40.0);
+		f = clamp(f * (1.0 + u_grade.w * hf), 0.0, 1.0);
 		c = lerp(c, u_fog_color.xyz, f);
+	}
+	if (lit && u_grade.x > 0.5) {
+		c *= max(u_grade.y, 0.01);
+		c *= float3(1.0 + 0.08 * u_grade.z, 1.0, 1.0 - 0.08 * u_grade.z);
+		c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
 	}
 	return float4(c, texel.a);
 }
@@ -275,7 +283,13 @@ float4 ps_sky(SkyOut i) : SV_Target {
 	}
 	float h = clamp(normalize(i.dir).z, 0.0, 1.0);
 	float t = pow(h, 0.55);
-	return float4(lerp(u_sky_horizon.xyz, u_sky_zenith.xyz, t), 1.0);
+	float3 c = lerp(u_sky_horizon.xyz, u_sky_zenith.xyz, t);
+	if (u_grade.x > 0.5) {
+		c *= max(u_grade.y, 0.01);
+		c *= float3(1.0 + 0.08 * u_grade.z, 1.0, 1.0 - 0.08 * u_grade.z);
+		c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+	}
+	return float4(c, 1.0);
 }
 
 // Shadow depth pass: alpha-test discard only.
@@ -351,7 +365,7 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 		d3d_shutdown_state(st); return false
 	}
 	frame_cb_desc := d3d11.BUFFER_DESC{
-		ByteWidth = 192,
+		ByteWidth = 208,
 		Usage = .DYNAMIC,
 		BindFlags = {.CONSTANT_BUFFER},
 		CPUAccessFlags = {.WRITE},
@@ -380,6 +394,7 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 	dev.begin_main_pass = d3d_begin_main_pass
 	dev.set_frame_uniforms = d3d_set_frame_uniforms
 	dev.set_shadow_texture = d3d_set_shadow_texture
+	dev.set_anisotropy = d3d_set_anisotropy
 	dev.end_frame = d3d_end_frame
 	dev.shutdown = d3d11_shutdown
 	dev.capture = d3d11_readback
@@ -692,6 +707,23 @@ d3d_set_frame_uniforms :: proc(dev: ^Device, fu: ^Frame_Uniforms) {
 	st := d3d_state(dev)
 	st.frame_uniforms = fu^
 	st.frame_dirty = true
+}
+
+// Phase 13: recreate diffuse sampler with anisotropy (bound per draw).
+@(private)
+d3d_set_anisotropy :: proc(dev: ^Device, level: f32) {
+	st := d3d_state(dev)
+	desc := d3d11.SAMPLER_DESC{
+		Filter = level > 1 ? .ANISOTROPIC : .MIN_MAG_MIP_LINEAR,
+		AddressU = .WRAP, AddressV = .WRAP, AddressW = .WRAP,
+		MaxAnisotropy = u32(clamp(level, 1, 16)),
+		MaxLOD = 3.4028235e38,
+	}
+	new_sampler: ^d3d11.ISamplerState
+	if d3d_check(st.device.CreateSamplerState(st.device, &desc, &new_sampler), "CreateSamplerState(aniso)") {
+		if st.sampler != nil { st.sampler.Release(st.sampler) }
+		st.sampler = new_sampler
+	}
 }
 
 @(private)
