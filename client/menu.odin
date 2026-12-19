@@ -966,9 +966,9 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 				hud_text_bold(&m.verts, &m.indices, item, x0 + 0.04,
 					y1 - 0.06, i == 0 ? 0.052 : 0.048, MENU_WHITE)
 				tile_icons := [?]string{">", "O", "=", "*", "X"}
-				hud_text_bold(&m.verts, &m.indices, tile_icons[i],
+				if i > 0 { hud_text_bold(&m.verts, &m.indices, tile_icons[i],
 					x1 - 0.10, y0 + 0.13, 0.075,
-					menu_lerp_color(col, MENU_WHITE, 0.55))
+					menu_lerp_color(col, MENU_WHITE, 0.55)) }
 				if i == 0 {
 					menu_draw_car_preview(m, x0 + 0.05, y0 + 0.22,
 						x1 - 0.05, y0 + 0.48)
@@ -1016,13 +1016,13 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 				for icon, i in bar_icons {
 					cx := -0.72 + f32(i) * 0.36
 					sel_i := i == m.home_cursor
-					half := sel_i ? f32(0.075) : f32(0.05)
-					menu_quad(m, cx - half, 0.665 - half * 0.55,
-						cx + half, 0.665 + half * 0.55,
+					half := sel_i ? f32(0.055) : f32(0.038)
+					menu_quad(m, cx - half, 0.665 - half * 0.75,
+						cx + half, 0.665 + half * 0.75,
 						sel_i ? MENU_WHITE : MENU_BORDER)
 					hud_text_bold(&m.verts, &m.indices, icon,
 						cx - half * 0.45, 0.665 + half * 0.45,
-						sel_i ? 0.07 : 0.048,
+						sel_i ? 0.058 : 0.042,
 						sel_i ? GT_BLUE : MENU_WHITE)
 				}
 			}
@@ -1129,7 +1129,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		hud_text_bold(&m.verts, &m.indices,
 			fmt.tprintf("%d/%d", pos + 1, len(list)), -0.94, -0.72, 0.05,
 			MENU_ACCENT_LIGHT)
-		hud_text_bold(&m.verts, &m.indices, "WHEEL / PGUP / PGDN SCROLL",
+		hud_text_bold(&m.verts, &m.indices, "PGUP/PGDN SCROLL",
 			-0.55, -0.72, 0.038, MENU_DIM)
 		// info card (right)
 		menu_panel(m, 0.16, -0.62, 0.97, 0.52)
@@ -1176,15 +1176,19 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 				menu_quad(m, gx, 0.02, gx + 0.002, 0.32, MENU_BORDER)
 			}
 			menu_draw_car_preview(m, 0.24, 0.05, 0.89, 0.29)
-			hud_text_bold(&m.verts, &m.indices, info, 0.22, -0.06, 0.045, MENU_WHITE)
+			hud_text_bold(&m.verts, &m.indices, info, 0.22, -0.06, 0.040, MENU_WHITE)
 			menu_spec_bar(m, "POWER", f32(m.car_hp / 700), -0.18)
 			menu_spec_bar(m, "WEIGHT", f32(m.car_mass / 2000), -0.30)
 			hud_text_bold(&m.verts, &m.indices,
-				fmt.tprintf("CLASS %s  LEN %.2fM", sel_c.category, m.car_len),
-				0.22, -0.44, 0.045, MENU_GREY)
+				fmt.tprintf("CLASS %s  LEN %.1fM",
+					strings.to_upper(sel_c.category, context.temp_allocator),
+					m.car_len),
+				0.22, -0.44, 0.040, MENU_GREY)
+			track_short := sel_t.name
+			if len(track_short) > 10 { track_short = track_short[:10] }
 			hud_text_bold(&m.verts, &m.indices,
-				fmt.tprintf("ID %s  TRACK %s", sel_c.id, sel_t.name),
-				0.22, -0.55, 0.04, MENU_DIM)
+				fmt.tprintf("ID %s  TRACK %s", sel_c.id, track_short),
+				0.22, -0.55, 0.036, MENU_DIM)
 		}
 		if tracks {
 			// Time/weather chips (reserved UI; parameters are the
@@ -1195,17 +1199,17 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 				label := chip == 0 ? "TIME" : "WEATHER"
 				val := settings_row_value(cfg, chip == 0 ? 8 : 9)
 				hud_text_bold(&m.verts, &m.indices, label, cx0 + 0.03,
-					-0.695, 0.038, MENU_DIM)
+					-0.688, 0.038, MENU_DIM)
 				hud_text_bold(&m.verts, &m.indices,
-					fmt.tprintf("< %s >", val), cx0 + 0.03, -0.775, 0.042,
+					fmt.tprintf("< %s >", val), cx0 + 0.03, -0.762, 0.042,
 					MENU_WHITE)
 			}
 		}
 	case .Settings:
 		hud_text_bold(&m.verts, &m.indices, "SETTINGS", -0.96, 0.68, 0.075, MENU_WHITE)
 		menu_quad(m, -0.96, 0.565, -0.55, 0.575, GT_BLUE)
-		hud_text_bold(&m.verts, &m.indices, "QUALITY PRESET + SWITCHES",
-			0.28, 0.68, 0.042, MENU_ACCENT_LIGHT)
+		hud_text_bold(&m.verts, &m.indices, "QUALITY + SWITCHES",
+			0.42, 0.68, 0.042, MENU_ACCENT_LIGHT)
 		menu_panel(m, -0.99, -0.62, 0.99, 0.55)
 		for row in 0 ..< SETTINGS_ROWS {
 			y := SETTINGS_TOP - f32(row) * SETTINGS_STEP
@@ -1221,7 +1225,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 				menu_quad(m, -0.955, y - 0.05, -0.945, y + 0.005,
 					MENU_ACCENT_LIGHT)
 			}
-			hud_text_bold(&m.verts, &m.indices, settings_row_label(row), -0.92, y, 0.052,
+			hud_text_bold(&m.verts, &m.indices, settings_row_label(row), -0.92, y, 0.046,
 				row == m.settings_cursor ? MENU_WHITE : MENU_GREY)
 			// value chip
 			chip := MENU_STRIPE
@@ -1232,10 +1236,10 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			val := settings_row_value(cfg, row)
 			if row == 15 { // read-only detected pad, may be long
 				hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
-					len(val) > 16 ? 0.034 : 0.052, MENU_WHITE)
+					len(val) > 16 ? 0.034 : 0.046, MENU_WHITE)
 			} else {
 				hud_text_bold(&m.verts, &m.indices,
-					fmt.tprintf("< %s >", val), 0.30, y, 0.052, MENU_WHITE)
+					fmt.tprintf("< %s >", val), 0.30, y, 0.046, MENU_WHITE)
 			}
 		}
 		hud_text_bold(&m.verts, &m.indices, "SAVED TO SETTINGS.CFG",
