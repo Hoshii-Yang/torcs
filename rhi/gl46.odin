@@ -48,6 +48,12 @@ Gl_State :: struct {
 	// client pipelines (same layout), stride stored for safety.
 	vao_cache: [dynamic]struct { vbuf, ibuf, vao: u32, stride: int },
 	aniso: f32, // Phase 13 diffuse anisotropy (0/1 = off)
+	// Alpha 1.0.3 render scale: offscreen RT + composite quad.
+	render_scale: f32, // 0.5..1, 1 = direct
+	rt_fbo, rt_tex, rt_depth: u32,
+	rt_w, rt_h: int,
+	in_rt: bool,
+	blit_prog, blit_vao, blit_vbo: u32,
 }
 
 init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
@@ -57,6 +63,7 @@ init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
 	st := new(Gl_State)
 	st.swap_proc = swap_proc
 	st.swap_user = swap_user
+	st.render_scale = 1
 	dev.impl = st
 	dev.create_buffer = gl_create_buffer
 	dev.destroy_buffer = gl_destroy_buffer
@@ -69,6 +76,8 @@ init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
 	dev.begin_frame = gl_begin_frame
 	dev.begin_shadow_pass = gl_begin_shadow_pass
 	dev.begin_main_pass = gl_begin_main_pass
+	dev.set_render_scale = gl_set_render_scale
+	dev.begin_ui_pass = gl_begin_ui_pass
 	dev.end_frame = gl_end_frame
 	dev.shutdown = gl_shutdown
 	dev.capture = gl_capture
@@ -320,12 +329,136 @@ gl_begin_shadow_pass :: proc(dev: ^Device, shadow_tex: ^Texture) {
 @(private)
 gl_begin_main_pass :: proc(dev: ^Device) {
 	st := gl_state(dev)
-	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
-	gl.Viewport(0, 0, i32(st.width), i32(st.height))
+	if st.render_scale < 0.999 && st.width > 0 && st.height > 0 &&
+	   gl_ensure_rt(st) {
+		gl.BindFramebuffer(gl.FRAMEBUFFER, st.rt_fbo)
+		gl.Viewport(0, 0, i32(st.rt_w), i32(st.rt_h))
+		st.in_rt = true
+	} else {
+		gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+		gl.Viewport(0, 0, i32(st.width), i32(st.height))
+		st.in_rt = false
+	}
 	gl.ClearColor(st.clear.r, st.clear.g, st.clear.b, st.clear.a)
 	gl.ClearDepth(1)
 	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 	st.in_shadow_pass = false
+}
+
+
+// ---- alpha 1.0.3 render scale (offscreen RT + composite) ----
+
+@(private)
+gl_set_render_scale :: proc(dev: ^Device, scale: f32) {
+	st := gl_state(dev)
+	if st != nil { st.render_scale = clamp(scale, 0.5, 1) }
+}
+
+@(private)
+gl_destroy_rt :: proc(st: ^Gl_State) {
+	if st.rt_fbo != 0 { gl.DeleteFramebuffers(1, &st.rt_fbo); st.rt_fbo = 0 }
+	if st.rt_tex != 0 { gl.DeleteTextures(1, &st.rt_tex); st.rt_tex = 0 }
+	if st.rt_depth != 0 {
+		gl.DeleteRenderbuffers(1, &st.rt_depth); st.rt_depth = 0
+	}
+	st.rt_w, st.rt_h = 0, 0
+}
+
+// (Re)create the scaled colour+depth target when size changes.
+// Returns false (caller renders direct) if the FBO is incomplete.
+@(private)
+gl_ensure_rt :: proc(st: ^Gl_State) -> bool {
+	w := max(int(f32(st.width) * st.render_scale + 0.5), 1)
+	h := max(int(f32(st.height) * st.render_scale + 0.5), 1)
+	if st.rt_fbo != 0 && st.rt_w == w && st.rt_h == h { return true }
+	gl_destroy_rt(st)
+	gl.GenTextures(1, &st.rt_tex)
+	gl.BindTexture(gl.TEXTURE_2D, st.rt_tex)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, i32(w), i32(h), 0,
+		gl.RGBA, gl.UNSIGNED_BYTE, nil)
+	gl.GenRenderbuffers(1, &st.rt_depth)
+	gl.BindRenderbuffer(gl.RENDERBUFFER, st.rt_depth)
+	gl.RenderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24,
+		i32(w), i32(h))
+	gl.GenFramebuffers(1, &st.rt_fbo)
+	gl.BindFramebuffer(gl.FRAMEBUFFER, st.rt_fbo)
+	gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
+		gl.TEXTURE_2D, st.rt_tex, 0)
+	gl.FramebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT,
+		gl.RENDERBUFFER, st.rt_depth)
+	ok := gl.CheckFramebufferStatus(gl.FRAMEBUFFER) ==
+		gl.FRAMEBUFFER_COMPLETE
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.BindTexture(gl.TEXTURE_2D, 0)
+	st.cur_tex0 = 0
+	if !ok {
+		fmt.eprintf("[rhi/gl] render-scale FBO incomplete, direct\n")
+		gl_destroy_rt(st)
+		st.render_scale = 1
+		return false
+	}
+	st.rt_w, st.rt_h = w, h
+	fmt.printf("[rhi/gl] render-scale RT %dx%d (scale %.2f of %dx%d)\n",
+		w, h, st.render_scale, st.width, st.height)
+	return true
+}
+
+GL_BLIT_VS :: "#version 450 core\nlayout(location=0) in vec2 pos;\nlayout(location=1) in vec2 uv;\nout vec2 v_uv;\nvoid main(){ v_uv=uv; gl_Position=vec4(pos,0.0,1.0); }\n"
+GL_BLIT_FS :: "#version 450 core\nuniform sampler2D u_tex;\nin vec2 v_uv;\nout vec4 frag;\nvoid main(){ frag=texture(u_tex,v_uv); }\n"
+
+// Composite the scaled 3D target to the native framebuffer
+// (linear upscale via a fullscreen quad; works into an MSAA
+// default framebuffer, unlike a raw blit). UI draws after this.
+@(private)
+gl_begin_ui_pass :: proc(dev: ^Device) {
+	st := gl_state(dev)
+	if st == nil || !st.in_rt { return }
+	st.in_rt = false
+	if st.blit_prog == 0 {
+		vs, _ := compile_shader(gl.VERTEX_SHADER, GL_BLIT_VS)
+		fs, _ := compile_shader(gl.FRAGMENT_SHADER, GL_BLIT_FS)
+		st.blit_prog = gl.CreateProgram()
+		gl.AttachShader(st.blit_prog, vs)
+		gl.AttachShader(st.blit_prog, fs)
+		gl.LinkProgram(st.blit_prog)
+		gl.DeleteShader(vs)
+		gl.DeleteShader(fs)
+		verts := [24]f32{-1, -1, 0, 0, 1, -1, 1, 0, 1, 1, 1, 1,
+			-1, -1, 0, 0, 1, 1, 1, 1, -1, 1, 0, 1}
+		gl.GenVertexArrays(1, &st.blit_vao)
+		gl.BindVertexArray(st.blit_vao)
+		gl.GenBuffers(1, &st.blit_vbo)
+		gl.BindBuffer(gl.ARRAY_BUFFER, st.blit_vbo)
+		gl.BufferData(gl.ARRAY_BUFFER, size_of(verts), &verts[0],
+			gl.STATIC_DRAW)
+		gl.EnableVertexAttribArray(0)
+		gl.VertexAttribPointer(0, 2, gl.FLOAT, gl.FALSE, 16, uintptr(0))
+		gl.EnableVertexAttribArray(1)
+		gl.VertexAttribPointer(1, 2, gl.FLOAT, gl.FALSE, 16, uintptr(8))
+		gl.BindVertexArray(0)
+	}
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.Viewport(0, 0, i32(st.width), i32(st.height))
+	gl.Disable(gl.DEPTH_TEST)
+	gl.Disable(gl.BLEND)
+	gl.Disable(gl.CULL_FACE)
+	gl.UseProgram(st.blit_prog)
+	gl.ActiveTexture(gl.TEXTURE0)
+	gl.BindTexture(gl.TEXTURE_2D, st.rt_tex)
+	gl.Uniform1i(gl.GetUniformLocation(st.blit_prog, "u_tex"), 0)
+	gl.BindVertexArray(st.blit_vao)
+	gl.DrawArrays(gl.TRIANGLES, 0, 6)
+	gl.BindVertexArray(0)
+	// Invalidate the draw state cache: program/texture/VAO and
+	// fixed-function state no longer match what gl_draw cached.
+	st.cur_prog = 0
+	st.cur_tex0 = 0
+	st.cur_vao = 0
+	st.state_valid = false
 }
 
 @(private)
@@ -341,6 +474,10 @@ gl_shutdown :: proc(dev: ^Device) {
 		for e in st.vao_cache { vao := e.vao; gl.DeleteVertexArrays(1, &vao) }
 		delete(st.vao_cache)
 		if st.shadow_fbo != 0 { gl.DeleteFramebuffers(1, &st.shadow_fbo) }
+		gl_destroy_rt(st)
+		if st.blit_prog != 0 { gl.DeleteProgram(st.blit_prog) }
+		if st.blit_vao != 0 { gl.DeleteVertexArrays(1, &st.blit_vao) }
+		if st.blit_vbo != 0 { gl.DeleteBuffers(1, &st.blit_vbo) }
 		free(st)
 		dev.impl = nil
 	}

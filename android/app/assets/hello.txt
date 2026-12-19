@@ -1,0 +1,1 @@
+hello from APK assets (read via /android_asset/hello.txt)

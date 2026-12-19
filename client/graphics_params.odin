@@ -41,6 +41,10 @@ Graphics_Params :: struct {
 	dashboard:       f32,
 	dashboard_scale: f32,
 	dashboard_alpha: f32,
+	touch_ui:        f32,
+	touch_scale:     f32,
+	touch_alpha:     f32,
+	render_scale:    f32,
 }
 
 // Bit per field, marking values the CLI set explicitly (cfg must
@@ -72,6 +76,10 @@ Graphics_Field :: enum {
 	Dashboard,
 	Dashboard_Scale,
 	Dashboard_Alpha,
+	Touch_UI,
+	Touch_Scale,
+	Touch_Alpha,
+	Render_Scale,
 }
 
 graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
@@ -102,6 +110,10 @@ graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
 		dashboard = l.dashboard,
 		dashboard_scale = l.dashboard_scale,
 		dashboard_alpha = l.dashboard_alpha,
+		touch_ui = l.touch_ui,
+		touch_scale = l.touch_scale,
+		touch_alpha = l.touch_alpha,
+		render_scale = l.render_scale,
 	}
 }
 
@@ -133,6 +145,10 @@ graphics_params_apply :: proc(l: ^Lighting, p: Graphics_Params,
 	if .Dashboard not_in skip { l.dashboard = p.dashboard }
 	if .Dashboard_Scale not_in skip { l.dashboard_scale = p.dashboard_scale }
 	if .Dashboard_Alpha not_in skip { l.dashboard_alpha = p.dashboard_alpha }
+	if .Touch_UI not_in skip { l.touch_ui = p.touch_ui }
+	if .Touch_Scale not_in skip { l.touch_scale = p.touch_scale }
+	if .Touch_Alpha not_in skip { l.touch_alpha = p.touch_alpha }
+	if .Render_Scale not_in skip { l.render_scale = p.render_scale }
 }
 
 // Parse "key = value" lines (# comments). Starts from base so
@@ -176,6 +192,10 @@ graphics_params_parse :: proc(text: string,
 		case "dashboard": p.dashboard = val
 		case "dashboard_scale": p.dashboard_scale = val
 		case "dashboard_alpha": p.dashboard_alpha = val
+		case "touch_ui": p.touch_ui = val
+		case "touch_scale": p.touch_scale = val
+		case "touch_alpha": p.touch_alpha = val
+		case "render_scale": p.render_scale = val
 		case:
 			fmt.eprintf("[graphics] unknown cfg key %q ignored\n", key)
 		}
@@ -207,6 +227,10 @@ graphics_params_parse :: proc(text: string,
 	p.dashboard = clamp(p.dashboard, 0, 1)
 	p.dashboard_scale = clamp(p.dashboard_scale, 0.5, 2)
 	p.dashboard_alpha = clamp(p.dashboard_alpha, 0, 1)
+	p.touch_ui = clamp(p.touch_ui, 0, 1)
+	p.touch_scale = clamp(p.touch_scale, 0.6, 1.6)
+	p.touch_alpha = clamp(p.touch_alpha, 0, 1)
+	p.render_scale = clamp(p.render_scale, 0.5, 1)
 	return p, true
 }
 

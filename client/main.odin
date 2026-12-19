@@ -20,6 +20,10 @@
 //               [--hot-reload]  load driving logic from build/game.so and
 //                               reload it on change (default off)
 //               [--game-lib path]  game library path (default build/game.so)
+//               [--touch-ui on|off]  virtual touch buttons (mouse = finger)
+//               [--touch-hold gas,left] [--touch-tap x,y] [--touch-hover x,y]
+//                               scripted touch injection (acceptance)
+//               [--render-scale 0.5..1]  3D resolution scale, UI native
 //               [--list]   (print catalog and exit)
 package main
 
@@ -27,6 +31,7 @@ import "core:c"
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import sdl "vendor:sdl3"
 import "../content"
@@ -211,8 +216,12 @@ main :: proc() {
 	perf.load_ms = sdl.GetTicks() - load_t0
 	gw: Graphics_Watcher
 	sw: Shader_Watcher
+	// Alpha 1.0.3: graphics.cfg applies at startup always (touch_ui /
+	// render_scale must work without --dev); live mtime polling
+	// stays a --hot-reload/--dev behaviour.
+	graphics_watcher_init(&gw, cfg.graphics_cfg, &cfg.lighting, cfg.cli_graphics)
+	if !cfg.hot_reload { gw.enabled = false }
 	if cfg.hot_reload {
-		graphics_watcher_init(&gw, cfg.graphics_cfg, &cfg.lighting, cfg.cli_graphics)
 		shader_watcher_init(&sw, backend)
 	}
 	defer graphics_watcher_shutdown(&gw)
@@ -257,6 +266,8 @@ main :: proc() {
 	}
 	pad_prev: [8]bool
 	pad_cooldown := 0
+	touch: Touch_State // alpha 1.0.3 virtual buttons
+	win_pts_w, win_pts_h := win_w, win_h // window size in points (mouse coords)
 	frame_ms_total := 0.0
 	fps_ema := 0.0 // alpha 1.0.2 dashboard FPS (real frame rate)
 	delta_trk: race.Delta_Tracker
@@ -271,6 +282,85 @@ main :: proc() {
 		ev: sdl.Event
 		for sdl.PollEvent(&ev) {
 			if ev.type == .QUIT { running = false }
+			// Alpha 1.0.3 touch: SDL fingers (mobile, normalized
+			// coords) and desktop mouse (points -> normalized)
+			// feed the same state machine; in the menu a tap/hover
+			// hits menu items instead of driving buttons.
+			{
+				tid: i64 = -2
+				tx, ty: f32
+				kind := 0 // 1 down, 2 motion, 3 up
+				#partial switch ev.type {
+				case .FINGER_DOWN:
+					tid = i64(ev.tfinger.fingerID)
+					tx, ty = ev.tfinger.x, ev.tfinger.y
+					kind = 1
+				case .FINGER_MOTION:
+					tid = i64(ev.tfinger.fingerID)
+					tx, ty = ev.tfinger.x, ev.tfinger.y
+					kind = 2
+				case .FINGER_UP, .FINGER_CANCELED:
+					tid = i64(ev.tfinger.fingerID)
+					tx, ty = ev.tfinger.x, ev.tfinger.y
+					kind = 3
+				case .MOUSE_BUTTON_DOWN:
+					if ev.button.button == sdl.BUTTON_LEFT {
+						tid = TOUCH_MOUSE_ID
+						tx = ev.button.x / f32(max(win_pts_w, 1))
+						ty = ev.button.y / f32(max(win_pts_h, 1))
+						kind = 1
+					}
+				case .MOUSE_BUTTON_UP:
+					if ev.button.button == sdl.BUTTON_LEFT {
+						tid = TOUCH_MOUSE_ID
+						tx = ev.button.x / f32(max(win_pts_w, 1))
+						ty = ev.button.y / f32(max(win_pts_h, 1))
+						kind = 3
+					}
+				case .MOUSE_MOTION:
+					tx = ev.motion.x / f32(max(win_pts_w, 1))
+					ty = ev.motion.y / f32(max(win_pts_h, 1))
+					if show_menu {
+						menu_touch_hover(&menu, cat, tx, ty)
+					} else if touch_find(&touch, TOUCH_MOUSE_ID) != nil {
+						tid = TOUCH_MOUSE_ID
+						kind = 2
+					}
+				case:
+				}
+				if kind != 0 {
+					if show_menu {
+						if kind == 1 {
+							menu_action = menu_touch_tap(&menu, cat, &cfg, tx, ty)
+						}
+					} else if cfg.lighting.touch_ui > 0.5 {
+						layout := touch_layout(cfg.lighting.touch_scale)
+						switch kind {
+						case 1:
+							tev := touch_down(&touch, tid, tx, ty, &layout)
+							fmt.printf("[touch] down id=%d %.2f,%.2f event=%v\n", tid, tx, ty, tev)
+							switch tev {
+							case .Gear_Up:
+								if cfg.physics_thread { phys_thread_request(&pt, 1, false) } else { sess.gear = min(sess.gear + 1, sess.gear_max) }
+							case .Gear_Down:
+								if cfg.physics_thread { phys_thread_request(&pt, -1, false) } else { sess.gear = max(sess.gear - 1, -1) }
+							case .Pause:
+								if touch_pause_action(paused) == .Open_Menu {
+									show_menu = true; paused = true; menu.page = .Home; menu.dirty = true
+								} else {
+									paused = true
+								}
+							case .None:
+							}
+						case 2:
+							touch_motion(&touch, tid, tx, ty, &layout)
+						case 3:
+							touch_up(&touch, tid)
+						}
+					}
+					continue
+				}
+			}
 			if ev.type != .KEY_DOWN { continue }
 			key := ev.key.key
 			if key == sdl.K_F11 {
@@ -318,6 +408,49 @@ main :: proc() {
 				fmt.printf("[menu] script key %d -> action %v page %v\n", idx, menu_action, menu.page)
 			}
 		}
+		// Scripted touch injection (headless acceptance): hold
+		// virtual fingers on named buttons / tap / hover once.
+		if frame == 5 && (cfg.touch_hold != "" || cfg.touch_tap != "" ||
+		   cfg.touch_hover != "") {
+			layout := touch_layout(cfg.lighting.touch_scale)
+			if cfg.touch_hover != "" {
+				if hx, hy, ok := parse_touch_xy(cfg.touch_hover); ok {
+					if show_menu { menu_touch_hover(&menu, cat, hx, hy) }
+					fmt.printf("[touch] script hover %.2f,%.2f\n", hx, hy)
+				}
+			}
+			if cfg.touch_tap != "" {
+				if hx, hy, ok := parse_touch_xy(cfg.touch_tap); ok {
+					if show_menu {
+						menu_action = menu_touch_tap(&menu, cat, &cfg, hx, hy)
+					} else {
+						_ = touch_down(&touch, 200, hx, hy, &layout)
+					}
+					fmt.printf("[touch] script tap %.2f,%.2f action=%v\n", hx, hy, menu_action)
+				}
+			}
+			fid: i64 = 100
+			for tok in strings_split(cfg.touch_hold) {
+				btn := Touch_Button.None
+				switch tok {
+				case "gas": btn = .Gas
+				case "brake": btn = .Brake
+				case "left": btn = .Steer_Left
+				case "right": btn = .Steer_Right
+				case "gear+": btn = .Gear_Up
+				case "gear-": btn = .Gear_Down
+				case "pause": btn = .Pause
+				}
+				if btn != .None {
+					r := layout.rects[btn]
+					tev := touch_down(&touch, fid,
+						(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, &layout)
+					fmt.printf("[touch] script hold %s event=%v\n", tok, tev)
+					fid += 1
+				}
+			}
+		}
+		if show_menu { touch_reset(&touch) }
 		// Gamepad menu navigation: dpad/A/B edge-triggered, left
 		// stick Y with cooldown.
 		if show_menu && gamepad != nil {
@@ -404,9 +537,9 @@ main :: proc() {
 			pw, ph: c.int
 			// Keep the saved windowed size in sync with manual resizes
 			// so F11/backend-switch restore what the user last had.
-			if !fullscreen && sdl.GetWindowSize(rend.window, &pw, &ph) &&
-				pw > 0 && ph > 0 {
-				windowed_w, windowed_h = int(pw), int(ph)
+			if sdl.GetWindowSize(rend.window, &pw, &ph) && pw > 0 && ph > 0 {
+				win_pts_w, win_pts_h = int(pw), int(ph)
+				if !fullscreen { windowed_w, windowed_h = int(pw), int(ph) }
 			}
 			if sdl.GetWindowSizeInPixels(rend.window, &pw, &ph) && pw > 0 && ph > 0 {
 				win_w, win_h = int(pw), int(ph)
@@ -473,6 +606,11 @@ main :: proc() {
 			ctrl_tmpl: sim.Control
 			if !cfg.autopilot {
 				ctrl_tmpl = read_manual_control(gamepad)
+				if cfg.lighting.touch_ui > 0.5 {
+					touch_update(&touch, dt_frame)
+					ctrl_tmpl = merge_touch_control(ctrl_tmpl,
+						touch_control(&touch))
+				}
 				audio_throttle = ctrl_tmpl.throttle
 			} else {
 				audio_throttle = 0.8
@@ -536,6 +674,7 @@ main :: proc() {
 			screenshot     = accept_shot != "" ? accept_shot : cfg.screenshot,
 			take_shot      = accept_shot != "" ||
 				(cfg.screenshot != "" && frame == cfg.frames_limit - 1),
+			touch          = &touch,
 		}
 		render_frame(&rend, &sess, cat, &cfg.lighting, &rst, &rlt, rlast_s, rp, &timings)
 		perf_record_frame(&perf, frame, timings, &sess)
@@ -581,4 +720,13 @@ menu_move :: proc(sel_track, sel_car: ^int, col, delta: int, cat: ^content.Catal
 
 strings_split :: proc(text: string) -> []string {
 	return strings.split(text, ",", context.temp_allocator)
+}
+
+// "--touch-tap x,y" normalized coords (0..1, y down).
+parse_touch_xy :: proc(text: string) -> (f32, f32, bool) {
+	parts := strings_split(text)
+	if len(parts) != 2 { return 0, 0, false }
+	x, ok1 := strconv.parse_f32(parts[0])
+	y, ok2 := strconv.parse_f32(parts[1])
+	return x, y, ok1 && ok2
 }

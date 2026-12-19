@@ -49,6 +49,10 @@ build_test() {
 		echo "== test $pkg"
 		"$ODIN" test "$ROOT/$pkg"
 	done
+	# client tests (touch state machine, acceptance parse) need the
+	# SDL3 link flags like build_client.
+	echo "== test client"
+	"$ODIN" test "$ROOT/client" -extra-linker-flags:"-L$HOME/workspace/tools/sdl3/lib -Wl,-rpath,$HOME/workspace/tools/sdl3/lib"
 }
 
 case "$MODE" in

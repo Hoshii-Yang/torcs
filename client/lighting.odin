@@ -59,6 +59,11 @@ Lighting :: struct {
 	dashboard:       f32, // 1 = on, 0 = off (PAUSED still shows)
 	dashboard_scale: f32, // panel/text scale (1)
 	dashboard_alpha: f32, // panel opacity (0.6)
+	// alpha 1.0.3 touch UI + render scale (graphics.cfg):
+	touch_ui:        f32, // 1 = virtual buttons shown/active
+	touch_scale:     f32, // button size scale (1)
+	touch_alpha:     f32, // button panel opacity (0.35)
+	render_scale:    f32, // 3D resolution scale 0.5..1 (1 = native)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -103,6 +108,10 @@ lighting_defaults :: proc() -> Lighting {
 		dashboard = 1,
 		dashboard_scale = 1,
 		dashboard_alpha = 0.6,
+		touch_ui = 0,
+		touch_scale = 1,
+		touch_alpha = 0.35,
+		render_scale = 1,
 	}
 }
 

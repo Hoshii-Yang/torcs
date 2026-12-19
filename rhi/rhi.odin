@@ -152,6 +152,17 @@ Device :: struct {
 	// begin_main_pass). Draws use Shadow_Depth pipelines.
 	begin_shadow_pass: proc(dev: ^Device, shadow_tex: ^Texture),
 	begin_main_pass: proc(dev: ^Device),
+	// Alpha 1.0.3 render scale (nil = unsupported, caller warns):
+	// set_render_scale(0.5..1) makes begin_main_pass render the 3D
+	// scene into a scaled offscreen target; begin_ui_pass then
+	// composites it (linear upscale) to the native framebuffer so
+	// HUD/menu/touch UI drawn afterwards stay native resolution.
+	// Scale 1 (default) = direct rendering, begin_ui_pass no-op.
+	// Implemented on GL; Vulkan/D3D11 leave these nil for now
+	// (needs a LOAD render pass + blit + MSAA-resolve interplay,
+	// unverifiable while the local Vulkan ICD is broken).
+	set_render_scale: proc(dev: ^Device, scale: f32),
+	begin_ui_pass:    proc(dev: ^Device),
 	end_frame: proc(dev: ^Device), // submit + present (see frame contract)
 	shutdown: proc(dev: ^Device),
 	// RGBA8 readback of the current frame, row 0 = top; caller deletes.

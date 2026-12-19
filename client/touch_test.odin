@@ -1,0 +1,159 @@
+package main
+
+import "core:testing"
+import "../content"
+import "../sim"
+
+@(test)
+test_touch_layout_hit :: proc(t: ^testing.T) {
+	l := touch_layout(1)
+	// Button centres hit themselves; screen centre hits nothing.
+	for bi := int(Touch_Button.Steer_Left);
+	    bi <= int(Touch_Button.Pause); bi += 1 {
+		b := Touch_Button(bi)
+		r := l.rects[b]
+		testing.expect(t, touch_hit(&l, (r.x0 + r.x1) / 2,
+			(r.y0 + r.y1) / 2) == b)
+		testing.expect(t, r.x0 >= 0 && r.x1 <= 1 &&
+			r.y0 >= 0 && r.y1 <= 1)
+	}
+	testing.expect(t, touch_hit(&l, 0.5, 0.5) == .None)
+	// Steer left is left of steer right; gas right of brake;
+	// pause top-right; gear above gas.
+	testing.expect(t, l.rects[.Steer_Left].x1 <
+		l.rects[.Steer_Right].x0)
+	testing.expect(t, l.rects[.Brake].x1 < l.rects[.Gas].x0)
+	testing.expect(t, l.rects[.Pause].y1 < 0.2 &&
+		l.rects[.Pause].x0 > 0.55)
+	testing.expect(t, l.rects[.Gear_Up].y1 <= l.rects[.Gas].y0)
+	// Scale grows buttons but stays on screen.
+	big := touch_layout(1.6)
+	testing.expect(t, big.rects[.Gas].x1 - big.rects[.Gas].x0 >
+		l.rects[.Gas].x1 - l.rects[.Gas].x0)
+	testing.expect(t, big.rects[.Steer_Right].x1 <= 1)
+}
+
+@(test)
+test_touch_multifinger_control :: proc(t: ^testing.T) {
+	l := touch_layout(1)
+	st: Touch_State
+	gas := l.rects[.Gas]
+	left := l.rects[.Steer_Left]
+	// Two fingers: gas + steer left at once.
+	testing.expect(t, touch_down(&st, 1,
+		(gas.x0 + gas.x1) / 2, (gas.y0 + gas.y1) / 2, &l) == .None)
+	testing.expect(t, touch_down(&st, 2,
+		(left.x0 + left.x1) / 2, (left.y0 + left.y1) / 2, &l) == .None)
+	// Duplicate down for same id is ignored.
+	_ = touch_down(&st, 1, 0.5, 0.5, &l)
+	ctrl := touch_control(&st)
+	testing.expect(t, ctrl.throttle == 1 && ctrl.brake == 0)
+	// Steering ramps, not instant.
+	touch_update(&st, 0.1)
+	testing.expect(t, st.steer_value > 0.3 && st.steer_value < 0.4)
+	for _ in 0 ..< 10 { touch_update(&st, 0.1) }
+	testing.expect(t, st.steer_value == 1)
+	// Slide gas finger onto brake: hold follows.
+	brake := l.rects[.Brake]
+	touch_motion(&st, 1, (brake.x0 + brake.x1) / 2,
+		(brake.y0 + brake.y1) / 2, &l)
+	ctrl = touch_control(&st)
+	testing.expect(t, ctrl.throttle == 0 && ctrl.brake == 1)
+	// Slide off all buttons releases.
+	touch_motion(&st, 1, 0.5, 0.5, &l)
+	testing.expect(t, touch_control(&st).brake == 0)
+	// Lift steer: value recentres at release rate.
+	touch_up(&st, 2)
+	touch_update(&st, 0.1)
+	testing.expect(t, st.steer_value == 0.5)
+	for _ in 0 ..< 10 { touch_update(&st, 0.1) }
+	testing.expect(t, st.steer_value == 0)
+	// Unknown id up/motion are harmless.
+	touch_up(&st, 99)
+	touch_motion(&st, 99, 0.5, 0.5, &l)
+}
+
+@(test)
+test_touch_edge_buttons :: proc(t: ^testing.T) {
+	l := touch_layout(1)
+	st: Touch_State
+	up := l.rects[.Gear_Up]
+	pause := l.rects[.Pause]
+	testing.expect(t, touch_down(&st, 1,
+		(up.x0 + up.x1) / 2, (up.y0 + up.y1) / 2, &l) == .Gear_Up)
+	// Sliding onto gear/pause must not retrigger.
+	gas := l.rects[.Gas]
+	_ = touch_down(&st, 2, (gas.x0 + gas.x1) / 2,
+		(gas.y0 + gas.y1) / 2, &l)
+	touch_motion(&st, 2, (pause.x0 + pause.x1) / 2,
+		(pause.y0 + pause.y1) / 2, &l)
+	testing.expect(t, !touch_held(&st, .Gas))
+	testing.expect(t, touch_down(&st, 3,
+		(pause.x0 + pause.x1) / 2, (pause.y0 + pause.y1) / 2,
+		&l) == .Pause)
+	testing.expect(t, touch_pause_action(false) == .Pause)
+	testing.expect(t, touch_pause_action(true) == .Open_Menu)
+	// Finger table full: extra downs ignored, no crash.
+	for i in 0 ..< TOUCH_MAX_FINGERS + 5 {
+		_ = touch_down(&st, i64(100 + i), 0.5, 0.5, &l)
+	}
+}
+
+@(test)
+test_touch_merge_rule :: proc(t: ^testing.T) {
+	base := sim.Control{steer = -0.3, throttle = 0.4, brake = 0}
+	tc := sim.Control{steer = 0.8, throttle = 1, brake = 0.5}
+	m := merge_touch_control(base, tc)
+	testing.expect(t, m.throttle == 1 && m.brake == 0.5 &&
+		m.steer == 0.8) // pedals max, steer larger magnitude
+	m2 := merge_touch_control(
+		sim.Control{steer = 1}, sim.Control{steer = -0.2})
+	testing.expect(t, m2.steer == 1) // keyboard full lock wins
+	m3 := merge_touch_control(sim.Control{}, sim.Control{})
+	testing.expect(t, m3.steer == 0 && m3.throttle == 0)
+}
+
+@(test)
+test_touch_graphics_params :: proc(t: ^testing.T) {
+	base: Graphics_Params
+	base.render_scale = 1
+	p, ok := graphics_params_parse(
+		"touch_ui = 1\ntouch_scale = 1.3\ntouch_alpha = 0.5\nrender_scale = 0.5\n",
+		base)
+	testing.expect(t, ok && p.touch_ui == 1 && p.touch_scale == 1.3 &&
+		p.touch_alpha == 0.5 && p.render_scale == 0.5)
+	// Out-of-range values clamp instead of breaking the frame.
+	p2, ok2 := graphics_params_parse("render_scale = 0.1\ntouch_scale = 9\n", base)
+	testing.expect(t, ok2 && p2.render_scale == 0.5 &&
+		p2.touch_scale == 1.6)
+}
+
+@(test)
+test_menu_touch_hit :: proc(t: ^testing.T) {
+	// Minimal catalog: menu_touch only reads counts/categories
+	// through menu_filtered on list pages.
+	cat: content.Catalog
+	m: Menu_State
+	m.page = .Home
+	cfg: Client_Config
+	// Hover over TRACK SELECT (item 1, NDC y 0.35 -> ny 0.325)
+	// highlights it without activating.
+	menu_touch_hover(&m, &cat, 0.5, 0.325)
+	testing.expect(t, m.home_cursor == 1 && m.page == .Home)
+	// Tap SETTINGS (item 3, NDC y 0.01 -> ny 0.495) opens it.
+	act := menu_touch_tap(&m, &cat, &cfg, 0.5, 0.495)
+	testing.expect(t, act == .None && m.page == .Settings &&
+		m.home_cursor == 3)
+	// Settings: tap row 2 (NDC y 0.31 -> ny 0.345) selects only;
+	// tap again on the right half adjusts (+1) and returns action.
+	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.345)
+	testing.expect(t, m.settings_cursor == 2)
+	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.345)
+	testing.expect(t, act == .Settings_Window)
+	// Footer tap goes back home.
+	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.97)
+	testing.expect(t, m.page == .Home)
+	// Tap outside items does nothing.
+	act = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.05)
+	testing.expect(t, act == .None && m.page == .Home)
+}

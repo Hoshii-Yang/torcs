@@ -30,6 +30,7 @@ Render_Params :: struct {
 	delta_valid:    bool,
 	screenshot:     string,
 	take_shot:      bool,
+	touch:          ^Touch_State, // alpha 1.0.3 virtual buttons
 }
 
 render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
@@ -37,6 +38,17 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	rlast_s: f64, rp: Render_Params, timings: ^Frame_Timings) {
 	dev := &rend.dev
 	dev.set_viewport(dev, rp.win_w, rp.win_h)
+	// Alpha 1.0.3 render scale: 3D into scaled RT, UI native.
+	if dev.set_render_scale != nil {
+		dev.set_render_scale(dev, lighting.render_scale)
+	} else if lighting.render_scale < 0.999 {
+		@(static) warned: bool
+		if !warned {
+			warned = true
+			fmt.eprintf("[client] render_scale %.2f unsupported on %s backend, rendering native\n",
+				lighting.render_scale, rhi.backend_name(rend.backend))
+		}
+	}
 	clear := lighting.enabled ? lighting.fog_color : [3]f32{0.45, 0.65, 0.85}
 	dev.begin_frame(dev, clear.x, clear.y, clear.z, 1)
 
@@ -257,6 +269,9 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	}
 
 	timings.t_main1 = perf_now()
+	// Composite scaled 3D to native FB; everything below (dashboard,
+	// touch UI, menu) is native resolution.
+	if dev.begin_ui_pass != nil { dev.begin_ui_pass(dev) }
 	speed_kmh := math.sqrt(rst.vel_local.x*rst.vel_local.x + rst.vel_local.y*rst.vel_local.y) * 3.6
 	cur_lap := rlt.started ? rst.time - rlt.lap_start : 0
 	if lighting.dashboard > 0.5 {
@@ -290,6 +305,11 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			rlt.best_lap, true, rp.win_w, rp.win_h)
 	}
 	audio_update(&sess.audio, rst.engine.rads / race.RPM, rp.audio_throttle)
+	if lighting.touch_ui > 0.5 && !rp.show_menu && rp.touch != nil {
+		draw_touch_ui(dev, &rend.pipe, rend.prog, rp.touch,
+			lighting.touch_scale, lighting.touch_alpha,
+			rp.win_w, rp.win_h)
+	}
 	if rp.show_menu {
 		draw_main_menu(dev, &rend.pipe, rend.prog, rp.menu, cat, rp.cfg, rp.win_w, rp.win_h)
 	}

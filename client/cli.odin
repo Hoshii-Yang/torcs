@@ -35,6 +35,9 @@ Client_Config :: struct {
 	game_lib_path:  string,
 	acceptance:     string, // --acceptance cmdfile (resident mode)
 	accept_freeze:  int, // autopilot frames before freezing
+	touch_hold:     string, // --touch-hold gas,left (scripted fingers)
+	touch_tap:      string, // --touch-tap x,y normalized (menu test)
+	touch_hover:    string, // --touch-hover x,y normalized (menu test)
 	lighting:       Lighting,
 }
 
@@ -279,6 +282,29 @@ parse_args :: proc(args: []string) -> Client_Config {
 			if i + 1 < len(args) { cfg.camera_close = args[i+1] != "far" && args[i+1] != "chase"; i += 1 }
 		case "--time":
 			if i + 1 < len(args) { cfg.lighting.preset = args[i+1]; i += 1 }
+		case "--touch-ui": cfg.cli_graphics += {.Touch_UI}
+			if i + 1 < len(args) { cfg.lighting.touch_ui = args[i+1] != "off" ? 1 : 0; i += 1 }
+		case "--touch-scale": cfg.cli_graphics += {.Touch_Scale}
+			if i + 1 < len(args) { cfg.lighting.touch_scale, _ = strconv.parse_f32(args[i+1]); i += 1 }
+		case "--touch-alpha": cfg.cli_graphics += {.Touch_Alpha}
+			if i + 1 < len(args) { cfg.lighting.touch_alpha, _ = strconv.parse_f32(args[i+1]); i += 1 }
+		case "--render-scale": cfg.cli_graphics += {.Render_Scale}
+			if i + 1 < len(args) {
+				v, vok := strconv.parse_f32(args[i+1])
+				if vok && v >= 0.5 && v <= 1 { cfg.lighting.render_scale = v } else {
+					fmt.eprintf("[client] invalid --render-scale %q (want 0.5..1), using %.2f\n", args[i+1], cfg.lighting.render_scale)
+				}
+				i += 1
+			}
+		case "--touch-hold":
+			cfg.lighting.touch_ui = 1; cfg.cli_graphics += {.Touch_UI}
+			if i + 1 < len(args) { cfg.touch_hold = args[i+1]; i += 1 }
+		case "--touch-tap":
+			cfg.lighting.touch_ui = 1; cfg.cli_graphics += {.Touch_UI}
+			if i + 1 < len(args) { cfg.touch_tap = args[i+1]; i += 1 }
+		case "--touch-hover":
+			cfg.lighting.touch_ui = 1; cfg.cli_graphics += {.Touch_UI}
+			if i + 1 < len(args) { cfg.touch_hover = args[i+1]; i += 1 }
 		case "--scene":
 			if i + 1 < len(args) {
 				cfg.use_scene = args[i+1] != "off"

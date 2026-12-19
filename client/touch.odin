@@ -1,0 +1,429 @@
+package main
+
+// Touch input layer (alpha 1.0.3, shared desktop/mobile): a pure
+// multi-finger state machine fed by SDL FINGER_* events on mobile
+// and by mouse-button events on desktop (same code path, mouse is
+// finger id TOUCH_MOUSE_ID). No SDL types here so the state machine
+// is unit-testable (touch_test.odin).
+//
+// Layout (normalized 0..1, x right, y DOWN = SDL finger coords;
+// touch_scale multiplies button sizes around their screen-edge
+// anchors, clamped to stay on screen):
+//   bottom-left : steer LEFT / RIGHT big buttons. Buttons chosen
+//                 over a slider: predictable with a second thumb on
+//                 the pedals, no calibration/dead-zone tuning; the
+//                 binary target is ramp-smoothed (touch_update) so
+//                 it does not feel like a keyboard tap. A slider
+//                 can be added later behind the same output.
+//   bottom-right: BRAKE (left) / GAS (right, taller) big buttons.
+//   mid-right   : GEAR - / GEAR + (edge-triggered on finger down).
+//   top-right   : pause/menu button (edge-triggered).
+//
+// Merge rule with keyboard/gamepad (merge_touch_control): pedals
+// and ebrake take the max of both sources; steering takes whichever
+// source has the larger magnitude (touch ramp vs stick/key), so
+// neither fights the other and releasing one hands over cleanly.
+
+import "core:fmt"
+import sdl "vendor:sdl3"
+import "../content"
+import "../rhi"
+import "../sim"
+
+TOUCH_MOUSE_ID :: i64(-1) // desktop mouse-as-finger
+TOUCH_MAX_FINGERS :: 10
+
+Touch_Button :: enum {
+	None,
+	Steer_Left,
+	Steer_Right,
+	Brake,
+	Gas,
+	Gear_Down,
+	Gear_Up,
+	Pause,
+}
+
+// Edge events returned by touch_down (hold buttons return None and
+// are read back through touch_control every frame).
+Touch_Event :: enum {
+	None,
+	Gear_Down,
+	Gear_Up,
+	Pause,
+}
+
+Touch_Rect :: struct { x0, y0, x1, y1: f32 } // normalized, y down
+
+Touch_Layout :: struct {
+	rects: [Touch_Button]Touch_Rect,
+}
+
+touch_layout :: proc(scale: f32) -> Touch_Layout {
+	s := clamp(scale, 0.6, 1.6)
+	l: Touch_Layout
+	// Steer: anchored bottom-left, grows right/up with scale.
+	sw, sh := 0.125 * s, 0.20 * s
+	l.rects[.Steer_Left] = {0.015, 1 - 0.02 - sh, 0.015 + sw, 0.98}
+	l.rects[.Steer_Right] = {0.015 + sw + 0.015, 1 - 0.02 - sh,
+		0.015 + 2 * sw + 0.015, 0.98}
+	// Pedals: anchored bottom-right; GAS taller than BRAKE.
+	pw := 0.125 * s
+	l.rects[.Gas] = {0.985 - pw, 1 - 0.02 - 0.30 * s, 0.985, 0.98}
+	l.rects[.Brake] = {0.985 - 2 * pw - 0.015, 1 - 0.02 - 0.24 * s,
+		0.985 - pw - 0.015, 0.98}
+	// Gear -/+ above the pedals.
+	gw, gh := 0.11 * s, 0.13 * s
+	gy1 := 1 - 0.02 - 0.30 * s - 0.02
+	l.rects[.Gear_Up] = {0.985 - gw, gy1 - gh, 0.985, gy1}
+	l.rects[.Gear_Down] = {0.985 - 2 * gw - 0.015, gy1 - gh,
+		0.985 - gw - 0.015, gy1}
+	// Pause/menu top-right, left of the dashboard timing panel
+	// (which owns the extreme corner) so both stay readable.
+	l.rects[.Pause] = {0.695 - 0.085 * s, 0.02, 0.695, 0.02 + 0.11 * s}
+	return l
+}
+
+touch_hit :: proc(l: ^Touch_Layout, x, y: f32) -> Touch_Button {
+	// Later buttons win overlaps at large scale (pause/gear first
+	// in practice: iterate in reverse declaration order).
+	for bi := int(Touch_Button.Pause); bi > int(Touch_Button.None); bi -= 1 {
+		b := Touch_Button(bi)
+		r := l.rects[b]
+		if x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1 {
+			return b
+		}
+	}
+	return .None
+}
+
+Touch_Finger :: struct {
+	active: bool,
+	id:     i64,
+	x, y:   f32,
+	btn:    Touch_Button, // current hold button (None = free finger)
+}
+
+Touch_State :: struct {
+	fingers:     [TOUCH_MAX_FINGERS]Touch_Finger,
+	steer_value: f64, // ramp-smoothed -1..1, positive = left
+}
+
+touch_find :: proc(st: ^Touch_State, id: i64) -> ^Touch_Finger {
+	for &f in st.fingers {
+		if f.active && f.id == id { return &f }
+	}
+	return nil
+}
+
+touch_held :: proc(st: ^Touch_State, btn: Touch_Button) -> bool {
+	for f in st.fingers {
+		if f.active && f.btn == btn { return true }
+	}
+	return false
+}
+
+// Finger down at normalized (x, y). Gear/pause fire once here and
+// do not become hold buttons (sliding onto them later must not
+// retrigger); steer/pedals become the finger's hold button.
+touch_down :: proc(st: ^Touch_State, id: i64, x, y: f32,
+		l: ^Touch_Layout) -> Touch_Event {
+	if touch_find(st, id) != nil { return .None } // duplicate down
+	slot: ^Touch_Finger
+	for &f in st.fingers {
+		if !f.active { slot = &f; break }
+	}
+	if slot == nil { return .None } // table full: ignore extra finger
+	btn := touch_hit(l, x, y)
+	slot^ = {active = true, id = id, x = x, y = y}
+	switch btn {
+	case .Gear_Up: return .Gear_Up
+	case .Gear_Down: return .Gear_Down
+	case .Pause: return .Pause
+	case .Steer_Left, .Steer_Right, .Brake, .Gas:
+		slot.btn = btn
+	case .None:
+	}
+	return .None
+}
+
+// Finger moved: hold buttons follow the finger (slide GAS<->BRAKE
+// or LEFT<->RIGHT without lifting); edge buttons never trigger here.
+touch_motion :: proc(st: ^Touch_State, id: i64, x, y: f32,
+		l: ^Touch_Layout) {
+	f := touch_find(st, id)
+	if f == nil { return }
+	f.x, f.y = x, y
+	btn := touch_hit(l, x, y)
+	switch btn {
+	case .Steer_Left, .Steer_Right, .Brake, .Gas:
+		f.btn = btn
+	case .None, .Gear_Down, .Gear_Up, .Pause:
+		// Sliding off a hold button (or onto an edge button)
+		// releases the hold.
+		f.btn = .None
+	}
+}
+
+touch_up :: proc(st: ^Touch_State, id: i64) {
+	if f := touch_find(st, id); f != nil { f^ = {} }
+}
+
+touch_reset :: proc(st: ^Touch_State) { st^ = {} }
+
+// Advance the steering ramp toward the held-button target.
+// Attack ~3.5/s (full lock in ~0.29s), release ~5/s (centres fast
+// when both thumbs lift). dt in seconds, clamped by caller.
+touch_update :: proc(st: ^Touch_State, dt: f64) {
+	target := 0.0
+	if touch_held(st, .Steer_Left) { target += 1 }
+	if touch_held(st, .Steer_Right) { target -= 1 }
+	rate := target == 0 ? 5.0 : 3.5
+	step := rate * clamp(dt, 0, 0.1)
+	if st.steer_value < target {
+		st.steer_value = min(st.steer_value + step, target)
+	} else if st.steer_value > target {
+		st.steer_value = max(st.steer_value - step, target)
+	}
+}
+
+touch_control :: proc(st: ^Touch_State) -> sim.Control {
+	return {
+		steer = st.steer_value,
+		throttle = touch_held(st, .Gas) ? 1 : 0,
+		brake = touch_held(st, .Brake) ? 1 : 0,
+	}
+}
+
+// Merge touch into the keyboard/gamepad control (rule in header).
+merge_touch_control :: proc(base: sim.Control,
+		tc: sim.Control) -> sim.Control {
+	out := base
+	out.throttle = max(base.throttle, tc.throttle)
+	out.brake = max(base.brake, tc.brake)
+	out.ebrake = max(base.ebrake, tc.ebrake)
+	if abs(tc.steer) > abs(base.steer) { out.steer = tc.steer }
+	return out
+}
+
+// Pause button semantics: first tap pauses, tap while paused opens
+// the menu (resume there via START, existing menu behaviour).
+Touch_Pause_Action :: enum { Pause, Open_Menu }
+
+touch_pause_action :: proc(paused: bool) -> Touch_Pause_Action {
+	return paused ? .Open_Menu : .Pause
+}
+
+// ---- drawing ----
+// Translucent panels (FLAG_UI, alpha = touch_alpha, pressed =
+// brighter + more opaque) with stroke-font labels, native
+// resolution (drawn after begin_ui_pass). Normalized rect -> NDC:
+// x_ndc = 2x-1, y_ndc = 1-2y (top edge = y0).
+
+touch_button_label :: proc(b: Touch_Button) -> string {
+	switch b {
+	case .Steer_Left: return "<"
+	case .Steer_Right: return ">"
+	case .Brake: return "BRAKE"
+	case .Gas: return "GAS"
+	case .Gear_Down: return "GEAR -"
+	case .Gear_Up: return "GEAR +"
+	case .Pause: return "II"
+	case .None: return ""
+	}
+	return ""
+}
+
+draw_touch_ui :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline,
+		prog: rhi.Program, st: ^Touch_State, scale, alpha: f32,
+		win_w, win_h: int) {
+	hud_set_viewport(win_w, win_h)
+	@(static) panels: [dynamic]Vertex
+	@(static) panel_idx: [dynamic]u32
+	@(static) verts: [dynamic]Vertex
+	@(static) indices: [dynamic]u32
+	clear(&panels); clear(&panel_idx)
+	clear(&verts); clear(&indices)
+	l := touch_layout(scale)
+	for bi := int(Touch_Button.Steer_Left); bi <= int(Touch_Button.Pause); bi += 1 {
+		b := Touch_Button(bi)
+		r := l.rects[b]
+		pressed := touch_held(st, b)
+		x := 2 * r.x0 - 1
+		y := 1 - 2 * r.y0 // top
+		w := 2 * (r.x1 - r.x0)
+		h := 2 * (r.y1 - r.y0)
+		col := pressed ? [3]f32{0.10, 0.35, 0.85} : [3]f32{0.02, 0.03, 0.05}
+		if b == .Gas && pressed { col = {0.10, 0.55, 0.20} }
+		if b == .Brake && pressed { col = {0.65, 0.12, 0.08} }
+		dash_rect(&panels, &panel_idx, x, y, w, h, col)
+		// Border ticks so the button reads over bright scenery.
+		bc := pressed ? [3]f32{1, 1, 1} : [3]f32{0.55, 0.62, 0.72}
+		t: f32 = 0.006
+		dash_rect(&verts, &indices, x, y, w, t, bc)
+		dash_rect(&verts, &indices, x, y - h + t, w, t, bc)
+		dash_rect(&verts, &indices, x, y, t, h, bc)
+		dash_rect(&verts, &indices, x + w - t, y, t, h, bc)
+		label := touch_button_label(b)
+		ts: f32 = b == .Steer_Left || b == .Steer_Right ? 0.11 :
+			b == .Pause ? 0.07 :
+			b == .Gear_Down || b == .Gear_Up ? 0.038 : 0.05
+		tw := dash_text_width(label, ts)
+		hud_text(&verts, &indices, label,
+			x + (w - tw) / 2, y - h / 2 + ts * hud_y_shrink / 2,
+			ts, pressed ? [3]f32{1, 1, 1} : [3]f32{0.85, 0.90, 0.96})
+	}
+	ident := mat_identity()
+	dev.set_uniform_mat4(dev, prog, "u_mvp", &ident)
+	dev.set_uniform_vec4(dev, prog, "u_model_pos_yaw", {})
+	if len(panels) > 0 {
+		mesh := upload_mesh(dev, panels[:], panel_idx[:])
+		dev.set_uniform_vec4(dev, prog, "u_mat_amb",
+			{clamp(alpha, 0, 1), 0, 0, 1})
+		dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags",
+			{0, 0, 0, rhi.FLAG_UI})
+		pipe2 := pipe^
+		pipe2.depth_test = false
+		pipe2.blend = true
+		pipe2.vao = 0
+		dev.draw(dev, &pipe2, mesh.vbuf, mesh.ibuf, mesh.index_count, nil)
+		dev.destroy_buffer(dev, &mesh.vbuf)
+		dev.destroy_buffer(dev, &mesh.ibuf)
+	}
+	if len(verts) > 0 {
+		mesh := upload_mesh(dev, verts[:], indices[:])
+		dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags",
+			{0, 0, 0, rhi.draw_flags(false, false, false)})
+		pipe2 := pipe^
+		pipe2.depth_test = false
+		pipe2.vao = 0
+		dev.draw(dev, &pipe2, mesh.vbuf, mesh.ibuf, mesh.index_count, nil)
+		dev.destroy_buffer(dev, &mesh.vbuf)
+		dev.destroy_buffer(dev, &mesh.ibuf)
+	}
+}
+
+// ---- menu touch ----
+// Hit regions mirror menu_build's NDC layout (menu.odin): home item
+// i quad x[-0.72,0.72] y[0.52-0.17i-0.115, +0.035]; list row r quad
+// x[-0.98,0.10] y[0.52-0.078r-0.062, +0.018] with the same visible
+// window (start) computation; settings row r quad x[-0.98,0.98]
+// y[0.52-0.105r-0.082, +0.022]; category label around (0.28,0.68);
+// footer bar y<-0.88 = back. Semantics: home tap = activate;
+// list/settings tap = select/highlight, tap the selected row again
+// = confirm (list) / adjust +1 right half, -1 left half (settings);
+// info-card top/bottom half = page up/down; category tap cycles.
+
+menu_ndc :: proc(nx, ny: f32) -> (f32, f32) {
+	return 2 * nx - 1, 1 - 2 * ny
+}
+
+// Desktop mouse hover: move the highlight without activating.
+menu_touch_hover :: proc(m: ^Menu_State, cat: ^content.Catalog,
+		nx, ny: f32) {
+	x, y := menu_ndc(nx, ny)
+	switch m.page {
+	case .Home:
+		for i in 0 ..< len(HOME_ITEMS) {
+			top := 0.52 - f32(i) * 0.17
+			if x >= -0.72 && x <= 0.72 && y <= top + 0.035 &&
+			   y >= top - 0.115 {
+				if m.home_cursor != i { m.home_cursor = i; m.dirty = true }
+				return
+			}
+		}
+	case .Settings:
+		for row in 0 ..< SETTINGS_ROWS {
+			top := 0.52 - f32(row) * 0.105
+			if y <= top + 0.022 && y >= top - 0.082 {
+				if m.settings_cursor != row {
+					m.settings_cursor = row; m.dirty = true
+				}
+				return
+			}
+		}
+	case .Tracks, .Cars:
+		// Hover selects the row under the pointer (same as tap).
+		_ = menu_touch_tap_list(m, cat, x, y, false)
+	}
+}
+
+menu_touch_tap_list :: proc(m: ^Menu_State, cat: ^content.Catalog,
+		x, y: f32, activate: bool) -> bool {
+	tracks := m.page == .Tracks
+	list := menu_filtered(m, cat, tracks)
+	if len(list) == 0 { return false }
+	sel := tracks ? m.sel_track : m.sel_car
+	pos := 0
+	for v, i in list { if v == sel { pos = i; break } }
+	start := clamp(pos - MENU_ROWS / 2, 0, max(len(list) - MENU_ROWS, 0))
+	for row in 0 ..< MENU_ROWS {
+		if start + row >= len(list) { break }
+		top := 0.52 - f32(row) * 0.078
+		if x >= -0.98 && x <= 0.10 && y <= top + 0.018 &&
+		   y >= top - 0.062 {
+			idx := list[start + row]
+			if tracks { m.sel_track = idx } else { m.sel_car = idx }
+			m.dirty = true
+			return idx == sel // was already selected
+		}
+	}
+	return false
+}
+
+// One tap (finger down / mouse click) in the menu. Returns the
+// same Menu_Action menu_handle_key would, reusing it where the
+// semantics line up so keyboard/gamepad/touch cannot drift.
+menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
+		cfg: ^Client_Config, nx, ny: f32) -> Menu_Action {
+	x, y := menu_ndc(nx, ny)
+	m.dirty = true
+	// Footer bar = back on sub-pages.
+	if y < -0.88 && m.page != .Home {
+		return menu_handle_key(m, cat, cfg, sdl.K_ESCAPE)
+	}
+	switch m.page {
+	case .Home:
+		for i in 0 ..< len(HOME_ITEMS) {
+			top := 0.52 - f32(i) * 0.17
+			if x >= -0.72 && x <= 0.72 && y <= top + 0.035 &&
+			   y >= top - 0.115 {
+				m.home_cursor = i
+				fmt.printf("[touch] menu home tap %d %s\n", i, HOME_ITEMS[i])
+				return menu_handle_key(m, cat, cfg, sdl.K_RETURN)
+			}
+		}
+	case .Tracks, .Cars:
+		tracks := m.page == .Tracks
+		// Category label "< CAT >" around x 0.28..0.95, y 0.60..0.72:
+		// left third cycles -1, rest +1.
+		if y >= 0.58 && y <= 0.74 && x >= 0.20 {
+			delta := x < 0.45 ? -1 : 1
+			menu_cycle_category(m, cat, tracks, delta)
+			return .None
+		}
+		// Info card (x 0.16..0.97, y -0.62..0.52): page up/down.
+		if x >= 0.16 && x <= 0.97 && y >= -0.62 && y <= 0.52 {
+			return menu_handle_key(m, cat, cfg,
+				y > -0.05 ? sdl.K_PAGEUP : sdl.K_PAGEDOWN)
+		}
+		was_selected := menu_touch_tap_list(m, cat, x, y, true)
+		if was_selected {
+			// Second tap on the selected row confirms (back home).
+			return menu_handle_key(m, cat, cfg, sdl.K_RETURN)
+		}
+	case .Settings:
+		for row in 0 ..< SETTINGS_ROWS {
+			top := 0.52 - f32(row) * 0.105
+			if y <= top + 0.022 && y >= top - 0.082 {
+				if m.settings_cursor != row {
+					m.settings_cursor = row
+					return .None
+				}
+				return menu_handle_key(m, cat, cfg,
+					x < 0 ? sdl.K_LEFT : sdl.K_RIGHT)
+			}
+		}
+	}
+	return .None
+}
