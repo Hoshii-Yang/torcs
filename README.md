@@ -172,3 +172,38 @@ for s in accel brake turn; do
 done
 python3 tools/telemetry/analyze.py
 ```
+
+## 开关全表（Phase 13 更新）
+
+| 开关 | 说明 | 默认 |
+|---|---|---|
+| `--backend gl\|vulkan\|d3d11` | 渲染后端（B 键 GL↔Vulkan 运行时切换） | gl |
+| `--res WxH` / `--fullscreen` | 窗口分辨率 / 全屏（F11 切换） | 960x540 |
+| `--menu` / `--track <id>` / `--car <id>` / `--list` | 菜单 / 指定赛道车辆 / 列内容 | jarama + cavallo |
+| `--lighting on\|off`（L 键） | 光照总开关 | on |
+| `--shadows off\|low\|medium\|high` | 阴影关/1024/1536/2048 | low |
+| `--time noon\|morning\|dusk` / `--sun 方位,高度` | 时段预设 / 太阳方向 | 赛道 XML |
+| `--msaa off\|2\|4\|8` | MSAA 抗锯齿（GL 默认帧缓冲，驱动无多采样 visual 时自动回退；Vulkan 多采样附件+resolve，设备钳制） | 4 |
+| `--aniso off\|4\|8\|16` | 各向异性过滤（三后端） | 8 |
+| `--tonemap on\|off` | ACES 色调映射（HUD/菜单不参与） | on |
+| `--exposure <f>` / `--temperature <-1..1>` | 曝光 / 色温（负冷正暖） | 0.95 / 0.15 |
+| `--height-fog <f>` | 高度雾强度（0=纯距离雾） | 0.35 |
+| `--scene on\|off\|both`（T 键） | ACC 场景 / ribbon | on |
+| `--autopilot --frames N --screenshot <png>` | 无头确定性驾驶+截图 | — |
+| `--bench` | 性能基准（帧时间/draws/三角/CPU 分段） | — |
+| `--backend-test` | 后端切换+resize+全屏脚本检查 | — |
+| `--hot-reload [--game-lib <path>]` | game.so 热重载驾驶循环 | off |
+| `--physics-thread on\|off` | 500Hz 物理独立线程 | on |
+
+后端矩阵：GL 4.6（请求，自动回退 4.5/4.3）与 Vulkan 均完整
+（场景/光照/阴影/MSAA/各向异性/色调映射）；D3D11 接口与 HLSL
+对齐、windows_amd64 对象代码生成通过，未实机（swapchain 见
+工程轮）。推荐档（GTX 950M 2GB）：`--res 1920x1080 --backend gl
+--shadows low --msaa 4 --aniso 8`；帧数不足先降阴影再降 MSAA。
+
+架构：`client`（SDL 窗口/输入/会话）→ `rhi`（Device vtable，
+GL/Vulkan/D3D11 三实现，Frame_Uniforms 帧块 + push 常量）；
+`race` 桥接 `sim`（500Hz 物理，独立线程快照）与 `track`；
+`content`/`assets` 加载 data/ 内容；`game`+`host` 热重载。
+文档索引见 [docs/INDEX.md](docs/INDEX.md)，许可证见
+[NOTICE.md](NOTICE.md)，一键验证 `tools/verify.sh`。

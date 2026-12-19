@@ -1,0 +1,21 @@
+# CI prepared Phase 13; enable after the repository home is decided.
+# TODO: pin the exact Odin dev-2026-12 nightly download URL once verified.
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Odin (dev-2026-12)
+        run: |
+          echo "TODO: download pinned Odin dev-2026-12 nightly and add to PATH"
+          echo "See README Windows section for the version lock rationale."
+          exit 1
+      - name: Unit tests
+        run: ./build.sh test
+      - name: Golden lap hash
+        run: |
+          ./build.sh golden
+          ./build/golden | tee golden.out
+          grep -q 433eadd906ac353a golden.out
