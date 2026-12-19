@@ -128,6 +128,12 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil, msaa: int =
 		st.shadow_bound_id = ds.id
 		st.shadow_far_bound_id = ds.id
 	}
+	// Default env binding: 1x1 white (reflections strength 0 until a
+	// session binds its baked env map).
+	if wt.id != 0 {
+		vk_bind_env_view(st, st.textures[wt.id].view)
+		st.env_bound_id = wt.id
+	}
 
 	dev.create_buffer = vk_create_buffer
 	dev.destroy_buffer = vk_destroy_buffer
@@ -144,6 +150,7 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil, msaa: int =
 	dev.set_frame_uniforms = vk_set_frame_uniforms
 	dev.set_shadow_texture = vk_set_shadow_texture
 	dev.set_shadow_far_texture = vk_set_shadow_far_texture
+	dev.set_env_texture = vk_set_env_texture
 	dev.set_anisotropy = vk_set_anisotropy
 	dev.shutdown = vk_shutdown
 	dev.capture = vk_readback
@@ -404,17 +411,19 @@ vk_create_descriptor_objects :: proc(st: ^Vk_State) -> bool {
 		return false
 	}
 	// Set 1: frame UBO (binding 0) + shadow map sampler (binding 1).
-	frame_bindings := [3]vk.DescriptorSetLayoutBinding{
+	frame_bindings := [4]vk.DescriptorSetLayoutBinding{
 		{binding = 0, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1,
 			stageFlags = {.VERTEX, .FRAGMENT}},
 		{binding = 1, descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1,
 			stageFlags = {.FRAGMENT}},
 		{binding = 2, descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1,
 			stageFlags = {.FRAGMENT}},
+		{binding = 3, descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1,
+			stageFlags = {.FRAGMENT}},
 	}
 	frame_layout_info := vk.DescriptorSetLayoutCreateInfo{
 		sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-		bindingCount = 3,
+		bindingCount = 4,
 		pBindings = &frame_bindings[0],
 	}
 	if !vk_check(vk.CreateDescriptorSetLayout(st.device, &frame_layout_info, nil, &st.frame_layout),
@@ -586,3 +595,24 @@ vk_bind_shadow_view :: proc(st: ^Vk_State, view: vk.ImageView, binding: u32) {
 	}
 }
 
+// Bind the baked env map view into both frame sets (binding 3), with
+// the diffuse sampler (mip chain for roughness sampling).
+@(private)
+vk_bind_env_view :: proc(st: ^Vk_State, view: vk.ImageView) {
+	for slot in 0 ..< 2 {
+		img_info := vk.DescriptorImageInfo{
+			sampler = st.sampler,
+			imageView = view,
+			imageLayout = .SHADER_READ_ONLY_OPTIMAL,
+		}
+		write := vk.WriteDescriptorSet{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = st.frame_set[slot],
+			dstBinding = 3,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &img_info,
+		}
+		vk.UpdateDescriptorSets(st.device, 1, &write, 0, nil)
+	}
+}

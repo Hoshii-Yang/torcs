@@ -390,6 +390,17 @@ vk_set_shadow_texture :: proc(dev: ^Device, tex: ^Texture) {
 }
 
 @(private)
+vk_set_env_texture :: proc(dev: ^Device, tex: ^Texture) {
+	st := vk_state(dev)
+	id := tex != nil && tex.id != 0 ? tex.id : st.white_tex
+	if id == st.env_bound_id || id == 0 { return }
+	if int(id) < len(st.textures) && st.textures[id].view != 0 {
+		vk_bind_env_view(st, st.textures[id].view)
+		st.env_bound_id = id
+	}
+}
+
+@(private)
 vk_set_shadow_far_texture :: proc(dev: ^Device, tex: ^Texture) {
 	st := vk_state(dev)
 	id := tex != nil && tex.id != 0 ? tex.id : st.default_shadow

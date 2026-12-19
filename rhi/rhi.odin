@@ -83,7 +83,7 @@ Pipeline :: struct {
 	vao: u32,
 }
 
-// Per-frame lighting block, std140 layout (mat4 + vec4s, 288 bytes).
+// Per-frame lighting block, std140 layout (mat4 + vec4s, 304 bytes).
 // sun_dir.xyz points TOWARD the sun; w = shadow sampling enabled.
 // sun_color.rgb is the diffuse light colour, w = shadow strength 0..1.
 // ambient.rgb ambient light, w = fog enabled. fog_params =
@@ -106,6 +106,10 @@ Frame_Uniforms :: struct {
 	// (near split end m, blend width m, far texel 1/size, bloom 0..1).
 	light_vp_far: [16]f32,
 	cascade:      [4]f32,
+	// Phase 15 GT-style baked reflections: env = (strength 0 = off,
+	// max env mip lod, unused, unused). The static equirect env map
+	// itself is bound with set_env_texture.
+	env:          [4]f32,
 }
 
 Device :: struct {
@@ -141,6 +145,9 @@ Device :: struct {
 	set_shadow_texture: proc(dev: ^Device, tex: ^Texture),
 	// Phase 14: far cascade shadow map (nil = single cascade).
 	set_shadow_far_texture: proc(dev: ^Device, tex: ^Texture),
+	// Phase 15: static equirect environment map for baked reflections
+	// (nil = none; shader then needs env.x == 0).
+	set_env_texture: proc(dev: ^Device, tex: ^Texture),
 	// Phase 13: anisotropic filtering level for diffuse textures
 	// (1 = off). Call before creating textures; clamped to device max.
 	set_anisotropy: proc(dev: ^Device, level: f32),

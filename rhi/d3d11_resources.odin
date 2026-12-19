@@ -34,6 +34,7 @@ cbuffer Frame : register(b1) {
 	float4 u_grade;
 	float4x4 u_light_vp_far;
 	float4 u_cascade;
+	float4 u_env_params;
 };
 Texture2D u_tex : register(t0);
 SamplerState u_samp : register(s0);
@@ -41,6 +42,8 @@ Texture2D u_shadow : register(t1);
 SamplerState u_shadow_samp : register(s1);
 Texture2D u_shadow_far : register(t2);
 SamplerState u_shadow_far_samp : register(s2);
+Texture2D u_env : register(t3);
+SamplerState u_env_samp : register(s3);
 
 struct VSIn {
 	float3 pos    : POSITION;
@@ -153,11 +156,29 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		float3 diffuse_rgb = use_tex ? float3(1, 1, 1) : i.color;
 		c = albedo * (u_mat_emis_flags.xyz + u_mat_amb.xyz * u_ambient.xyz)
 		  + albedo * diffuse_rgb * u_sun_color.xyz * (ndl * shadow);
-		if (u_mat_spec.w > 0.0 && ndl > 0.0) {
-			float3 v = normalize(u_cam_pos.xyz - i.world);
+		float3 v = normalize(u_cam_pos.xyz - i.world);
+		if (ndl > 0.0) {
 			float3 h = normalize(l + v);
 			float spec = pow(max(dot(n, h), 0.0), max(u_mat_amb.w, 1.0));
 			c += u_mat_spec.xyz * u_sun_color.xyz * spec * shadow;
+		}
+		// Phase 15 GT-style baked reflections (see GLSL twin):
+		// static equirect env map, roughness mip, Fresnel;
+		// u_mat_spec.w = material reflectivity.
+		if (u_env_params.x > 0.0 && u_mat_spec.w > 0.0) {
+			float3 rdir = reflect(-v, n);
+			float2 euv = float2(atan2(rdir.y, rdir.x) * 0.15915494 + 0.5,
+				acos(clamp(rdir.z, -1.0, 1.0)) * 0.31830989);
+			float rough = clamp(1.0 - log2(max(u_mat_amb.w, 1.0)) / 7.0,
+				0.05, 1.0);
+			float3 env = u_env.SampleLevel(u_env_samp, euv,
+				rough * u_env_params.y).rgb;
+			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+			float f = lerp(fres, 1.0, u_mat_spec.w * 0.55);
+			float3 tint = lerp(float3(1, 1, 1), albedo * 1.6,
+				u_mat_spec.w * 0.35);
+			c += env * tint * (u_env_params.x * u_mat_spec.w * f *
+				(0.55 + 0.45 * shadow));
 		}
 	} else {
 		c = albedo;
@@ -288,12 +309,15 @@ d3d_destroy_buffer :: proc(dev: ^Device, buf: ^Buffer) {
 d3d_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 	st := d3d_state(dev)
 	if w <= 0 || h <= 0 { return {} }
+	// Full mip chain (Phase 15): env-map roughness sampling needs
+	// mips, and diffuse minification matches GL/Vulkan GenerateMipmap.
 	desc := d3d11.TEXTURE2D_DESC{
-		Width = u32(w), Height = u32(h), MipLevels = 1, ArraySize = 1,
+		Width = u32(w), Height = u32(h), MipLevels = 0, ArraySize = 1,
 		Format = .R8G8B8A8_UNORM,
 		SampleDesc = {Count = 1},
 		Usage = .DEFAULT,
-		BindFlags = {.SHADER_RESOURCE},
+		BindFlags = {.SHADER_RESOURCE, .RENDER_TARGET},
+		MiscFlags = {.GENERATE_MIPS},
 	}
 	init := d3d11.SUBRESOURCE_DATA{
 		pSysMem = raw_data(pixels),
@@ -306,7 +330,7 @@ d3d_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 	srv_desc := d3d11.SHADER_RESOURCE_VIEW_DESC{
 		Format = .R8G8B8A8_UNORM,
 		ViewDimension = .TEXTURE2D,
-		Texture2D = {MostDetailedMip = 0, MipLevels = 1},
+		Texture2D = {MostDetailedMip = 0, MipLevels = 0xFFFFFFFF},
 	}
 	srv: ^d3d11.IShaderResourceView
 	if !d3d_check(st.device.CreateShaderResourceView(st.device,
@@ -314,6 +338,7 @@ d3d_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 		d3d_release(tex)
 		return {}
 	}
+	st.ctx.GenerateMips(st.ctx, srv)
 	append(&st.textures, D3D_Texture{tex = tex, srv = srv})
 	return Texture{id = u32(len(st.textures) - 1), width = w, height = h}
 }

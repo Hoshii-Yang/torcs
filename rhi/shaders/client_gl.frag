@@ -9,6 +9,7 @@ in vec3 v_world_pos;
 uniform sampler2D u_tex;
 uniform sampler2D u_shadow;
 uniform sampler2D u_shadow_far;
+uniform sampler2D u_env;
 uniform vec4 u_mat_amb;        // rgb ambient coeff, w shininess
 uniform vec4 u_mat_emis_flags; // rgb emissive, w packed flags (float int)
 uniform vec4 u_mat_spec;       // rgb specular coeff
@@ -26,6 +27,7 @@ out vec4 frag;
 uniform vec4 u_grade;
 uniform mat4 u_light_vp_far;
 uniform vec4 u_cascade; // split end, blend width, far texel, bloom
+uniform vec4 u_env_params; // reflection strength, max env lod
 vec3 apply_grade(vec3 c) {
 	if (u_grade.x < 0.5) return c;
 	c *= max(u_grade.y, 0.01);
@@ -126,6 +128,25 @@ void main() {
 		vec3 h = normalize(u_sun_dir.xyz + view_dir);
 		float spec = pow(max(dot(n, h), 0.0), max(u_mat_amb.w, 1.0));
 		c += u_mat_spec.rgb * u_sun_color.rgb * (spec * shadow * step(0.0, ndl));
+
+		// Phase 15 GT-style baked reflections: static equirect env
+		// map (generated per track/time-of-day, never re-rendered),
+		// roughness picks the mip level, Fresnel boosts grazing
+		// angles. u_mat_spec.w = material reflectivity (car paint
+		// high, asphalt low). Added before fog/tonemap.
+		if (u_env_params.x > 0.0 && u_mat_spec.w > 0.0) {
+			vec3 rdir = reflect(-view_dir, n);
+			vec2 euv = vec2(atan(rdir.y, rdir.x) * 0.15915494 + 0.5,
+				acos(clamp(rdir.z, -1.0, 1.0)) * 0.31830989);
+			float rough = clamp(1.0 - log2(max(u_mat_amb.w, 1.0)) / 7.0,
+				0.05, 1.0);
+			vec3 env = textureLod(u_env, euv, rough * u_env_params.y).rgb;
+			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
+			float f = mix(fres, 1.0, u_mat_spec.w * 0.55);
+			vec3 tint = mix(vec3(1.0), albedo * 1.6, u_mat_spec.w * 0.35);
+			c += env * tint * (u_env_params.x * u_mat_spec.w * f *
+				(0.55 + 0.45 * shadow));
+		}
 		if (u_ambient.w > 0.5) {
 			float dist = length(u_cam_pos.xyz - v_world_pos);
 			float f = clamp((dist - u_fog_params.x) /

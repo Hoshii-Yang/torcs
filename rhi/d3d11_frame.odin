@@ -94,6 +94,12 @@ d3d_set_shadow_far_texture :: proc(dev: ^Device, tex: ^Texture) {
 	st.shadow_far_tex_id = tex != nil ? tex.id : 0
 }
 
+@(private)
+d3d_set_env_texture :: proc(dev: ^Device, tex: ^Texture) {
+	st := d3d_state(dev)
+	st.env_tex_id = tex != nil ? tex.id : 0
+}
+
 // ----------------------------------------------------------------- draw ----
 
 @(private)
@@ -290,6 +296,13 @@ d3d_draw_range :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer
 	shadow_sampler := st.shadow_sampler
 	ctx.PSSetSamplers(ctx, 1, 1, &shadow_sampler)
 	ctx.PSSetSamplers(ctx, 2, 1, &shadow_sampler)
+	env_id := st.env_tex_id != 0 ? st.env_tex_id : st.white_tex
+	if int(env_id) < len(st.textures) && st.textures[env_id].srv != nil &&
+	   !pipe.shadow_pass {
+		env_srv := st.textures[env_id].srv
+		ctx.PSSetShaderResources(ctx, 3, 1, &env_srv)
+	}
+	ctx.PSSetSamplers(ctx, 3, 1, &sampler)
 
 	if ibuf.id != 0 && int(ibuf.id) < len(st.buffers) && st.buffers[ibuf.id].buf != nil {
 		ctx.IASetIndexBuffer(ctx, st.buffers[ibuf.id].buf, .R32_UINT, 0)

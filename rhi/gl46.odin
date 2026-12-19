@@ -25,11 +25,13 @@ Gl_State :: struct {
 	shadow_tex_id: u32, // bound on texture unit 1 when nonzero
 	shadow_far_tex_id: u32, // far cascade, texture unit 2
 	cur_tex2: u32,
+	env_tex_id: u32, // baked env map, texture unit 3
+	cur_tex3: u32,
 	shadow_fbo: u32,
 	in_shadow_pass: bool,
 	// Frame-uniform locations cached per program (GetUniformLocation
 	// per draw is measurable on software GL).
-	loc_cache: [16]struct { prog: u32, locs: [12]i32 },
+	loc_cache: [16]struct { prog: u32, locs: [13]i32 },
 	loc_cache_n: int,
 	// Phase 11 state cache: avoid redundant GL calls per draw.
 	uloc_cache: [64]struct { prog: u32, name: cstring, loc: i32 },
@@ -76,6 +78,7 @@ init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
 	dev.set_frame_uniforms = gl_set_frame_uniforms
 	dev.set_shadow_texture = gl_set_shadow_texture
 	dev.set_shadow_far_texture = gl_set_shadow_far_texture
+	dev.set_env_texture = gl_set_env_texture
 	dev.set_anisotropy = gl_set_anisotropy
 	dev.set_uniform_mat4 = gl_uniform_mat4
 	dev.set_uniform_vec4 = gl_uniform_vec4
@@ -254,6 +257,7 @@ gl_create_program :: proc(dev: ^Device, vertex_src, fragment_src: string) -> (Pr
 	if loc := gl.GetUniformLocation(prog, "u_tex"); loc >= 0 { gl.Uniform1i(loc, 0) }
 	if loc := gl.GetUniformLocation(prog, "u_shadow"); loc >= 0 { gl.Uniform1i(loc, 1) }
 	if loc := gl.GetUniformLocation(prog, "u_shadow_far"); loc >= 0 { gl.Uniform1i(loc, 2) }
+	if loc := gl.GetUniformLocation(prog, "u_env"); loc >= 0 { gl.Uniform1i(loc, 3) }
 	return Program{id = prog}, true
 }
 
@@ -389,6 +393,12 @@ gl_set_shadow_far_texture :: proc(dev: ^Device, tex: ^Texture) {
 }
 
 @(private)
+gl_set_env_texture :: proc(dev: ^Device, tex: ^Texture) {
+	st := gl_state(dev)
+	st.env_tex_id = tex != nil ? tex.id : 0
+}
+
+@(private)
 gl_set_anisotropy :: proc(dev: ^Device, level: f32) {
 	gl_state(dev).aniso = level
 }
@@ -398,10 +408,10 @@ gl_set_anisotropy :: proc(dev: ^Device, level: f32) {
 @(private)
 gl_apply_frame_uniforms :: proc(st: ^Gl_State, prog: u32) {
 	f := &st.frame
-	names := [12]cstring{"u_light_vp", "u_sun_dir", "u_sun_color", "u_ambient",
+	names := [13]cstring{"u_light_vp", "u_sun_dir", "u_sun_color", "u_ambient",
 		"u_fog_color", "u_fog_params", "u_cam_pos", "u_sky_horizon", "u_sky_zenith", "u_grade",
-		"u_light_vp_far", "u_cascade"}
-	locs: ^[12]i32
+		"u_light_vp_far", "u_cascade", "u_env_params"}
+	locs: ^[13]i32
 	for i in 0 ..< st.loc_cache_n {
 		if st.loc_cache[i].prog == prog { locs = &st.loc_cache[i].locs; break }
 	}
@@ -416,6 +426,7 @@ gl_apply_frame_uniforms :: proc(st: ^Gl_State, prog: u32) {
 	if locs[0] >= 0 { gl.UniformMatrix4fv(locs[0], 1, false, &f.light_vp[0]) }
 	if locs[10] >= 0 { gl.UniformMatrix4fv(locs[10], 1, false, &f.light_vp_far[0]) }
 	if locs[11] >= 0 { gl.Uniform4f(locs[11], f.cascade.x, f.cascade.y, f.cascade.z, f.cascade.w) }
+	if locs[12] >= 0 { gl.Uniform4f(locs[12], f.env.x, f.env.y, f.env.z, f.env.w) }
 	vecs := [9][4]f32{f.sun_dir, f.sun_color, f.ambient, f.fog_color,
 		f.fog_params, f.cam_pos, f.sky_horizon, f.sky_zenith, f.grade}
 	for v, i in vecs {
@@ -521,6 +532,12 @@ gl_draw_range :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer,
 		gl.BindTexture(gl.TEXTURE_2D, st.shadow_far_tex_id)
 		gl.ActiveTexture(gl.TEXTURE0)
 		st.cur_tex2 = st.shadow_far_tex_id
+	}
+	if st.env_tex_id != 0 && !st.in_shadow_pass && st.cur_tex3 != st.env_tex_id {
+		gl.ActiveTexture(gl.TEXTURE3)
+		gl.BindTexture(gl.TEXTURE_2D, st.env_tex_id)
+		gl.ActiveTexture(gl.TEXTURE0)
+		st.cur_tex3 = st.env_tex_id
 	}
 	if ibuf.id != 0 {
 		gl.DrawElements(gl.TRIANGLES, i32(index_count), gl.UNSIGNED_INT, rawptr(uintptr(index_offset * 4)))
