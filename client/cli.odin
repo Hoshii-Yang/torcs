@@ -2,6 +2,7 @@
 package main
 
 import "core:fmt"
+import "core:os"
 import "core:strconv"
 import "core:strings"
 import sdl "vendor:sdl3"
@@ -41,6 +42,9 @@ Client_Config :: struct {
 	touch_from_settings: bool, // settings.cfg touch_ui beats graphics.cfg
 	render_scale_from_settings: bool, // settings.cfg render_scale beats graphics.cfg
 	menu_theme:     int, // 0 XMB (default) 1 RGUI 2 Metro
+	dyn_res:        bool, // alpha2 Phase5 dynamic resolution
+	dyn_explicit:   bool, // --dynamic-res / settings set it (preset low must not stomp)
+	dyn_target_ms:  f32, // 0 = auto (low preset 33.3, else 16.7)
 	lighting:       Lighting,
 }
 
@@ -157,6 +161,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 		fmt.eprintf("[client] unknown settings weather %q, using clear\n", cfg.lighting.weather)
 		cfg.lighting.weather = "clear"
 	}
+	settings_scene_extras(&cfg) // preset=/dynamic_res= keys
 	for i := 1; i < len(args); i += 1 {
 		switch args[i] {
 		case "--frames":
@@ -339,6 +344,28 @@ parse_args :: proc(args: []string) -> Client_Config {
 		case "--touch-hover":
 			cfg.lighting.touch_ui = 1; cfg.cli_graphics += {.Touch_UI}
 			if i + 1 < len(args) { cfg.touch_hover = args[i+1]; i += 1 }
+		case "--preset":
+			if i + 1 < len(args) {
+				if !preset_apply_cli(&cfg, args[i+1]) {
+					fmt.eprintf("[client] unknown --preset %q (low|medium|high|ultra)\n", args[i+1])
+				}
+				i += 1
+			}
+		case "--dynamic-res":
+			if i + 1 < len(args) {
+				cfg.dyn_res = args[i+1] == "on"
+				cfg.dyn_explicit = true
+				i += 1
+			}
+		case "--dyn-target-ms":
+			if i + 1 < len(args) {
+				if v, vok := strconv.parse_f32(args[i+1]); vok && v >= 8 && v <= 100 {
+					cfg.dyn_target_ms = v
+				} else {
+					fmt.eprintf("[client] invalid --dyn-target-ms %q (want 8..100)\n", args[i+1])
+				}
+				i += 1
+			}
 		case "--scene":
 			if i + 1 < len(args) {
 				cfg.use_scene = args[i+1] != "off"
@@ -464,4 +491,106 @@ scene_apply_overlay :: proc(l: ^Lighting, cli_skip: bit_set[Graphics_Field]) {
 		set(cli_skip, .Env_IBL, &l.env_ibl, 0.35)
 		set(cli_skip, .Road_Reflection, &l.road_reflection, 1.6)
 	}
+}
+
+// ---- alpha2 Phase5 quality preset CLI/settings + dynamic res ----
+// The preset bundle itself is menu.odin QUALITY_PRESETS (LOW SPEC
+// render_scale 0.5/MSAA off/aniso off/low shadows/reflections+
+// bloom+contact AO off/720p window; MEDIUM/HIGH/ULTRA above it).
+// --preset reuses quality_preset_apply so menu and CLI can never
+// drift. Persistence: settings_save writes the component fields
+// (shadows/msaa/aniso/render_scale/reflections/bloom/contact_ao/
+// res), so the preset re-derives via quality_preset_index on the
+// next load; a hand-written preset= key (below) also works but
+// menu settings_save does not preserve unknown keys yet
+// (coordination: menu line to persist preset=/dynamic_res=).
+preset_apply_cli :: proc(cfg: ^Client_Config, name: string) -> bool {
+	idx := -1
+	switch name {
+	case "low", "low-spec", "lowspec": idx = 0
+	case "medium": idx = 1
+	case "high": idx = 2
+	case "ultra": idx = 3
+	}
+	if idx < 0 { return false }
+	quality_preset_apply(cfg, idx)
+	// Bundle fields beat graphics.cfg + settings render_scale.
+	cfg.cli_graphics += {.Render_Scale, .Reflections, .Bloom}
+	cfg.render_scale_from_settings = false
+	if idx == 0 && !cfg.dyn_explicit { cfg.dyn_res = true }
+	fmt.printf("[client] preset %s (render_scale %.2f, dyn_res %s)\n",
+		QUALITY_PRESETS[idx].name, cfg.lighting.render_scale,
+		cfg.dyn_res ? "on" : "off")
+	return true
+}
+
+// settings.cfg keys menu.odin does not know yet: preset=,
+// dynamic_res=on|off, dyn_target_ms=. Applied after settings_load
+// (so preset bundle beats component keys) and before CLI flags.
+settings_scene_extras :: proc(cfg: ^Client_Config) {
+	data, err := os.read_entire_file(SETTINGS_PATH, context.temp_allocator)
+	if err != nil { return }
+	for line in strings.split_lines(string(data), context.temp_allocator) {
+		line := strings.trim_space(line)
+		eq := strings.index_byte(line, '=')
+		if eq < 0 { continue }
+		key := strings.trim_space(line[:eq])
+		val := strings.trim_space(line[eq + 1:])
+		switch key {
+		case "preset":
+			if val != "" && !preset_apply_cli(cfg, val) {
+				fmt.eprintf("[client] unknown settings preset %q ignored\n", val)
+			}
+		case "dynamic_res":
+			cfg.dyn_res = val == "on"
+			cfg.dyn_explicit = true
+		case "dyn_target_ms":
+			if v, vok := strconv.parse_f32(val); vok && v >= 8 && v <= 100 {
+				cfg.dyn_target_ms = v
+			}
+		}
+	}
+}
+
+// Dynamic resolution state (main loop): frame-time EMA, step
+// render_scale by 0.05 within [0.5, base]. UI stays native
+// (render_frame reads lighting.render_scale per frame for the 3D
+// pass only). Hysteresis + cooldown stop oscillation; stepping
+// back up needs much more headroom than stepping down.
+Dyn_Res :: struct {
+	ema_ms:     f64,
+	base_scale: f32,
+	frames:     int,
+	cooldown:   int,
+}
+
+dyn_res_target_ms :: proc(cfg: ^Client_Config) -> f64 {
+	if cfg.dyn_target_ms > 0 { return f64(cfg.dyn_target_ms) }
+	// Auto: LOW SPEC aims 30fps (plan red line), others 60fps.
+	return quality_preset_index(cfg) == 0 ? 33.3 : 16.7
+}
+
+// Returns true when render_scale changed (caller logs).
+dyn_res_update :: proc(d: ^Dyn_Res, cfg: ^Client_Config,
+		frame_ms: f64) -> bool {
+	if frame_ms <= 0 || frame_ms > 1000 { return false }
+	d.frames += 1
+	d.ema_ms = d.ema_ms == 0 ? frame_ms :
+		d.ema_ms * 0.92 + frame_ms * 0.08
+	if d.frames < 45 { return false } // warmup: load/shader compile
+	if d.cooldown > 0 { d.cooldown -= 1; return false }
+	target := dyn_res_target_ms(cfg)
+	l := &cfg.lighting
+	round2 :: proc(v: f32) -> f32 { return f32(int(v * 100 + 0.5)) / 100 }
+	if d.ema_ms > target * 1.15 && l.render_scale > 0.5 {
+		l.render_scale = round2(max(0.5, l.render_scale - 0.05))
+		d.cooldown = 45
+		return true
+	}
+	if d.ema_ms < target * 0.65 && l.render_scale < d.base_scale {
+		l.render_scale = round2(min(d.base_scale, l.render_scale + 0.05))
+		d.cooldown = 90
+		return true
+	}
+	return false
 }

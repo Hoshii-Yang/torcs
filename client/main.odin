@@ -26,6 +26,10 @@
 //               [--touch-hold gas,left] [--touch-tap x,y] [--touch-hover x,y]
 //                               scripted touch injection (acceptance)
 //               [--render-scale 0.5..1]  3D resolution scale, UI native
+//               [--preset low|medium|high|ultra]  quality bundle
+//                               (low = LOW SPEC 720p + dynamic res)
+//               [--dynamic-res on|off] [--dyn-target-ms 8..100]
+//                               frame-time EMA steps render_scale
 //               [--list]   (print catalog and exit)
 package main
 
@@ -228,6 +232,13 @@ main :: proc() {
 	applied_preset, applied_weather := cfg.lighting.preset, cfg.lighting.weather
 	fmt.printf("[client] scene time=%s weather=%s\n",
 		applied_preset == "" ? "track" : applied_preset, applied_weather)
+	// alpha2 Phase5 dynamic resolution (base = starting scale;
+	// steps down under frame-time pressure, UI stays native).
+	dyn := Dyn_Res{base_scale = cfg.lighting.render_scale}
+	if cfg.dyn_res {
+		fmt.printf("[client] dynamic-res on, target %.1f ms, base scale %.2f\n",
+			dyn_res_target_ms(&cfg), dyn.base_scale)
+	}
 	if !cfg.hot_reload { gw.enabled = false }
 	if cfg.hot_reload {
 		shader_watcher_init(&sw, backend)
@@ -777,6 +788,14 @@ main :: proc() {
 		}
 		render_frame(&rend, &sess, cat, &cfg.lighting, &rst, &rlt, rlast_s, rp, &timings)
 		perf_record_frame(&perf, frame, timings, &sess)
+		if cfg.dyn_res && !paused && !show_menu {
+			ms := perf_ms(timings.t_frame0, timings.t_present1)
+			if dyn_res_update(&dyn, &cfg, ms) {
+				fmt.printf("[client] dynamic-res scale %.2f (ema %.1f ms, target %.1f)\n",
+					cfg.lighting.render_scale, dyn.ema_ms,
+					dyn_res_target_ms(&cfg))
+			}
+		}
 
 		frame_ms_total += f64(sdl.GetTicks() - frame_start)
 		frame += 1
