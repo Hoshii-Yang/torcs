@@ -79,10 +79,10 @@ hud_text :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32, text: string, 
 			px, py := -dy / l * thick / 2, dx / l * thick / 2
 			base := u32(len(verts))
 			append(verts,
-				Vertex{{x1-px, y1-py, 0}, color, {0,0}},
-				Vertex{{x1+px, y1+py, 0}, color, {0,0}},
-				Vertex{{x2+px, y2+py, 0}, color, {0,0}},
-				Vertex{{x2-px, y2-py, 0}, color, {0,0}})
+				Vertex{{x1-px, y1-py, 0}, color, {0,0}, {}},
+				Vertex{{x1+px, y1+py, 0}, color, {0,0}, {}},
+				Vertex{{x2+px, y2+py, 0}, color, {0,0}, {}},
+				Vertex{{x2-px, y2-py, 0}, color, {0,0}, {}})
 			append(indices, base, base+1, base+2, base, base+2, base+3)
 		}
 		cx += scale * 0.78
@@ -116,7 +116,8 @@ draw_hud :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program, speed
 		dev.destroy_buffer(dev, &mesh.ibuf)
 	}
 	ident := mat_identity()
-	dev.set_uniform_i32(dev, prog, "u_use_tex", 0)
+	dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags", {0, 0, 0, rhi.draw_flags(false, false, false)})
+	dev.set_uniform_vec4(dev, prog, "u_model_pos_yaw", {})
 	dev.set_uniform_mat4(dev, prog, "u_mvp", &ident)
 	pipe2 := pipe^
 	pipe2.depth_test = false
@@ -140,10 +141,10 @@ draw_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
 	// dim backdrop panel
 	base := u32(len(verts))
 	append(&verts,
-		Vertex{{-1, -1, 0}, {0.05, 0.07, 0.12}, {0, 0}},
-		Vertex{{1, -1, 0}, {0.05, 0.07, 0.12}, {0, 0}},
-		Vertex{{1, 1, 0}, {0.05, 0.07, 0.12}, {0, 0}},
-		Vertex{{-1, 1, 0}, {0.05, 0.07, 0.12}, {0, 0}})
+		Vertex{{-1, -1, 0}, {0.05, 0.07, 0.12}, {0, 0}, {}},
+		Vertex{{1, -1, 0}, {0.05, 0.07, 0.12}, {0, 0}, {}},
+		Vertex{{1, 1, 0}, {0.05, 0.07, 0.12}, {0, 0}, {}},
+		Vertex{{-1, 1, 0}, {0.05, 0.07, 0.12}, {0, 0}, {}})
 	append(&indices, base, base+1, base+2, base, base+2, base+3)
 
 	hud_text(&verts, &indices, "TORCS-ODIN", -0.30, 0.97, 0.11, yellow)
@@ -203,7 +204,8 @@ draw_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
 		dev.destroy_buffer(dev, &mesh.ibuf)
 	}
 	ident := mat_identity()
-	dev.set_uniform_i32(dev, prog, "u_use_tex", 0)
+	dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags", {0, 0, 0, rhi.draw_flags(false, false, false)})
+	dev.set_uniform_vec4(dev, prog, "u_model_pos_yaw", {})
 	dev.set_uniform_mat4(dev, prog, "u_mvp", &ident)
 	pipe2 := pipe^
 	pipe2.depth_test = false

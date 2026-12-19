@@ -64,9 +64,10 @@ norm3 :: proc(a: [3]f32) -> [3]f32 {
 }
 
 Vertex :: struct {
-	pos:   [3]f32,
-	color: [3]f32,
-	uv:    [2]f32,
+	pos:    [3]f32,
+	color:  [3]f32,
+	uv:     [2]f32,
+	normal: [3]f32, // world/model space; zero = unlit-only (HUD)
 }
 
 Mesh :: struct {
@@ -91,8 +92,8 @@ build_ribbon :: proc(tr: ^track.Track, lat0, lat1: f64, color: [3]f32, step: f64
 		if s > tr.total_length { s = tr.total_length }
 		p0 := track.point_at(tr, s, lat0)
 		p1 := track.point_at(tr, s, lat1)
-		append(verts, Vertex{{f32(p0.pos.x), f32(p0.pos.y), f32(p0.z)}, color, {0, f32(s/10)}})
-		append(verts, Vertex{{f32(p1.pos.x), f32(p1.pos.y), f32(p1.z)}, color, {1, f32(s/10)}})
+		append(verts, Vertex{{f32(p0.pos.x), f32(p0.pos.y), f32(p0.z)}, color, {0, f32(s/10)}, {0, 0, 1}})
+		append(verts, Vertex{{f32(p1.pos.x), f32(p1.pos.y), f32(p1.z)}, color, {1, f32(s/10)}, {0, 0, 1}})
 	}
 	for i in 0..<n {
 		a := base + u32(i*2)
@@ -132,14 +133,40 @@ build_track_parts :: proc(dev: ^rhi.Device, tr: ^track.Track) -> [3]Track_Part {
 }
 
 // Simple box (placeholder car), centred at origin, size sx,sy,sz, colour c.
+// 24 verts with face normals so it shades correctly.
 build_box :: proc(dev: ^rhi.Device, sx, sy, sz: f32, c: [3]f32) -> Mesh {
 	x, y, z := sx/2, sy/2, sz/2
-	verts := [?]Vertex{
-		{{-x,-y,0}, c, {0,0}}, {{x,-y,0}, c, {1,0}}, {{x,y,0}, c, {1,1}}, {{-x,y,0}, c, {0,1}},
-		{{-x,-y,z}, c, {0,0}}, {{x,-y,z}, c, {1,0}}, {{x,y,z}, c, {1,1}}, {{-x,y,z}, c, {0,1}},
+	// faces: +z top, -z bottom, +x front, -x back, +y left, -y right
+	verts: [dynamic]Vertex
+	indices: [dynamic]u32
+	defer delete(verts); defer delete(indices)
+	quad :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32,
+		a, b, cc, d: [3]f32, n, c: [3]f32) {
+		base := u32(len(verts))
+		append(verts,
+			Vertex{a, c, {0,0}, n}, Vertex{b, c, {1,0}, n},
+			Vertex{cc, c, {1,1}, n}, Vertex{d, c, {0,1}, n})
+		append(indices, base, base+1, base+2, base, base+2, base+3)
 	}
-	indices := [?]u32{0,1,2, 0,2,3, 4,6,5, 4,7,6, 0,4,1, 1,4,5, 1,5,2, 2,5,6, 2,6,3, 3,6,7, 3,7,0, 0,7,4}
+	quad(&verts, &indices, {-x,-y,z}, {x,-y,z}, {x,y,z}, {-x,y,z}, {0,0,1}, c)
+	quad(&verts, &indices, {-x,y,0}, {x,y,0}, {x,-y,0}, {-x,-y,0}, {0,0,-1}, c)
+	quad(&verts, &indices, {x,-y,0}, {x,y,0}, {x,y,z}, {x,-y,z}, {1,0,0}, c)
+	quad(&verts, &indices, {-x,y,0}, {-x,-y,0}, {-x,-y,z}, {-x,y,z}, {-1,0,0}, c)
+	quad(&verts, &indices, {x,y,0}, {-x,y,0}, {-x,y,z}, {x,y,z}, {0,1,0}, c)
+	quad(&verts, &indices, {-x,-y,0}, {x,-y,0}, {x,-y,z}, {-x,-y,z}, {0,-1,0}, c)
 	return upload_mesh(dev, verts[:], indices[:])
+}
+
+// Orthographic projection (GL NDC), for the shadow camera.
+mat_ortho :: proc(l, r, b, t, n, f: f32) -> Mat4 {
+	m := mat_identity()
+	m[0] = 2 / (r - l)
+	m[5] = 2 / (t - b)
+	m[10] = -2 / (f - n)
+	m[12] = -(r + l) / (r - l)
+	m[13] = -(t + b) / (t - b)
+	m[14] = -(f + n) / (f - n)
+	return m
 }
 
 mat_translate_rotz :: proc(x, y, z, heading: f32) -> Mat4 {
@@ -161,6 +188,10 @@ Scene_Chunk :: struct {
 	alpha_test:  bool,
 	double_side: bool,
 	blend:       bool,
+	mat_amb:     [3]f32,
+	mat_emis:    [3]f32,
+	mat_spec:    [3]f32,
+	mat_shi:     f32,
 	bounds_min:  [3]f32,
 	bounds_max:  [3]f32,
 	tris:        int,
@@ -195,6 +226,10 @@ build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
 					alpha_test = batch_alpha[bi],
 					double_side = batch.double_side,
 					blend = batch.blend,
+					mat_amb = batch.mat_amb,
+					mat_emis = batch.mat_emis,
+					mat_spec = batch.mat_spec,
+					mat_shi = batch.mat_shi,
 					bounds_min = {1e9, 1e9, 1e9},
 					bounds_max = {-1e9, -1e9, -1e9},
 				}})
@@ -202,10 +237,14 @@ build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
 				index[key] = ai
 			}
 			acc := &accums[ai]
+			// Face normal fallback for legacy .ac scenes (no normals).
+			face_n := norm3(cross3(sub3(tri[1].pos, tri[0].pos), sub3(tri[2].pos, tri[0].pos)))
 			for v in tri {
-				color := textured ? [3]f32{1, 1, 1} : v.color
+				_ = textured
 				pos := [3]f32{v.pos.x + offset.x, v.pos.y + offset.y, v.pos.z + offset.z}
-				append(&acc.verts, Vertex{pos, color, {v.uv.x, 1 - v.uv.y}})
+				n := v.normal
+				if dot3(n, n) < 0.25 { n = face_n } else { n = norm3(n) }
+				append(&acc.verts, Vertex{pos, v.color, {v.uv.x, 1 - v.uv.y}, n})
 				for ax in 0..<3 {
 					acc.chunk.bounds_min[ax] = min(acc.chunk.bounds_min[ax], pos[ax])
 					acc.chunk.bounds_max[ax] = max(acc.chunk.bounds_max[ax], pos[ax])

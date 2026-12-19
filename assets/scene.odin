@@ -34,6 +34,13 @@ Scene_Batch :: struct {
 	texture:     string, // base texture name, "" = untextured; owned
 	double_side: bool,
 	blend:       bool, // material trans > 0
+	// ACC material lighting coefficients (Phase 9): batches are keyed
+	// by material too, so these are uniform per batch.
+	mat_rgb:     [3]f32,
+	mat_amb:     [3]f32,
+	mat_emis:    [3]f32,
+	mat_spec:    [3]f32,
+	mat_shi:     f32,
 	vertices:    [dynamic]Scene_Vertex, // expanded triangles
 	bounds_min:  [3]f32,
 	bounds_max:  [3]f32,
@@ -51,7 +58,15 @@ Scene :: struct {
 @(private)
 Scene_Material :: struct {
 	rgb:   [3]f32,
+	amb:   [3]f32,
+	emis:  [3]f32,
+	spec:  [3]f32,
+	shi:   f32,
 	trans: f32,
+}
+
+DEFAULT_MATERIAL :: Scene_Material {
+	rgb = {1, 1, 1}, amb = {0.6, 0.6, 0.6}, spec = {0.05, 0.05, 0.05}, shi = 50,
 }
 
 load_scene :: proc(path: string, allocator := context.allocator) -> (scene: Scene, ok: bool) {
@@ -156,10 +171,10 @@ parse_scene :: proc(text: string, allocator := context.allocator) -> (scene: Sce
 			}
 			prim := flags & 0x0F
 			if (prim != 0 && prim != 4) || len(refs) < 3 { continue }
-			mat := Scene_Material{rgb = {1, 1, 1}}
+			mat := DEFAULT_MATERIAL
 			if mat_idx >= 0 && mat_idx < len(materials) { mat = materials[mat_idx] }
 			batch := scene_batch(&scene, &batch_index, obj_texture,
-				flags & 0x20 != 0, mat.trans > 0.01, allocator)
+				flags & 0x20 != 0, mat, allocator)
 			emit :: proc(batch: ^Scene_Batch, scene: ^Scene, a, b, c: Scene_Vertex, rgb: [3]f32) {
 				for v in ([3]Scene_Vertex{a, b, c}) {
 					v := v
@@ -194,9 +209,13 @@ parse_scene :: proc(text: string, allocator := context.allocator) -> (scene: Sce
 
 @(private)
 scene_batch :: proc(scene: ^Scene, index: ^map[string]int, texture: string,
-	double_side, blend: bool, allocator := context.allocator) -> ^Scene_Batch {
-	key := strings.concatenate({texture, double_side ? "|d" : "|s", blend ? "|b" : "|o"},
-		context.temp_allocator)
+	double_side: bool, mat: Scene_Material, allocator := context.allocator) -> ^Scene_Batch {
+	blend := mat.trans > 0.01
+	// Material coefficients join the key (rounded to 1/256 steps via
+	// the raw bytes) so per-batch lighting uniforms stay exact.
+	mat_key := transmute([size_of(Scene_Material)]byte)mat
+	key := strings.concatenate({texture, double_side ? "|d" : "|s", blend ? "|b" : "|o",
+		string(mat_key[:])}, context.temp_allocator)
 	if idx, found := index[key]; found {
 		return &scene.batches[idx]
 	}
@@ -204,6 +223,11 @@ scene_batch :: proc(scene: ^Scene, index: ^map[string]int, texture: string,
 		texture = strings.clone(texture, allocator),
 		double_side = double_side,
 		blend = blend,
+		mat_rgb = mat.rgb,
+		mat_amb = mat.amb,
+		mat_emis = mat.emis,
+		mat_spec = mat.spec,
+		mat_shi = mat.shi,
 		vertices = make([dynamic]Scene_Vertex, allocator),
 		bounds_min = {1e9, 1e9, 1e9},
 		bounds_max = {-1e9, -1e9, -1e9},
@@ -215,10 +239,26 @@ scene_batch :: proc(scene: ^Scene, index: ^map[string]int, texture: string,
 @(private)
 parse_material :: proc(line: string) -> Scene_Material {
 	// MATERIAL "name" rgb r g b amb .. emis .. spec .. shi n trans t
-	mat := Scene_Material{rgb = {1, 1, 1}}
+	mat := DEFAULT_MATERIAL
 	if idx := strings.index(line, " rgb "); idx >= 0 {
 		f := scan_floats(line[idx + 5:], 3)
 		mat.rgb = {f[0], f[1], f[2]}
+	}
+	if idx := strings.index(line, " amb "); idx >= 0 {
+		f := scan_floats(line[idx + 5:], 3)
+		mat.amb = {f[0], f[1], f[2]}
+	}
+	if idx := strings.index(line, " emis "); idx >= 0 {
+		f := scan_floats(line[idx + 6:], 3)
+		mat.emis = {f[0], f[1], f[2]}
+	}
+	if idx := strings.index(line, " spec "); idx >= 0 {
+		f := scan_floats(line[idx + 6:], 3)
+		mat.spec = {f[0], f[1], f[2]}
+	}
+	if idx := strings.index(line, " shi "); idx >= 0 {
+		f := scan_floats(line[idx + 5:], 1)
+		mat.shi = f[0]
 	}
 	if idx := strings.index(line, " trans "); idx >= 0 {
 		f := scan_floats(line[idx + 7:], 1)

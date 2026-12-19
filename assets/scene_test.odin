@@ -115,3 +115,26 @@ test_parse_scene_garbage :: proc(t: ^testing.T) {
 	defer destroy_scene(&scene)
 	testing.expect(t, !ok, "garbage rejected")
 }
+
+// Phase 9: material amb/emis/spec/shi parsed and keyed into batches.
+@(test)
+test_scene_material_lighting :: proc(t: ^testing.T) {
+	text := "AC3Db\n" +
+		"MATERIAL \"trees\" rgb 0.50 0.50 0.50 amb 0.50 0.50 0.50 emis 0.70 0.70 0.70 spec 0.00 0.00 0.00 shi 120 trans 0\n" +
+		"MATERIAL \"road\" rgb 1 1 1 amb 1 1 1 emis 0.15 0.15 0.15 spec 0.05 0.05 0.05 shi 50 trans 0\n" +
+		"OBJECT world\nkids 1\nOBJECT poly\ntexture \"tree.png\" base\n" +
+		"numvert 3\n0 0 0 0 1 0\n1 0 0 0 1 0\n0 0 1 0 1 0\n" +
+		"numsurf 1\nSURF 0x10\nmat 0\nrefs 3\n0 0 0\n1 1 0\n2 1 1\n" +
+		"OBJECT poly\ntexture \"tree.png\" base\n" +
+		"numvert 3\n0 0 0 0 1 0\n1 0 0 0 1 0\n0 0 1 0 1 0\n" +
+		"numsurf 1\nSURF 0x10\nmat 1\nrefs 3\n0 0 0\n1 1 0\n2 1 1\nkids 0\n"
+	scene, ok := parse_scene(text)
+	defer destroy_scene(&scene)
+	testing.expect(t, ok, "parse ok")
+	// Same texture, different materials -> two batches.
+	testing.expect_value(t, len(scene.batches), 2)
+	testing.expect_value(t, scene.batches[0].mat_emis, [3]f32{0.7, 0.7, 0.7})
+	testing.expect_value(t, scene.batches[0].mat_shi, f32(120))
+	testing.expect_value(t, scene.batches[1].mat_amb, [3]f32{1, 1, 1})
+	testing.expect_value(t, scene.batches[1].mat_spec, [3]f32{0.05, 0.05, 0.05})
+}

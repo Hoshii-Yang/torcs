@@ -1,0 +1,218 @@
+package main
+
+// Phase 9 lighting state: sun/ambient/fog/sky derived from the track
+// XML Graphic section, overridable by --sun / --time presets. Also the
+// shadow camera (single cascade ortho following the car) and the sky
+// dome mesh (official background-sky.png panorama cylinder, gradient
+// fallback in shader).
+
+import "core:math"
+import "../rhi"
+import "../track"
+
+Lighting :: struct {
+	enabled:      bool, // --lighting off = legacy unlit
+	shadow_size:  int,  // 0 = shadows off, else map size (1024/2048)
+	sun_dir:      [3]f32, // toward the sun, normalized
+	sun_color:    [3]f32,
+	ambient:      [3]f32,
+	fog_color:    [3]f32,
+	sky_horizon:  [3]f32,
+	sky_zenith:   [3]f32,
+	fog_start:    f32,
+	fog_end:      f32,
+	shadow_strength: f32,
+	// CLI overrides (applied after track env on every session load):
+	sun_override: bool,
+	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
+	sun_el_deg:   f32,
+	preset:       string, // "" | "noon" | "dusk" | "morning"
+}
+
+lighting_defaults :: proc() -> Lighting {
+	return Lighting{
+		enabled = true,
+		shadow_size = 1024, // --shadows high = 2048
+		fog_start = 350,
+		fog_end = 2600,
+		shadow_strength = 0.75,
+	}
+}
+
+to_f32_3 :: proc(v: [3]f64) -> [3]f32 {
+	return {f32(v.x), f32(v.y), f32(v.z)}
+}
+
+// Fill sun/ambient/fog/sky from the track environment, then apply
+// preset / explicit sun overrides.
+lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
+	env := tr.env
+	l.sun_color = to_f32_3(env.diffuse)
+	l.ambient = to_f32_3(env.ambient)
+	// Background colour is the upstream horizon/fog tint; zenith is a
+	// deepened version of it for the gradient fallback.
+	l.fog_color = to_f32_3(env.background)
+	l.sky_horizon = l.fog_color
+	l.sky_zenith = {
+		l.fog_color.x * 0.45,
+		l.fog_color.y * 0.62,
+		min(l.fog_color.z * 1.15 + 0.12, 1),
+	}
+	if env.has_light {
+		l.sun_dir = norm3(to_f32_3(env.light_pos))
+	} else {
+		l.sun_dir = norm3({0.5, -0.5, 1})
+	}
+	switch l.preset {
+	case "noon":
+		l.sun_dir = norm3({0.25, -0.35, 1})
+		l.sun_color = {1, 0.98, 0.94}
+		l.ambient = {0.32, 0.34, 0.38}
+		l.fog_color = {0.62, 0.72, 0.85}
+		l.sky_horizon = l.fog_color
+		l.sky_zenith = {0.20, 0.42, 0.85}
+	case "morning":
+		l.sun_dir = norm3({0.85, -0.25, 0.38})
+		l.sun_color = {1, 0.82, 0.62}
+		l.ambient = {0.26, 0.27, 0.32}
+		l.fog_color = {0.78, 0.72, 0.66}
+		l.sky_horizon = {0.95, 0.78, 0.60}
+		l.sky_zenith = {0.30, 0.48, 0.80}
+	case "dusk":
+		l.sun_dir = norm3({-0.88, -0.30, 0.16})
+		l.sun_color = {1, 0.52, 0.28}
+		l.ambient = {0.20, 0.19, 0.26}
+		l.fog_color = {0.72, 0.48, 0.38}
+		l.sky_horizon = {0.98, 0.55, 0.30}
+		l.sky_zenith = {0.16, 0.24, 0.52}
+	}
+	if l.sun_override {
+		az := math.to_radians(l.sun_az_deg)
+		el := math.to_radians(l.sun_el_deg)
+		l.sun_dir = {
+			math.cos(el) * math.cos(az),
+			math.cos(el) * math.sin(az),
+			math.sin(el),
+		}
+	}
+	// Keep the sun above the horizon so shadows stay sane.
+	if l.sun_dir.z < 0.05 {
+		l.sun_dir.z = 0.05
+		l.sun_dir = norm3(l.sun_dir)
+	}
+}
+
+SHADOW_RADIUS :: f32(95) // ortho half-extent around the focus point
+
+// Light view-projection for the shadow cascade: ortho box centred
+// ahead of the car, texel-snapped in light space to avoid shimmer.
+shadow_light_vp :: proc(l: ^Lighting, car_pos: [3]f32, heading: f32) -> Mat4 {
+	focus := [3]f32{
+		car_pos.x + math.cos(heading) * 35,
+		car_pos.y + math.sin(heading) * 35,
+		car_pos.z,
+	}
+	eye := [3]f32{
+		focus.x + l.sun_dir.x * 320,
+		focus.y + l.sun_dir.y * 320,
+		focus.z + l.sun_dir.z * 320,
+	}
+	up := [3]f32{0, 0, 1}
+	if abs(l.sun_dir.z) > 0.95 { up = {0, 1, 0} }
+	view := mat_look_at(eye, focus, up)
+	// Snap the focus to shadow texels: project focus into light view
+	// space, round to texel steps, shift the view translation back.
+	if l.shadow_size > 0 {
+		texel := 2 * SHADOW_RADIUS / f32(l.shadow_size)
+		fx := view[0] * focus.x + view[4] * focus.y + view[8] * focus.z + view[12]
+		fy := view[1] * focus.x + view[5] * focus.y + view[9] * focus.z + view[13]
+		view[12] += math.round(fx / texel) * texel - fx
+		view[13] += math.round(fy / texel) * texel - fy
+	}
+	proj := mat_ortho(-SHADOW_RADIUS, SHADOW_RADIUS,
+		-SHADOW_RADIUS, SHADOW_RADIUS, 20, 700)
+	return mat_mul(proj, view)
+}
+
+lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
+	cam_pos: [3]f32, shadows_on: bool) -> rhi.Frame_Uniforms {
+	fu: rhi.Frame_Uniforms
+	fu.light_vp = light_vp
+	fu.sun_dir = {l.sun_dir.x, l.sun_dir.y, l.sun_dir.z, shadows_on ? 1 : 0}
+	fu.sun_color = {l.sun_color.x, l.sun_color.y, l.sun_color.z, l.shadow_strength}
+	fu.ambient = {l.ambient.x, l.ambient.y, l.ambient.z, 1} // fog on
+	fu.fog_color = {l.fog_color.x, l.fog_color.y, l.fog_color.z, 1}
+	texel := l.shadow_size > 0 ? 1.0 / f32(l.shadow_size) : 0
+	fu.fog_params = {l.fog_start, l.fog_end, texel, 0.0015}
+	fu.cam_pos = {cam_pos.x, cam_pos.y, cam_pos.z, 1}
+	fu.sky_horizon = {l.sky_horizon.x, l.sky_horizon.y, l.sky_horizon.z, 1}
+	fu.sky_zenith = {l.sky_zenith.x, l.sky_zenith.y, l.sky_zenith.z, 1}
+	return fu
+}
+
+// Sky dome: panorama cylinder (upstream background-sky.ac proportions:
+// radius 3500, height +-885, 16 segments) plus a zenith cap fan so the
+// gradient/panorama covers overhead. Rendered rotation-only at the far
+// plane, so absolute size only sets the horizon elevation angle.
+// UV v: 1 at top rim, 0 at bottom rim (image row 0 = sky top, client
+// flips v on upload convention v' = 1-v like other textures... here we
+// bake final v directly: top rim v=0 samples image top).
+build_sky_dome :: proc(dev: ^rhi.Device) -> Mesh {
+	verts: [dynamic]Vertex
+	indices: [dynamic]u32
+	defer delete(verts)
+	defer delete(indices)
+	SEG :: 32
+	R :: f32(100)
+	// Taller than upstream's +-885/3500 cylinder so the panorama rim
+	// stays out of the typical view; v is remapped so the image
+	// horizon (v~0.42) sits at eye level, top rim samples image top.
+	H :: f32(70)
+	V_TOP :: f32(0)
+	V_BOT :: f32(0.84)
+	for i in 0 ..< SEG {
+		a0 := f32(i) / SEG * 2 * math.PI
+		a1 := f32(i + 1) / SEG * 2 * math.PI
+		// Inside view: wind so front faces point inward (cull off in
+		// pipe_sky anyway; keep consistent winding).
+		p := proc(a, z: f32) -> [3]f32 {
+			return {math.cos(a) * R, math.sin(a) * R, z}
+		}
+		u0 := f32(i) / SEG
+		u1 := f32(i + 1) / SEG
+		base := u32(len(verts))
+		append(&verts,
+			Vertex{p(a0, -H), {1,1,1}, {u0, V_BOT}, {}},
+			Vertex{p(a1, -H), {1,1,1}, {u1, V_BOT}, {}},
+			Vertex{p(a1, H), {1,1,1}, {u1, V_TOP}, {}},
+			Vertex{p(a0, H), {1,1,1}, {u0, V_TOP}, {}})
+		append(&indices, base, base+1, base+2, base, base+2, base+3)
+		// Zenith cap fan to a centre point above.
+		base = u32(len(verts))
+		append(&verts,
+			Vertex{p(a0, H), {1,1,1}, {u0, V_TOP}, {}},
+			Vertex{p(a1, H), {1,1,1}, {u1, V_TOP}, {}},
+			Vertex{{0, 0, R}, {1,1,1}, {(u0+u1)/2, V_TOP}, {}})
+		append(&indices, base, base+1, base+2)
+		// Nadir cap (below horizon, gradient darkens / panorama edge).
+		base = u32(len(verts))
+		append(&verts,
+			Vertex{p(a1, -H), {1,1,1}, {u1, V_BOT}, {}},
+			Vertex{p(a0, -H), {1,1,1}, {u0, V_BOT}, {}},
+			Vertex{{0, 0, -R}, {1,1,1}, {(u0+u1)/2, V_BOT}, {}})
+		append(&indices, base, base+1, base+2)
+	}
+	return upload_mesh(dev, verts[:], indices[:])
+}
+
+// Per-draw material uniforms for the Client/Shadow programs.
+set_material :: proc(dev: ^rhi.Device, prog: rhi.Program,
+	amb, emis, spec: [3]f32, shi: f32, flags: f32) {
+	dev.set_uniform_vec4(dev, prog, "u_mat_amb", {amb.x, amb.y, amb.z, shi})
+	dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags", {emis.x, emis.y, emis.z, flags})
+	dev.set_uniform_vec4(dev, prog, "u_mat_spec", {spec.x, spec.y, spec.z, 0})
+}
+
+DEFAULT_MAT_AMB :: [3]f32{0.6, 0.6, 0.6}
+DEFAULT_MAT_EMIS :: [3]f32{0.05, 0.05, 0.05}
+DEFAULT_MAT_SPEC :: [3]f32{0.25, 0.25, 0.25}

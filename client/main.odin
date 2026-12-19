@@ -7,6 +7,8 @@
 //               [--backend gl|vulkan|d3d11] [--autopilot] [--frames N]
 //               [--screenshot out.ppm] [--topdown]
 //               [--scene on|off]  official ACC scene vs procedural ribbon (T toggles)
+//               [--lighting on|off] [--shadows on|off|low|high]
+//               [--sun az,el] [--time noon|morning|dusk]  (L toggles lighting)
 //               [--backend-test]  scripted switch+resize verification
 //               [--list]   (print catalog and exit)
 package main
@@ -26,40 +28,6 @@ import "../rhi"
 import "../sim"
 import "../track"
 import "../vehicle"
-
-VS :: `#version 450 core
-layout(location=0) in vec3 pos;
-layout(location=1) in vec3 color;
-layout(location=2) in vec2 uv;
-uniform mat4 u_mvp;
-out vec3 v_color;
-out vec2 v_uv;
-void main() {
-	v_color = color;
-	v_uv = uv;
-	gl_Position = u_mvp * vec4(pos, 1.0);
-}
-`
-
-FS :: `#version 450 core
-in vec3 v_color;
-in vec2 v_uv;
-uniform sampler2D u_tex;
-uniform int u_use_tex;
-uniform int u_alpha_test;
-out vec4 frag;
-void main() {
-	vec3 c = v_color;
-	float a = 1.0;
-	if (u_use_tex != 0) {
-		vec4 t = texture(u_tex, v_uv);
-		if (u_alpha_test != 0 && t.a < 0.5) discard;
-		c *= t.rgb;
-		a = t.a;
-	}
-	frag = vec4(c, a);
-}
-`
 
 BASE_TRACK_DIR :: "reference/speed-dreams-data/data/tracks/circuit/jarama"
 BASE_CAR_DIR :: "reference/speed-dreams-data/data/cars/models/sc-cavallo-360"
@@ -81,6 +49,10 @@ Session :: struct {
 	stat_tris:    int, // scene triangles drawn last frame
 	car_mesh:    Mesh,
 	car_tex:     rhi.Texture,
+	sky_mesh:    Mesh,
+	sky_tex:     rhi.Texture, // background-sky.png panorama, id 0 = gradient
+	shadow_tex:  rhi.Texture, // shadow map, id 0 = shadows unavailable
+	stat_shadow_draws: int,
 	audio:       Audio,
 	car:         sim.Car,
 	binding:     race.Track_Binding,
@@ -118,6 +90,10 @@ session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
 	dev.destroy_buffer(dev, &s.car_mesh.vbuf)
 	dev.destroy_buffer(dev, &s.car_mesh.ibuf)
 	if s.car_tex.id != 0 { dev.destroy_texture(dev, &s.car_tex) }
+	dev.destroy_buffer(dev, &s.sky_mesh.vbuf)
+	dev.destroy_buffer(dev, &s.sky_mesh.ibuf)
+	if s.sky_tex.id != 0 { dev.destroy_texture(dev, &s.sky_tex) }
+	if s.shadow_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_tex) }
 	track.destroy(s.tr)
 	vehicle.destroy(s.veh)
 	delete(s.track_label)
@@ -298,7 +274,7 @@ find_engine_wav :: proc(car_dir: string) -> string {
 	return os.exists(base) ? strings.clone(base) : ""
 }
 
-session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci: ^content.Car_Info) -> bool {
+session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci: ^content.Car_Info, lighting: ^Lighting) -> bool {
 	session_destroy(dev, s)
 	tr, terr := track.load_file(ti.xml_path)
 	if terr != .None {
@@ -326,6 +302,24 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	s.track_tex = load_track_textures(dev, &s.track_parts, ti.dir)
 	session_load_scene(dev, s, ti)
 	s.car_mesh, s.car_tex = build_car(dev, ci, veh)
+	s.sky_mesh = build_sky_dome(dev)
+	sky_path := strings.concatenate({ti.dir, "/background-sky.png"})
+	if os.exists(sky_path) {
+		s.sky_tex = load_texture(dev, sky_path)
+	} else {
+		delete(sky_path)
+	}
+	if lighting.shadow_size > 0 && dev.create_shadow_map != nil {
+		s.shadow_tex = dev.create_shadow_map(dev, lighting.shadow_size)
+		if s.shadow_tex.id == 0 {
+			fmt.eprintf("[client] shadow map creation failed, shadows off\n")
+		}
+	}
+	lighting_apply_track(lighting, tr)
+	fmt.printf("[client] sun dir (%.2f, %.2f, %.2f) ambient (%.2f, %.2f, %.2f) sky_tex %v shadow %d\n",
+		lighting.sun_dir.x, lighting.sun_dir.y, lighting.sun_dir.z,
+		lighting.ambient.x, lighting.ambient.y, lighting.ambient.z,
+		s.sky_tex.id != 0, s.shadow_tex.width)
 
 	wav := find_engine_wav(ci.dir)
 	if wav != "" {
@@ -367,7 +361,8 @@ session_reset :: proc(s: ^Session) {
 // race state (car, lap timer, gear, launch, driver). Falls back to the
 // old backend if the target cannot initialise.
 switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
-	sel_track, sel_car: int, target: rhi.Backend, win_w, win_h: int) -> bool {
+	sel_track, sel_car: int, target: rhi.Backend, win_w, win_h: int,
+	lighting: ^Lighting) -> bool {
 	if target == rend.backend { return true }
 	saved_car := sess.car
 	saved_lt := sess.lt
@@ -386,7 +381,7 @@ switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		if !ok { return false }
 	}
 	rend^ = new_rend
-	if !session_load(&rend.dev, sess, &cat.tracks[sel_track], &cat.cars[sel_car]) {
+	if !session_load(&rend.dev, sess, &cat.tracks[sel_track], &cat.cars[sel_car], lighting) {
 		return false
 	}
 	sess.car = saved_car
@@ -414,6 +409,7 @@ main :: proc() {
 	car_key := "sc-cavallo-360"
 	backend := rhi.Backend.OpenGL46
 	backend_test := false
+	lighting := lighting_defaults()
 	args := os.args
 	for i := 1; i < len(args); i += 1 {
 		switch args[i] {
@@ -441,6 +437,29 @@ main :: proc() {
 				i += 1
 			}
 		case "--backend-test": backend_test = true
+		case "--lighting":
+			if i + 1 < len(args) { lighting.enabled = args[i+1] != "off"; i += 1 }
+		case "--shadows":
+			if i + 1 < len(args) {
+				switch args[i+1] {
+				case "off": lighting.shadow_size = 0
+				case "low": lighting.shadow_size = 1024
+				case "high", "on": lighting.shadow_size = 2048
+				}
+				i += 1
+			}
+		case "--sun":
+			if i + 1 < len(args) {
+				parts := strings.split(args[i+1], ",", context.temp_allocator)
+				if len(parts) == 2 {
+					lighting.sun_az_deg, _ = strconv.parse_f32(parts[0])
+					lighting.sun_el_deg, _ = strconv.parse_f32(parts[1])
+					lighting.sun_override = true
+				}
+				i += 1
+			}
+		case "--time":
+			if i + 1 < len(args) { lighting.preset = args[i+1]; i += 1 }
 		case "--scene":
 			if i + 1 < len(args) {
 				use_scene = args[i+1] != "off"
@@ -501,7 +520,7 @@ main :: proc() {
 	}
 
 	sess: Session
-	if !session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car]) {
+	if !session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car], &lighting) {
 		os.exit(1)
 	}
 
@@ -530,11 +549,11 @@ main :: proc() {
 				case sdl.K_END: menu_move(&sel_track, &sel_car, menu_col, 100000, cat)
 				case sdl.K_B:
 					target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
-					if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h) {
+					if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting) {
 						running = false
 					}
 				case sdl.K_RETURN, sdl.K_KP_ENTER:
-					if session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car]) {
+					if session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car], &lighting) {
 						show_menu = false
 						paused = false
 						accum = 0
@@ -546,9 +565,10 @@ main :: proc() {
 				case sdl.K_P: paused = !paused
 				case sdl.K_M: show_menu = true; paused = true
 				case sdl.K_T: use_scene = !use_scene
+				case sdl.K_L: lighting.enabled = !lighting.enabled
 				case sdl.K_B:
 					target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
-					if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h) {
+					if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting) {
 						running = false
 					}
 				case sdl.K_R: session_reset(&sess)
@@ -567,7 +587,7 @@ main :: proc() {
 				target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
 				fmt.printf("[client] backend-test: switch at frame 60 (pos %.1f,%.1f time %.2f)\n",
 					sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
-				if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h) {
+				if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting) {
 					running = false
 				}
 			case 90:
@@ -577,7 +597,7 @@ main :: proc() {
 				target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
 				fmt.printf("[client] backend-test: switch back at frame 120 (pos %.1f,%.1f time %.2f)\n",
 					sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
-				if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h) {
+				if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting) {
 					running = false
 				}
 			}
@@ -628,32 +648,97 @@ main :: proc() {
 		}
 		dev := &rend.dev
 		dev.set_viewport(dev, win_w, win_h)
-		dev.begin_frame(dev, 0.45, 0.65, 0.85, 1)
+		clear := lighting.enabled ? lighting.fog_color : [3]f32{0.45, 0.65, 0.85}
+		dev.begin_frame(dev, clear.x, clear.y, clear.z, 1)
 
 		proj := mat_perspective(math.to_radians(f32(60)), f32(win_w)/f32(max(win_h, 1)), 0.1, 6000)
 		view: Mat4
+		eye: [3]f32
 		if topdown {
-			view = mat_look_at({sess.bounds_cx, sess.bounds_cy, sess.bounds_span * 0.75},
-				{sess.bounds_cx, sess.bounds_cy, 0}, {0, 1, 0})
+			eye = {sess.bounds_cx, sess.bounds_cy, sess.bounds_span * 0.75}
+			view = mat_look_at(eye, {sess.bounds_cx, sess.bounds_cy, 0}, {0, 1, 0})
 		} else {
 			h := f32(sess.car.st.yaw)
-			eye := [3]f32{f32(sess.car.st.pos.x) - math.cos(h)*13, f32(sess.car.st.pos.y) - math.sin(h)*13, f32(sess.car.st.pos.z) + 5.5}
+			eye = {f32(sess.car.st.pos.x) - math.cos(h)*13, f32(sess.car.st.pos.y) - math.sin(h)*13, f32(sess.car.st.pos.z) + 5.5}
 			tgt := [3]f32{f32(sess.car.st.pos.x) + math.cos(h)*18, f32(sess.car.st.pos.y) + math.sin(h)*18, f32(sess.car.st.pos.z) + 1}
 			view = mat_look_at(eye, tgt, {0, 0, 1})
 		}
 		vp := mat_mul(proj, view)
-		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &vp)
 		draw_scene := use_scene && sess.scene_ok
+		lit := lighting.enabled
+		shadows_on := lit && sess.shadow_tex.id != 0
+		car_pos := [3]f32{f32(sess.car.st.pos.x), f32(sess.car.st.pos.y), f32(sess.car.st.pos.z)}
+		light_vp := shadow_light_vp(&lighting, car_pos, f32(sess.car.st.yaw))
+		fu := lighting_frame_uniforms(&lighting, light_vp, eye, shadows_on)
+		dev.set_frame_uniforms(dev, &fu)
+		if shadows_on {
+			dev.set_shadow_texture(dev, &sess.shadow_tex)
+		} else {
+			dev.set_shadow_texture(dev, nil)
+		}
 		sess.stat_draws = 0
 		sess.stat_tris = 0
+		sess.stat_shadow_draws = 0
+		model := mat_translate_rotz(car_pos.x, car_pos.y, car_pos.z, f32(sess.car.st.yaw))
+
+		if shadows_on {
+			// Shadow pass: casters into the depth map (alpha-test
+			// discard in the depth shader for trees/fences).
+			dev.begin_shadow_pass(dev, &sess.shadow_tex)
+			dev.set_uniform_mat4(dev, rend.shadow_prog, "u_mvp", &light_vp)
+			dev.set_uniform_vec4(dev, rend.shadow_prog, "u_model_pos_yaw", {})
+			if draw_scene {
+				planes := frustum_planes(light_vp)
+				for &chunk in sess.scene_chunks {
+					if chunk.blend { continue }
+					if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
+					p := chunk.double_side ? &rend.pipe_shadow : &rend.pipe_shadow_cull
+					set_material(dev, rend.shadow_prog, chunk.mat_amb, chunk.mat_emis,
+						chunk.mat_spec, chunk.mat_shi,
+						rhi.draw_flags(chunk.tex >= 0, chunk.alpha_test, false))
+					tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
+					dev.draw(dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
+					sess.stat_shadow_draws += 1
+				}
+			}
+			car_light_mvp := mat_mul(light_vp, model)
+			dev.set_uniform_mat4(dev, rend.shadow_prog, "u_mvp", &car_light_mvp)
+			set_material(dev, rend.shadow_prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
+				DEFAULT_MAT_SPEC, 60,
+				rhi.draw_flags(sess.car_tex.id != 0, false, false))
+			dev.draw(dev, &rend.pipe_shadow, sess.car_mesh.vbuf, sess.car_mesh.ibuf,
+				sess.car_mesh.index_count, &sess.car_tex)
+			sess.stat_shadow_draws += 1
+		}
+		dev.begin_main_pass(dev)
+
+		if lit {
+			// Sky dome: rotation-only view, far plane, no depth write.
+			sky_view := view
+			sky_view[12] = 0; sky_view[13] = 0; sky_view[14] = 0
+			sky_mvp := mat_mul(proj, sky_view)
+			dev.set_uniform_mat4(dev, rend.sky_prog, "u_mvp", &sky_mvp)
+			dev.set_uniform_vec4(dev, rend.sky_prog, "u_model_pos_yaw", {})
+			// Preset skies (dusk/morning/noon) use the gradient so the
+			// panorama's baked daytime does not fight the sun.
+			use_pano := sess.sky_tex.id != 0 && lighting.preset == ""
+			set_material(dev, rend.sky_prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
+				DEFAULT_MAT_SPEC, 1, rhi.draw_flags(use_pano, false, false))
+			dev.draw(dev, &rend.pipe_sky, sess.sky_mesh.vbuf, sess.sky_mesh.ibuf,
+				sess.sky_mesh.index_count, use_pano ? &sess.sky_tex : nil)
+		}
+
+		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &vp)
+		dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw", {})
 		if draw_scene {
 			planes := frustum_planes(vp)
 			for &chunk in sess.scene_chunks {
 				if chunk.blend { continue }
 				if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
 				p := chunk.double_side ? &rend.pipe : &rend.pipe_cull
-				dev.set_uniform_i32(dev, rend.prog, "u_use_tex", chunk.tex >= 0 ? 1 : 0)
-				dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", chunk.alpha_test ? 1 : 0)
+				set_material(dev, rend.prog, chunk.mat_amb, chunk.mat_emis,
+					chunk.mat_spec, chunk.mat_shi,
+					rhi.draw_flags(chunk.tex >= 0, chunk.alpha_test, lit))
 				tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
 				dev.draw(dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
 				sess.stat_draws += 1
@@ -661,35 +746,39 @@ main :: proc() {
 			}
 		}
 		if !draw_scene || scene_both {
-			dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", 0)
 			for part, i in sess.track_parts {
-				dev.set_uniform_i32(dev, rend.prog, "u_use_tex", sess.track_tex[i].id != 0 ? 1 : 0)
+				set_material(dev, rend.prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
+					DEFAULT_MAT_SPEC, 30,
+					rhi.draw_flags(sess.track_tex[i].id != 0, false, lit))
 				dev.draw(dev, &rend.pipe, part.mesh.vbuf, part.mesh.ibuf, part.mesh.index_count, &sess.track_tex[i])
 			}
 		}
-		model := mat_translate_rotz(f32(sess.car.st.pos.x), f32(sess.car.st.pos.y), f32(sess.car.st.pos.z), f32(sess.car.st.yaw))
 		mvp := mat_mul(vp, model)
 		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &mvp)
-		dev.set_uniform_i32(dev, rend.prog, "u_use_tex", sess.car_tex.id != 0 ? 1 : 0)
-		dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", 0)
+		dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw",
+			{car_pos.x, car_pos.y, car_pos.z, f32(sess.car.st.yaw)})
+		set_material(dev, rend.prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
+			DEFAULT_MAT_SPEC, 60,
+			rhi.draw_flags(sess.car_tex.id != 0, false, lit))
 		dev.draw(dev, &rend.pipe, sess.car_mesh.vbuf, sess.car_mesh.ibuf, sess.car_mesh.index_count, &sess.car_tex)
 		if draw_scene {
 			// Translucent scene batches last (glass, water).
 			dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &vp)
+			dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw", {})
 			planes := frustum_planes(vp)
 			for &chunk in sess.scene_chunks {
 				if !chunk.blend { continue }
 				if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
 				p := chunk.double_side ? &rend.pipe_blend : &rend.pipe_blend_cull
-				dev.set_uniform_i32(dev, rend.prog, "u_use_tex", chunk.tex >= 0 ? 1 : 0)
-				dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", 0)
+				set_material(dev, rend.prog, chunk.mat_amb, chunk.mat_emis,
+					chunk.mat_spec, chunk.mat_shi,
+					rhi.draw_flags(chunk.tex >= 0, false, lit))
 				tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
 				dev.draw(dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
 				sess.stat_draws += 1
 				sess.stat_tris += chunk.tris
 			}
 		}
-		dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", 0)
 
 		speed_kmh := math.sqrt(sess.car.st.vel_local.x*sess.car.st.vel_local.x + sess.car.st.vel_local.y*sess.car.st.vel_local.y) * 3.6
 		cur_lap := sess.lt.started ? sess.car.st.time - sess.lt.lap_start : 0
@@ -711,10 +800,10 @@ main :: proc() {
 		frame += 1
 		if frames_limit >= 0 && frame >= frames_limit { running = false }
 	}
-	fmt.printf("[client] rendered %d frames on %s, avg frame %.2f ms, scene draws %d, scene tris drawn %d/%d\n",
+	fmt.printf("[client] rendered %d frames on %s, avg frame %.2f ms, scene draws %d, shadow draws %d, scene tris drawn %d/%d\n",
 		frame, rhi.backend_name(rend.backend),
 		frame > 0 ? frame_ms_total / f64(frame) : 0,
-		sess.stat_draws, sess.stat_tris, sess.scene_tris)
+		sess.stat_draws, sess.stat_shadow_draws, sess.stat_tris, sess.scene_tris)
 	session_destroy(&rend.dev, &sess)
 	destroy_renderer(&rend)
 }
@@ -774,7 +863,7 @@ build_car :: proc(dev: ^rhi.Device, ci: ^content.Car_Info, veh: ^vehicle.Vehicle
 			defer delete(verts)
 			for v, i in acc.vertices {
 				// model: x forward, y up, z lateral -> world local: x fwd, y left, z up
-				verts[i] = Vertex{{v.pos.x, -v.pos.z, v.pos.y}, {1, 1, 1}, {v.uv.x, 1 - v.uv.y}}
+				verts[i] = Vertex{{v.pos.x, -v.pos.z, v.pos.y}, {1, 1, 1}, {v.uv.x, 1 - v.uv.y}, norm3({v.normal.x, -v.normal.z, v.normal.y})}
 			}
 			indices := make([]u32, len(verts))
 			defer delete(indices)

@@ -15,16 +15,21 @@ Renderer :: struct {
 	window:      ^sdl.Window,
 	gl_ctx:      sdl.GLContext,
 	dev:         rhi.Device,
-	prog:        rhi.Program,
+	prog:        rhi.Program, // Client (lit/unlit)
+	sky_prog:    rhi.Program,
+	shadow_prog: rhi.Program,
 	pipe:        rhi.Pipeline,
 	pipe_cull:   rhi.Pipeline,
 	pipe_blend:  rhi.Pipeline,
 	pipe_blend_cull: rhi.Pipeline,
+	pipe_sky:    rhi.Pipeline,
+	pipe_shadow: rhi.Pipeline,      // casters, double-sided
+	pipe_shadow_cull: rhi.Pipeline, // casters, back-face culled
 }
 
 // Pipeline.attrs is a slice; it must point at storage that outlives the
 // Renderer value copies, hence a package-level array (never mutated).
-RENDERER_ATTRS := [3]rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}}
+RENDERER_ATTRS := [4]rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}, {3, 3, 32}}
 
 // Create window + device for the backend. On failure returns ok=false and
 // leaves nothing allocated (caller may fall back to GL).
@@ -107,13 +112,22 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int) -> (rend: Renderer, ok:
 		}
 		fmt.printf("[client] backend d3d11 (offscreen, no present yet)\n")
 	}
-	prog, pok := rend.dev.create_program(&rend.dev, VS, FS)
+	prog, pok := rend.dev.create_program_kind(&rend.dev, .Client)
 	if !pok {
 		fmt.eprintf("[client] create_program failed on %s\n", rhi.backend_name(backend))
 		destroy_renderer(&rend)
 		return {}, false
 	}
 	rend.prog = prog
+	sky_prog, sok := rend.dev.create_program_kind(&rend.dev, .Sky)
+	shadow_prog, shok := rend.dev.create_program_kind(&rend.dev, .Shadow_Depth)
+	if !sok || !shok {
+		fmt.eprintf("[client] sky/shadow program failed on %s\n", rhi.backend_name(backend))
+		destroy_renderer(&rend)
+		return {}, false
+	}
+	rend.sky_prog = sky_prog
+	rend.shadow_prog = shadow_prog
 	attrs := RENDERER_ATTRS[:]
 	rend.pipe = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
 		depth_test = true}
@@ -123,6 +137,13 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int) -> (rend: Renderer, ok:
 		depth_test = true, blend = true}
 	rend.pipe_blend_cull = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
 		depth_test = true, blend = true, cull_back = true}
+	rend.pipe_sky = rhi.Pipeline{program = sky_prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, depth_write_disable = true, depth_lequal = true}
+	rend.pipe_shadow = rhi.Pipeline{program = shadow_prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, no_color_write = true, shadow_pass = true, depth_bias = 2}
+	rend.pipe_shadow_cull = rhi.Pipeline{program = shadow_prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, no_color_write = true, shadow_pass = true, depth_bias = 2,
+		cull_back = true}
 	return rend, true
 }
 
@@ -131,6 +152,12 @@ destroy_renderer :: proc(rend: ^Renderer) {
 	if rend.dev.shutdown != nil {
 		if rend.prog.id != 0 {
 			rend.dev.destroy_program(&rend.dev, &rend.prog)
+		}
+		if rend.sky_prog.id != 0 {
+			rend.dev.destroy_program(&rend.dev, &rend.sky_prog)
+		}
+		if rend.shadow_prog.id != 0 {
+			rend.dev.destroy_program(&rend.dev, &rend.shadow_prog)
 		}
 		rend.dev.shutdown(&rend.dev)
 	}

@@ -1,16 +1,34 @@
 // OpenGL 4.6 backend for the RHI. Requires a current GL 4.6 core context;
-// call init_gl46 with the platform proc-address loader (e.g. SDL3 GL_GetProcAddress).
+// call init_gl46 with the platform proc-address loader (e.g. SDL3
+// GL_GetProcAddress). Shader sources are embedded from rhi/shaders/
+// (*_gl.vert/.frag); the Vulkan twins carry identical math.
 package rhi
 
 import gl "vendor:OpenGL"
 import "core:fmt"
 import "core:strings"
 
+GL_CLIENT_VS :: #load("shaders/client_gl.vert", string)
+GL_CLIENT_FS :: #load("shaders/client_gl.frag", string)
+GL_SKY_VS :: #load("shaders/sky_gl.vert", string)
+GL_SKY_FS :: #load("shaders/sky_gl.frag", string)
+GL_SHADOW_VS :: #load("shaders/shadow_gl.vert", string)
+GL_SHADOW_FS :: #load("shaders/shadow_gl.frag", string)
+
 @(private)
 Gl_State :: struct {
 	swap_proc: Swap_Proc,
 	swap_user: rawptr,
 	width, height: int, // last set_viewport, for capture
+	clear: [4]f32,
+	frame: Frame_Uniforms,
+	shadow_tex_id: u32, // bound on texture unit 1 when nonzero
+	shadow_fbo: u32,
+	in_shadow_pass: bool,
+	// Frame-uniform locations cached per program (GetUniformLocation
+	// per draw is measurable on software GL).
+	loc_cache: [16]struct { prog: u32, locs: [9]i32 },
+	loc_cache_n: int,
 }
 
 init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
@@ -24,15 +42,21 @@ init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
 	dev.create_buffer = gl_create_buffer
 	dev.destroy_buffer = gl_destroy_buffer
 	dev.create_texture_rgba = gl_create_texture
+	dev.create_shadow_map = gl_create_shadow_map
 	dev.destroy_texture = gl_destroy_texture
 	dev.create_program = gl_create_program
+	dev.create_program_kind = gl_create_program_kind
 	dev.destroy_program = gl_destroy_program
 	dev.begin_frame = gl_begin_frame
+	dev.begin_shadow_pass = gl_begin_shadow_pass
+	dev.begin_main_pass = gl_begin_main_pass
 	dev.end_frame = gl_end_frame
 	dev.shutdown = gl_shutdown
 	dev.capture = gl_capture
 	dev.set_viewport = gl_set_viewport
 	dev.draw = gl_draw
+	dev.set_frame_uniforms = gl_set_frame_uniforms
+	dev.set_shadow_texture = gl_set_shadow_texture
 	dev.set_uniform_mat4 = gl_uniform_mat4
 	dev.set_uniform_vec4 = gl_uniform_vec4
 	dev.set_uniform_vec3 = gl_uniform_vec3
@@ -43,6 +67,11 @@ init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
 
 gl_version_string :: proc() -> string {
 	return string(gl.GetString(gl.VERSION))
+}
+
+@(private)
+gl_state :: proc(dev: ^Device) -> ^Gl_State {
+	return (^Gl_State)(dev.impl)
 }
 
 @(private)
@@ -77,6 +106,26 @@ gl_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 	gl.GenerateMipmap(gl.TEXTURE_2D)
 	gl.BindTexture(gl.TEXTURE_2D, 0)
 	return Texture{id = id, width = w, height = h}
+}
+
+// Depth texture for shadow mapping: sampled manually (compare mode NONE,
+// depth in .r), clamp-to-border with border depth 1 (outside = lit).
+@(private)
+gl_create_shadow_map :: proc(dev: ^Device, size: int) -> Texture {
+	id: u32
+	gl.GenTextures(1, &id)
+	gl.BindTexture(gl.TEXTURE_2D, id)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_BORDER)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_BORDER)
+	border := [4]f32{1, 1, 1, 1}
+	gl.TexParameterfv(gl.TEXTURE_2D, gl.TEXTURE_BORDER_COLOR, &border[0])
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.NONE)
+	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT32F, i32(size), i32(size),
+		0, gl.DEPTH_COMPONENT, gl.FLOAT, nil)
+	gl.BindTexture(gl.TEXTURE_2D, 0)
+	return Texture{id = id, width = size, height = size}
 }
 
 @(private)
@@ -129,7 +178,21 @@ gl_create_program :: proc(dev: ^Device, vertex_src, fragment_src: string) -> (Pr
 		gl.DeleteProgram(prog)
 		return {}, false
 	}
+	// Sampler units are fixed: u_tex = 0, u_shadow = 1.
+	gl.UseProgram(prog)
+	if loc := gl.GetUniformLocation(prog, "u_tex"); loc >= 0 { gl.Uniform1i(loc, 0) }
+	if loc := gl.GetUniformLocation(prog, "u_shadow"); loc >= 0 { gl.Uniform1i(loc, 1) }
 	return Program{id = prog}, true
+}
+
+@(private)
+gl_create_program_kind :: proc(dev: ^Device, kind: Program_Kind) -> (Program, bool) {
+	switch kind {
+	case .Client: return gl_create_program(dev, GL_CLIENT_VS, GL_CLIENT_FS)
+	case .Sky: return gl_create_program(dev, GL_SKY_VS, GL_SKY_FS)
+	case .Shadow_Depth: return gl_create_program(dev, GL_SHADOW_VS, GL_SHADOW_FS)
+	}
+	return {}, false
 }
 
 @(private)
@@ -142,20 +205,51 @@ gl_destroy_program :: proc(dev: ^Device, prog: ^Program) {
 
 @(private)
 gl_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
-	gl.ClearColor(r, g, b, a)
+	st := gl_state(dev)
+	st.clear = {r, g, b, a}
+	st.in_shadow_pass = false
+}
+
+@(private)
+gl_begin_shadow_pass :: proc(dev: ^Device, shadow_tex: ^Texture) {
+	st := gl_state(dev)
+	if st.shadow_fbo == 0 {
+		gl.GenFramebuffers(1, &st.shadow_fbo)
+	}
+	gl.BindFramebuffer(gl.FRAMEBUFFER, st.shadow_fbo)
+	gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT,
+		gl.TEXTURE_2D, shadow_tex.id, 0)
+	gl.DrawBuffer(gl.NONE)
+	gl.ReadBuffer(gl.NONE)
+	gl.Viewport(0, 0, i32(shadow_tex.width), i32(shadow_tex.height))
+	gl.ClearDepth(1)
+	gl.Clear(gl.DEPTH_BUFFER_BIT)
+	st.in_shadow_pass = true
+}
+
+@(private)
+gl_begin_main_pass :: proc(dev: ^Device) {
+	st := gl_state(dev)
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.Viewport(0, 0, i32(st.width), i32(st.height))
+	gl.ClearColor(st.clear.r, st.clear.g, st.clear.b, st.clear.a)
+	gl.ClearDepth(1)
 	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+	st.in_shadow_pass = false
 }
 
 @(private)
 gl_end_frame :: proc(dev: ^Device) {
-	st := (^Gl_State)(dev.impl)
+	st := gl_state(dev)
 	if st != nil && st.swap_proc != nil { st.swap_proc(st.swap_user) }
 }
 
 @(private)
 gl_shutdown :: proc(dev: ^Device) {
-	if dev.impl != nil {
-		free((^Gl_State)(dev.impl))
+	st := gl_state(dev)
+	if st != nil {
+		if st.shadow_fbo != 0 { gl.DeleteFramebuffers(1, &st.shadow_fbo) }
+		free(st)
 		dev.impl = nil
 	}
 }
@@ -164,7 +258,7 @@ gl_shutdown :: proc(dev: ^Device) {
 // (row 0 = top). Must be called before end_frame (back buffer).
 @(private)
 gl_capture :: proc(dev: ^Device) -> (pixels: []u8, w, h: int, ok: bool) {
-	st := (^Gl_State)(dev.impl)
+	st := gl_state(dev)
 	if st == nil || st.width <= 0 || st.height <= 0 { return nil, 0, 0, false }
 	w, h = st.width, st.height
 	raw := make([]u8, w * h * 4)
@@ -180,20 +274,77 @@ gl_capture :: proc(dev: ^Device) -> (pixels: []u8, w, h: int, ok: bool) {
 
 @(private)
 gl_set_viewport :: proc(dev: ^Device, w, h: int) {
-	if st := (^Gl_State)(dev.impl); st != nil {
+	st := gl_state(dev)
+	if st != nil {
 		st.width, st.height = w, h
 	}
-	gl.Viewport(0, 0, i32(w), i32(h))
+	if st == nil || !st.in_shadow_pass {
+		gl.Viewport(0, 0, i32(w), i32(h))
+	}
+}
+
+@(private)
+gl_set_frame_uniforms :: proc(dev: ^Device, fu: ^Frame_Uniforms) {
+	gl_state(dev).frame = fu^
+}
+
+@(private)
+gl_set_shadow_texture :: proc(dev: ^Device, tex: ^Texture) {
+	st := gl_state(dev)
+	st.shadow_tex_id = tex != nil ? tex.id : 0
+}
+
+// Apply the frame block to the currently bound program (unknown uniform
+// names resolve to -1 and are skipped, e.g. sky/shadow programs).
+@(private)
+gl_apply_frame_uniforms :: proc(st: ^Gl_State, prog: u32) {
+	f := &st.frame
+	names := [9]cstring{"u_light_vp", "u_sun_dir", "u_sun_color", "u_ambient",
+		"u_fog_color", "u_fog_params", "u_cam_pos", "u_sky_horizon", "u_sky_zenith"}
+	locs: ^[9]i32
+	for i in 0 ..< st.loc_cache_n {
+		if st.loc_cache[i].prog == prog { locs = &st.loc_cache[i].locs; break }
+	}
+	if locs == nil {
+		if st.loc_cache_n >= len(st.loc_cache) { return }
+		entry := &st.loc_cache[st.loc_cache_n]
+		st.loc_cache_n += 1
+		entry.prog = prog
+		for name, i in names { entry.locs[i] = gl.GetUniformLocation(prog, name) }
+		locs = &entry.locs
+	}
+	if locs[0] >= 0 { gl.UniformMatrix4fv(locs[0], 1, false, &f.light_vp[0]) }
+	vecs := [8][4]f32{f.sun_dir, f.sun_color, f.ambient, f.fog_color,
+		f.fog_params, f.cam_pos, f.sky_horizon, f.sky_zenith}
+	for v, i in vecs {
+		if locs[i + 1] >= 0 { gl.Uniform4f(locs[i + 1], v.x, v.y, v.z, v.w) }
+	}
 }
 
 @(private)
 gl_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_count: int, tex: ^Texture) {
+	st := gl_state(dev)
 	if pipe.vao == 0 {
 		gl.GenVertexArrays(1, &pipe.vao)
 	}
 	gl.BindVertexArray(pipe.vao)
 	gl.UseProgram(pipe.program.id)
-	if pipe.depth_test { gl.Enable(gl.DEPTH_TEST) } else { gl.Disable(gl.DEPTH_TEST) }
+	gl_apply_frame_uniforms(st, pipe.program.id)
+	if pipe.depth_test {
+		gl.Enable(gl.DEPTH_TEST)
+		gl.DepthFunc(pipe.depth_lequal ? gl.LEQUAL : gl.LESS)
+	} else {
+		gl.Disable(gl.DEPTH_TEST)
+	}
+	gl.DepthMask(!pipe.depth_write_disable)
+	gl.ColorMask(!pipe.no_color_write, !pipe.no_color_write,
+		!pipe.no_color_write, !pipe.no_color_write)
+	if pipe.depth_bias != 0 {
+		gl.Enable(gl.POLYGON_OFFSET_FILL)
+		gl.PolygonOffset(pipe.depth_bias, pipe.depth_bias * 4)
+	} else {
+		gl.Disable(gl.POLYGON_OFFSET_FILL)
+	}
 	if pipe.blend {
 		gl.Enable(gl.BLEND)
 		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
@@ -214,6 +365,11 @@ gl_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index
 	if tex != nil && tex.id != 0 {
 		gl.ActiveTexture(gl.TEXTURE0)
 		gl.BindTexture(gl.TEXTURE_2D, tex.id)
+	}
+	if st.shadow_tex_id != 0 && !st.in_shadow_pass {
+		gl.ActiveTexture(gl.TEXTURE1)
+		gl.BindTexture(gl.TEXTURE_2D, st.shadow_tex_id)
+		gl.ActiveTexture(gl.TEXTURE0)
 	}
 	if ibuf.id != 0 {
 		gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibuf.id)

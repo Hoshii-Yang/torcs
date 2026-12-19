@@ -4,12 +4,24 @@
 // offscreen target otherwise), D3D11 (d3d11.odin, Windows only, offscreen
 // render target until its swapchain iteration; d3d11_stub.odin elsewhere).
 //
-// Frame contract: set_viewport(w, h) -> begin_frame(clear) -> draws ->
-// end_frame (submit + present). capture() may be called instead of /
-// before end_frame to read the frame back as RGBA8 (row 0 = top of the
-// image); on Vulkan it finishes and presents the frame itself, so the
+// Frame contract: set_viewport(w, h) -> begin_frame(clear) ->
+// [begin_shadow_pass(shadow_tex) -> caster draws ->] begin_main_pass ->
+// draws -> end_frame (submit + present). capture() may be called instead
+// of / before end_frame to read the frame back as RGBA8 (row 0 = top of
+// the image); on Vulkan it finishes and presents the frame itself, so the
 // following end_frame is a safe no-op. shutdown() releases the device;
 // all resources must be destroyed first.
+//
+// Programs come in three kinds (create_program_kind): Client (lit/unlit
+// scene+HUD), Sky (panorama/gradient dome), Shadow_Depth (depth-only
+// casters). Per-draw uniforms are set by name (u_mvp, u_model_pos_yaw,
+// u_mat_amb, u_mat_emis_flags, u_mat_spec; flags packed in
+// u_mat_emis_flags.w: bit0 use_tex, bit1 alpha_test, bit2 lit).
+// Per-frame lighting state is one Frame_Uniforms block
+// (set_frame_uniforms). The shadow map sampled by the Client program is
+// bound with set_shadow_texture (nil = none; shader then needs
+// sun_dir.w == 0). Shader sources live in rhi/shaders/ (GL and Vulkan
+// twins with identical math).
 package rhi
 
 // Platform present callback for backends whose swap lives outside the RHI
@@ -20,6 +32,12 @@ Backend :: enum {
 	OpenGL46,
 	Vulkan,
 	D3D11,
+}
+
+Program_Kind :: enum {
+	Client,
+	Sky,
+	Shadow_Depth,
 }
 
 Buffer_Kind :: enum {
@@ -55,29 +73,62 @@ Pipeline :: struct {
 	depth_test: bool,
 	blend:      bool,
 	cull_back:  bool,
-	// backend-private state (GL VAO etc.)
+	// Phase 9 extensions (zero values = legacy behaviour):
+	depth_write_disable: bool, // sky dome
+	depth_lequal:        bool, // sky dome far-plane trick
+	no_color_write:      bool, // shadow casters
+	shadow_pass:         bool, // pipeline targets the shadow render pass
+	depth_bias:          f32,  // polygon offset factor+units (shadow acne)
+	// backend-private state (GL VAO / Vulkan pipeline cache slot)
 	vao: u32,
+}
+
+// Per-frame lighting block, std140 layout (mat4 + vec4s, 192 bytes).
+// sun_dir.xyz points TOWARD the sun; w = shadow sampling enabled.
+// sun_color.rgb is the diffuse light colour, w = shadow strength 0..1.
+// ambient.rgb ambient light, w = fog enabled. fog_params =
+// (start m, end m, shadow texel size 1/size, shadow depth bias).
+Frame_Uniforms :: struct {
+	light_vp:    [16]f32,
+	sun_dir:     [4]f32,
+	sun_color:   [4]f32,
+	ambient:     [4]f32,
+	fog_color:   [4]f32,
+	fog_params:  [4]f32,
+	cam_pos:     [4]f32,
+	sky_horizon: [4]f32,
+	sky_zenith:  [4]f32,
 }
 
 Device :: struct {
 	backend: Backend,
 	// Backend-private state (Vulkan/D3D11 keep their device objects and
-	// resource tables here; GL is stateless and leaves it nil).
+	// resource tables here; GL keeps a small state struct).
 	impl: rawptr,
 	// vtable filled by backend init
 	create_buffer:  proc(dev: ^Device, kind: Buffer_Kind, data: []byte, elem_size: int) -> Buffer,
 	destroy_buffer: proc(dev: ^Device, buf: ^Buffer),
 	create_texture_rgba: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture,
+	// Depth texture usable as shadow render target + sampled map.
+	// Returns id 0 when unsupported (D3D11 stub path).
+	create_shadow_map: proc(dev: ^Device, size: int) -> Texture,
 	destroy_texture: proc(dev: ^Device, tex: ^Texture),
 	create_program: proc(dev: ^Device, vertex_src, fragment_src: string) -> (Program, bool),
+	create_program_kind: proc(dev: ^Device, kind: Program_Kind) -> (Program, bool),
 	destroy_program: proc(dev: ^Device, prog: ^Program),
 	begin_frame: proc(dev: ^Device, clear_r, clear_g, clear_b, clear_a: f32),
+	// Record casters into the shadow map (between begin_frame and
+	// begin_main_pass). Draws use Shadow_Depth pipelines.
+	begin_shadow_pass: proc(dev: ^Device, shadow_tex: ^Texture),
+	begin_main_pass: proc(dev: ^Device),
 	end_frame: proc(dev: ^Device), // submit + present (see frame contract)
 	shutdown: proc(dev: ^Device),
 	// RGBA8 readback of the current frame, row 0 = top; caller deletes.
 	capture: proc(dev: ^Device) -> (pixels: []u8, w, h: int, ok: bool),
 	set_viewport: proc(dev: ^Device, w, h: int),
 	draw: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_count: int, tex: ^Texture),
+	set_frame_uniforms: proc(dev: ^Device, fu: ^Frame_Uniforms),
+	set_shadow_texture: proc(dev: ^Device, tex: ^Texture),
 	set_uniform_mat4: proc(dev: ^Device, prog: Program, name: cstring, m: ^[16]f32),
 	set_uniform_vec4: proc(dev: ^Device, prog: Program, name: cstring, v: [4]f32),
 	set_uniform_vec3: proc(dev: ^Device, prog: Program, name: cstring, v: [3]f32),
@@ -97,4 +148,13 @@ backend_name :: proc(b: Backend) -> string {
 	case .D3D11: return "d3d11"
 	}
 	return "?"
+}
+
+// Packed per-draw flags for u_mat_emis_flags.w.
+draw_flags :: proc(use_tex, alpha_test, lit: bool) -> f32 {
+	f := 0
+	if use_tex { f |= 1 }
+	if alpha_test { f |= 2 }
+	if lit { f |= 4 }
+	return f32(f)
 }
