@@ -10,7 +10,7 @@
 //  - create_program receives GLSL source; D3D11 cannot compile GLSL, so the
 //    source text is ignored and the embedded HLSL equivalent of the
 //    client's shader pair is compiled at runtime with D3DCompile
-//    (d3dcompiler_47). Only u_mvp (mat4) / u_use_tex (int) uniforms and
+//    (d3dcompiler_47). Only u_mvp (mat4) / u_use_tex / u_alpha_test and
 //    the u_tex texture are wired, via one constant buffer shared by VS/PS.
 //    Clip z is remapped GL [-1,1] -> D3D [0,1] in the VS; no Y flip (D3D
 //    NDC is Y-up like GL) and no uv flip (uv(0,0) reads upload row 0 in
@@ -50,9 +50,10 @@ D3D_Program :: struct {
 	ps:       ^d3d11.IPixelShader,
 	vs_code:  []byte, // kept for input-layout creation
 	push: struct {
-		mvp:     [16]f32,
-		use_tex: i32,
-		_pad:    [3]i32,
+		mvp:        [16]f32,
+		use_tex:    i32,
+		alpha_test: i32,
+		_pad:       [2]i32,
 	},
 }
 
@@ -121,7 +122,8 @@ D3D_HLSL: string : `
 cbuffer Push : register(b0) {
 	float4x4 u_mvp;
 	int u_use_tex;
-	int3 _pad;
+	int u_alpha_test;
+	int2 _pad;
 };
 Texture2D u_tex : register(t0);
 SamplerState u_samp : register(s0);
@@ -149,8 +151,14 @@ VSOut vs_main(VSIn i) {
 
 float4 ps_main(VSOut i) : SV_Target {
 	float3 c = i.color;
-	if (u_use_tex != 0) c *= u_tex.Sample(u_samp, i.uv).rgb;
-	return float4(c, 1.0);
+	float a = 1.0;
+	if (u_use_tex != 0) {
+		float4 t = u_tex.Sample(u_samp, i.uv);
+		if (u_alpha_test != 0 && t.a < 0.5) discard;
+		c *= t.rgb;
+		a = t.a;
+	}
+	return float4(c, a);
 }
 `
 
@@ -617,8 +625,12 @@ d3d_uniform_mat4 :: proc(dev: ^Device, prog: Program, name: cstring, m: ^[16]f32
 
 @(private)
 d3d_uniform_i32 :: proc(dev: ^Device, prog: Program, name: cstring, v: i32) {
-	if string(name) != "u_use_tex" { return }
-	if p := d3d_program(dev, prog); p != nil { p.push.use_tex = v }
+	p := d3d_program(dev, prog)
+	if p == nil { return }
+	switch string(name) {
+	case "u_use_tex": p.push.use_tex = v
+	case "u_alpha_test": p.push.alpha_test = v
+	}
 }
 
 @(private)
