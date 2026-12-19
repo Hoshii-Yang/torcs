@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Assemble dist/torcs-odin/ : exe + SDL3.dll + docs + content fetcher.
+# The ~5 GB content set (data/) and base assets (reference/) are NOT
+# copied by default; fetch data separately (see dist README.txt).
+#   ./package.sh [--with-base]   --with-base also copies
+#                                reference/speed-dreams-data (~400 MB)
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+DIST="$ROOT/dist/torcs-odin"
+WITH_BASE=0
+[ "${1:-}" = "--with-base" ] && WITH_BASE=1
+
+rm -rf "$DIST"
+mkdir -p "$DIST/tools"
+
+if [ -f "$ROOT/build/torcs-odin.exe" ]; then
+	cp "$ROOT/build/torcs-odin.exe" "$DIST/"
+	EXE_LINE="torcs-odin.exe        present (copied from build/)"
+else
+	cat > "$DIST/EXE_MISSING.txt" <<'EOF'
+torcs-odin.exe is not in this package yet.
+Build it on Windows from the repo root:  build.bat release
+(or .\build.ps1 release), then re-run the package script.
+See README.md, "Windows" section, for the pinned toolchain.
+EOF
+	EXE_LINE="torcs-odin.exe        MISSING (see EXE_MISSING.txt)"
+fi
+
+if [ -f "$ROOT/third_party/sdl3/lib/x64/SDL3.dll" ]; then
+	cp "$ROOT/third_party/sdl3/lib/x64/SDL3.dll" "$DIST/"
+	SDL_LINE="SDL3.dll              present (from third_party/sdl3, must sit beside the exe)"
+else
+	SDL_LINE="SDL3.dll              MISSING (copy third_party\\sdl3\\lib\\x64\\SDL3.dll beside the exe)"
+fi
+
+cp "$ROOT/README.md" "$DIST/README.md"
+cp "$ROOT/tools/fetch_content.py" "$DIST/tools/"
+cp "$ROOT/tools/fetch_content.bat" "$DIST/tools/"
+
+if [ "$WITH_BASE" = 1 ] && [ -d "$ROOT/reference/speed-dreams-data" ]; then
+	mkdir -p "$DIST/reference"
+	cp -r "$ROOT/reference/speed-dreams-data" "$DIST/reference/"
+	BASE_LINE="reference/speed-dreams-data  included (--with-base)"
+else
+	BASE_LINE="reference/speed-dreams-data  NOT included (base Jarama/Cavallo + shared textures; copy from the repo or use --with-base)"
+fi
+
+cat > "$DIST/DEPENDENCIES.txt" <<EOF
+TORCS-Odin distribution contents / dependencies
+================================================
+$EXE_LINE
+$SDL_LINE
+README.md             full docs (build, run, parameters)
+tools/fetch_content.* downloads the content set into .\\data (needs Python 3)
+$BASE_LINE
+data/                 NOT included (~5.1 GB): run tools\\fetch_content.bat
+                      once; it fetches 74 tracks + 92 cars with sha256
+                      checks into .\\data next to the exe.
+
+Runtime requirements (Windows x64):
+- SDL3.dll beside the exe (above); no installer, no registry.
+- GPU driver with OpenGL 4.6 (default backend) or Vulkan 1.x
+  (--backend vulkan loads vulkan-1.dll from the driver at runtime).
+- Run the exe from this folder: content paths (data/, reference/)
+  are resolved relative to the working directory.
+- Build-time only (not needed to run): Odin dev-2026-12-nightly,
+  MSVC + Windows SDK, SDL3 3.2.28 VC devel package. See README.md.
+EOF
+
+cat > "$DIST/README.txt" <<'EOF'
+TORCS-Odin - quick start (Windows)
+==================================
+1. Get the content (once, ~3.4 GB download / ~5.1 GB on disk):
+     tools\fetch_content.bat
+   This fills .\data with 74 tracks + 92 cars. Without it the game
+   falls back to the base Jarama + Cavallo if reference\ is present.
+2. Run from this folder (paths are relative to the working directory):
+     torcs-odin.exe --menu
+   Recommended for i7-4702MQ / GTX 950M 2GB / 8GB RAM:
+     torcs-odin.exe --res 1920x1080 --backend gl --shadows low
+   If frame rate is low: --res 1280x720, or --shadows off.
+   F11 toggles fullscreen; B switches GL/Vulkan; see README.md.
+EOF
+
+echo "[package] $DIST"
+find "$DIST" -maxdepth 2 -type f | sort | sed "s|$DIST/|  |"

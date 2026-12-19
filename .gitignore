@@ -19,3 +19,7 @@ bin/
 
 # Downloaded full content set (several GB, see tools/fetch_content.py)
 data/
+
+# Windows build deps + distribution output
+third_party/
+dist/

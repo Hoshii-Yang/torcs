@@ -18,6 +18,59 @@
 ./build.sh           # 热重载 host + game.so + client
 ```
 
+## Windows 从零构建与运行
+
+目标硬件 i7-4702MQ / GTX 950M 2GB / 8GB RAM 已按此校准（见
+docs/PERF_REPORT.md 估算）。仓库路径不要带空格（链接参数不带引号传路径）。
+
+1. **MSVC + Windows SDK**：装 Visual Studio Build Tools，勾选
+   「使用 C++ 的桌面开发」（Odin 在 Windows 上靠 MSVC 链接器）。
+2. **Odin（版本锁定 dev-2026-12-nightly）**：到
+   https://odin-lang.org/docs/nightly/ 下载 2026-12 的
+   `odin-windows-amd64-nightly+2026-12-DD.zip`，解压到如 `C:\Odin`
+   并加入 PATH（或设环境变量 `ODIN=C:\Odin\odin.exe`）。月度版
+   `dev-2026-12`（github.com/odin-lang/Odin/releases）是最接近的
+   稳定版；其他版本未验证，`vendor:sdl3` 绑定可能对不上，构建脚本
+   会打印版本并对非 dev-2026-12 给警告。`odin version` 应显示
+   `dev-2026-12-nightly:...`。
+3. **SDL3 3.2.28（VC 开发包）**：约定放在 `third_party\sdl3`
+   （即 `third_party\sdl3\lib\x64\SDL3.lib` 存在）。构建脚本
+   检测不到时会询问是否自动下载
+   https://github.com/libsdl-org/SDL/releases/download/release-3.2.28/SDL3-devel-3.2.28-VC.zip
+   并解压改名到位；也可手动下载、把 `SDL3-3.2.28` 文件夹改名为
+   `third_party\sdl3`，或设 `SDL3_DIR` 指向已有 SDL3 开发树。
+4. **Python 3**（拉内容用）：python.org 安装，勾选 py launcher。
+5. **拉内容**（约 3.4GB 下载、解压约 5.1GB，进 gitignore 的 `data/`）：
+   `tools\fetch_content.bat`（内部是跨平台的 `tools/fetch_content.py`，
+   纯标准库，sha256 逐项校验，重复跑跳过已拉的）。
+   基础资产 Jarama/Cavallo 与共享纹理在 `reference\speed-dreams-data`
+   （不在 git 里，约 400MB），从已有副本拷过来；没有它时只要 `data/`
+   拉全也能跑，个别共享纹理缺失会退化为纯色。
+6. **构建**：`build.bat release`（cmd）或 `.\build.ps1 release`
+   （PowerShell），产物 `build\torcs-odin.exe`，脚本自动把
+   `SDL3.dll` 拷到 exe 旁边。`build.bat test` 跑全部单元测试。
+7. **运行**（在仓库根目录跑，内容路径 `data/`、`reference/` 按
+   工作目录解析）：
+
+```bat
+build\torcs-odin.exe --menu
+build\torcs-odin.exe --res 1920x1080 --backend gl --shadows low
+```
+
+推荐参数（GTX 950M 2GB）：`--res 1920x1080 --backend gl --shadows low`
+（1024 阴影图）；帧率不够降 `--res 1280x720` 或 `--shadows off`，
+2GB 显存下不要 `--shadows high`。GL 4.6 需较新驱动（Maxwell 支持
+GL4.6）；`--backend vulkan` 运行时从驱动加载 `vulkan-1.dll`，
+`--backend d3d11` 为框架对齐、待实机验证。F11 全屏切换（无边框、
+桌面分辨率），B 切 GL/Vulkan。
+
+打包分发：`package.ps1`（Windows）或 `package.sh` 产出
+`dist/torcs-odin/`（exe + SDL3.dll + README + 依赖清单 +
+fetch_content 工具；exe 未构建时放 EXE_MISSING.txt 说明）。
+5GB 内容包不进包，目标机上跑 `tools\fetch_content.bat` 单独拉；
+`package.ps1 -WithBase` / `package.sh --with-base` 额外带上
+`reference\speed-dreams-data` 基础资产。
+
 ## 内容（75 条赛道 + 93 台车）
 
 Speed Dreams 2.4 起内容拆仓：`speed-dreams-data` 只是 base assets
