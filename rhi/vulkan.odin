@@ -1,39 +1,41 @@
-// Vulkan backend for the RHI (Phase 5.1).
+// Vulkan backend for the RHI (Phase 5.1, windowed in Phase 8.3).
 //
-// Scope / compromises vs the GL backend, forced by the current interface:
-//  - The vtable has no window/surface/swapchain hooks and no end_frame, so
-//    this backend renders to an offscreen color+depth target sized by
-//    set_viewport (default 960x540). A recorded frame is submitted lazily at
-//    the next begin_frame (or via vk_flush_frame); present/readback is a
-//    later iteration once the interface grows surface hooks.
+// Two modes:
+//  - Windowed (init_vulkan with Vulkan_Window_Info): SDL surface +
+//    swapchain, depth per swapchain image, two frames in flight
+//    (per-frame command buffer/fence/acquire semaphore, per-image
+//    render-finished semaphore), resize/OUT_OF_DATE swapchain recreation,
+//    capture copies the swapchain image before present.
+//  - Offscreen (no window info): renders to a color+depth target sized by
+//    set_viewport; capture reads it back. Used by tools/vkprobe.
+//
+// Scope / compromises vs the GL backend:
 //  - create_program receives GLSL source, but there is no GLSL->SPIR-V
 //    compiler on the dev machine, so the backend ignores the source text
 //    and uses the embedded SPIR-V equivalent of the client's shader pair
-//    (vulkan_spirv.odin). Only the uniforms that pair uses are wired:
-//    u_mvp (mat4) and u_use_tex (int), via push constants; u_tex is the
+//    (vulkan_spirv.odin, sources in rhi/shaders/). Uniforms wired via push
+//    constants: u_mvp (mat4), u_use_tex / u_alpha_test (int); u_tex is the
 //    combined image sampler at set 0 binding 0. Other set_uniform_* calls
-//    are accepted and ignored (logged once per name is overkill; silent).
+//    are accepted and ignored.
 //  - Vertex/index buffers live in host-visible coherent memory (no staging
 //    copies): simple and correct, slower than device-local on discrete
-//    GPUs. Textures do use a staging buffer + layout transitions.
-//  - Resource ids are indices into backend tables (slot 0 = invalid), the
-//    same convention Buffer.id documents. Destroyed slots are not reused.
-//  - Destroy calls made while a frame is being recorded (the HUD creates
-//    and destroys buffers mid-frame) are deferred until that frame has
-//    been submitted and waited on, so recorded commands never reference
-//    freed objects.
+//    GPUs. Textures use a staging buffer + layout transitions, uploaded
+//    with a one-time submit + queue wait (session-load time only).
+//  - Textures have a single mip level (GL backend generates mips).
+//  - Resource ids are indices into backend tables (slot 0 = invalid).
+//    Destroyed slots are not reused. Destroy calls are deferred until the
+//    frame slot that used them has completed (fence waited), so recorded
+//    or in-flight commands never reference freed objects.
 //
-// Failure mode: init_vulkan returns false (no crash) when the loader library
-// is missing, vkCreateInstance fails (e.g. no ICD installed), or no
-// graphics queue exists.
+// Failure mode: init_vulkan returns false (no crash) when the loader
+// library is missing, vkCreateInstance fails (e.g. no ICD installed), the
+// surface cannot be created, or no graphics+present queue exists.
 //
-// Verification status (2026-12-18): run-verified against SwiftShader
-// (VK_ICD_FILENAMES=/opt/meta-chromium/vk_swiftshader_icd.json): init,
-// program creation from the embedded SPIR-V, textured quad with correct
-// orientation, HUD-style mid-frame buffer create/destroy, indexed draw with
-// a translated MVP, offscreen readback, clean shutdown; and the no-ICD
-// path returns false with ERROR_INCOMPATIBLE_DRIVER. NOT yet run on a real
-// GPU/driver or presented to a window (no swapchain hooks in the vtable).
+// Verification status: run-verified against SwiftShader
+// (VK_ICD_FILENAMES=/opt/meta-chromium/vk_swiftshader_icd.json) offscreen
+// (tools/vkprobe pixel assertions) and windowed under Xvfb (swapchain
+// present, resize, capture; client autopilot screenshots). NOT yet run on
+// a real GPU/driver; no validation layer on this machine.
 package rhi
 
 import vk "vendor:vulkan"
@@ -84,6 +86,26 @@ Vk_Pipeline :: struct {
 Vk_Pending_Destroy :: struct {
 	kind: enum {Buffer, Texture, Program},
 	id:   u32,
+	slot: int, // frame slot that last used it; freed after its fence waits
+}
+
+// Window integration supplied by the caller (SDL3 in the client): instance
+// extensions required by the platform surface, plus surface create/destroy
+// callbacks so the RHI stays windowing-library agnostic. The extensions
+// slice is only read during init_vulkan; callbacks/user must outlive the
+// device (destroy_surface is called from shutdown).
+Vulkan_Window_Info :: struct {
+	instance_extensions: []cstring,
+	create_surface:  proc(user: rawptr, instance: rawptr) -> rawptr, // VkSurfaceKHR, nil on failure
+	destroy_surface: proc(user: rawptr, instance: rawptr, surface: rawptr),
+	user: rawptr,
+}
+
+@(private)
+Vk_Frame :: struct {
+	cmd:             vk.CommandBuffer,
+	fence:           vk.Fence, // signaled when this slot's submit completes
+	image_available: vk.Semaphore,
 }
 
 @(private)
@@ -97,9 +119,28 @@ Vk_State :: struct {
 	mem_props: vk.PhysicalDeviceMemoryProperties,
 
 	cmd_pool: vk.CommandPool,
-	cmd:      vk.CommandBuffer, // the one in-flight frame
-	fence:    vk.Fence,
+	cmd:      vk.CommandBuffer, // current frame slot's command buffer
+	frames:   [2]Vk_Frame,
+	frame_index: int, // slot being recorded / next to record
 	frame_open: bool, // cmd is recording / recorded but not yet submitted
+
+	// windowed mode (surface == 0 means offscreen)
+	window:         Vulkan_Window_Info,
+	surface:        vk.SurfaceKHR,
+	surface_format: vk.SurfaceFormatKHR,
+	present_mode:   vk.PresentModeKHR,
+	swapchain:      vk.SwapchainKHR,
+	swap_images:    [dynamic]vk.Image,
+	swap_views:     [dynamic]vk.ImageView,
+	swap_framebuffers: [dynamic]vk.Framebuffer,
+	swap_depth_imgs:  [dynamic]vk.Image,
+	swap_depth_mems:  [dynamic]vk.DeviceMemory,
+	swap_depth_views: [dynamic]vk.ImageView,
+	render_finished:  [dynamic]vk.Semaphore, // per swapchain image
+	swap_w, swap_h: int,
+	swapchain_dirty: bool, // recreate before next frame
+	image_index:    u32, // acquired image for the open frame
+	capture_supported: bool, // swapchain usage allows TRANSFER_SRC
 
 	// offscreen target
 	width, height:   int, // requested via set_viewport
@@ -142,10 +183,11 @@ vk_check :: proc(res: vk.Result, what: string) -> bool {
 
 // ---------------------------------------------------------------- init ----
 
-init_vulkan :: proc(dev: ^Device) -> bool {
+init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil) -> bool {
 	dev.backend = .Vulkan
 	st := new(Vk_State)
 	st.width, st.height = 960, 540
+	if window != nil { st.window = window^ }
 	// slot 0 of every table is the invalid id
 	append(&st.buffers, Vk_Buffer{})
 	append(&st.textures, Vk_Texture{})
@@ -163,6 +205,10 @@ init_vulkan :: proc(dev: ^Device) -> bool {
 		apiVersion = vk.API_VERSION_1_0, // nothing newer is required
 	}
 	ici := vk.InstanceCreateInfo{sType = .INSTANCE_CREATE_INFO, pApplicationInfo = &app}
+	if window != nil && len(window.instance_extensions) > 0 {
+		ici.enabledExtensionCount = u32(len(window.instance_extensions))
+		ici.ppEnabledExtensionNames = raw_data(window.instance_extensions)
+	}
 	if !vk_check(vk.CreateInstance(&ici, nil, &st.instance), "vkCreateInstance") {
 		// No ICD / incompatible driver lands here: graceful false.
 		vk_free_state(st)
@@ -170,7 +216,23 @@ init_vulkan :: proc(dev: ^Device) -> bool {
 	}
 	vk.load_proc_addresses_instance(st.instance)
 
+	if window != nil {
+		if window.create_surface == nil {
+			fmt.eprintf("[rhi/vulkan] window info without create_surface\n")
+			vk_shutdown_state(st); return false
+		}
+		surface := window.create_surface(window.user, rawptr(st.instance))
+		if surface == nil {
+			fmt.eprintf("[rhi/vulkan] surface creation failed\n")
+			vk_shutdown_state(st); return false
+		}
+		st.surface = vk.SurfaceKHR(uintptr(surface))
+	}
+
 	if !vk_pick_physical_device(st) { vk_shutdown_state(st); return false }
+	if st.surface != 0 && !vk_choose_surface_format(st) {
+		vk_shutdown_state(st); return false
+	}
 
 	prio: f32 = 1
 	qci := vk.DeviceQueueCreateInfo{
@@ -179,10 +241,15 @@ init_vulkan :: proc(dev: ^Device) -> bool {
 		queueCount = 1,
 		pQueuePriorities = &prio,
 	}
+	swapchain_ext := [?]cstring{"VK_KHR_swapchain"}
 	dci := vk.DeviceCreateInfo{
 		sType = .DEVICE_CREATE_INFO,
 		queueCreateInfoCount = 1,
 		pQueueCreateInfos = &qci,
+	}
+	if st.surface != 0 {
+		dci.enabledExtensionCount = 1
+		dci.ppEnabledExtensionNames = &swapchain_ext[0]
 	}
 	if !vk_check(vk.CreateDevice(st.phys, &dci, nil, &st.device), "vkCreateDevice") {
 		vk_shutdown_state(st); return false
@@ -266,23 +333,92 @@ vk_pick_physical_device :: proc(st: ^Vk_State) -> bool {
 		return false
 	}
 	for phys in devices {
+		if st.surface != 0 && !vk_has_swapchain_extension(phys) { continue }
 		qcount: u32
 		vk.GetPhysicalDeviceQueueFamilyProperties(phys, &qcount, nil)
 		if qcount == 0 { continue }
 		props := make([]vk.QueueFamilyProperties, qcount)
 		vk.GetPhysicalDeviceQueueFamilyProperties(phys, &qcount, raw_data(props))
 		for p, i in props {
-			if .GRAPHICS in p.queueFlags && p.queueCount > 0 {
-				st.phys = phys
-				st.qfamily = u32(i)
-				delete(props)
-				return true
+			if .GRAPHICS not_in p.queueFlags || p.queueCount == 0 { continue }
+			if st.surface != 0 {
+				supported: b32
+				res := vk.GetPhysicalDeviceSurfaceSupportKHR(phys, u32(i), st.surface, &supported)
+				if res != .SUCCESS || !supported { continue }
 			}
+			st.phys = phys
+			st.qfamily = u32(i)
+			delete(props)
+			return true
 		}
 		delete(props)
 	}
-	fmt.eprintf("[rhi/vulkan] no graphics queue family\n")
+	fmt.eprintf("[rhi/vulkan] no graphics%s queue family\n",
+		st.surface != 0 ? "+present" : "")
 	return false
+}
+
+@(private)
+vk_has_swapchain_extension :: proc(phys: vk.PhysicalDevice) -> bool {
+	count: u32
+	if vk.EnumerateDeviceExtensionProperties(phys, nil, &count, nil) != .SUCCESS {
+		return false
+	}
+	props := make([]vk.ExtensionProperties, count)
+	defer delete(props)
+	if vk.EnumerateDeviceExtensionProperties(phys, nil, &count, raw_data(props)) != .SUCCESS {
+		return false
+	}
+	for &p in props {
+		name := cstring(&p.extensionName[0])
+		if string(name) == "VK_KHR_swapchain" { return true }
+	}
+	return false
+}
+
+// Prefer UNORM (not SRGB) so colours match the GL backend's RGBA8 target;
+// RGBA before BGRA so capture needs no channel swap when available.
+@(private)
+vk_choose_surface_format :: proc(st: ^Vk_State) -> bool {
+	count: u32
+	if !vk_check(vk.GetPhysicalDeviceSurfaceFormatsKHR(st.phys, st.surface, &count, nil),
+		"vkGetPhysicalDeviceSurfaceFormatsKHR") || count == 0 {
+		return false
+	}
+	formats := make([]vk.SurfaceFormatKHR, count)
+	defer delete(formats)
+	if !vk_check(vk.GetPhysicalDeviceSurfaceFormatsKHR(st.phys, st.surface, &count,
+		raw_data(formats)), "vkGetPhysicalDeviceSurfaceFormatsKHR") {
+		return false
+	}
+	st.surface_format = formats[0]
+	for want in ([?]vk.Format{.R8G8B8A8_UNORM, .B8G8R8A8_UNORM}) {
+		found := false
+		for f in formats {
+			if f.format == want && f.colorSpace == .SRGB_NONLINEAR {
+				st.surface_format = f
+				found = true
+				break
+			}
+		}
+		if found { break }
+	}
+	// Present mode: MAILBOX when available, else FIFO (always supported).
+	st.present_mode = .FIFO
+	mcount: u32
+	if vk.GetPhysicalDeviceSurfacePresentModesKHR(st.phys, st.surface, &mcount, nil) == .SUCCESS && mcount > 0 {
+		modes := make([]vk.PresentModeKHR, mcount)
+		defer delete(modes)
+		if vk.GetPhysicalDeviceSurfacePresentModesKHR(st.phys, st.surface, &mcount,
+			raw_data(modes)) == .SUCCESS {
+			for m in modes {
+				if m == .MAILBOX { st.present_mode = .MAILBOX }
+			}
+		}
+	}
+	fmt.printf("[rhi/vulkan] surface format %v, present mode %v\n",
+		st.surface_format.format, st.present_mode)
+	return true
 }
 
 @(private)
@@ -299,23 +435,36 @@ vk_create_frame_objects :: proc(st: ^Vk_State) -> bool {
 		sType = .COMMAND_BUFFER_ALLOCATE_INFO,
 		commandPool = st.cmd_pool,
 		level = .PRIMARY,
-		commandBufferCount = 1,
+		commandBufferCount = 2,
 	}
-	if !vk_check(vk.AllocateCommandBuffers(st.device, &alloc, &st.cmd), "vkAllocateCommandBuffers") {
+	cmds: [2]vk.CommandBuffer
+	if !vk_check(vk.AllocateCommandBuffers(st.device, &alloc, &cmds[0]), "vkAllocateCommandBuffers") {
 		return false
 	}
-	fence_info := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
-	if !vk_check(vk.CreateFence(st.device, &fence_info, nil, &st.fence), "vkCreateFence") {
-		return false
+	for i in 0 ..< 2 {
+		st.frames[i].cmd = cmds[i]
+		// Fences start signaled so the first wait per slot passes.
+		fence_info := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO, flags = {.SIGNALED}}
+		if !vk_check(vk.CreateFence(st.device, &fence_info, nil, &st.frames[i].fence), "vkCreateFence") {
+			return false
+		}
+		sem_info := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
+		if !vk_check(vk.CreateSemaphore(st.device, &sem_info, nil, &st.frames[i].image_available),
+			"vkCreateSemaphore") {
+			return false
+		}
 	}
-	// Render pass: color (cleared, stored, left in SHADER_READ_ONLY so a
-	// future readback/present path can sample it) + depth (cleared).
+	st.cmd = st.frames[0].cmd
+	// Render pass: color (cleared, stored; left in PRESENT_SRC for the
+	// swapchain or SHADER_READ_ONLY for offscreen readback) + depth.
+	color_format := st.surface != 0 ? st.surface_format.format : vk.Format.R8G8B8A8_UNORM
+	final_layout := st.surface != 0 ? vk.ImageLayout.PRESENT_SRC_KHR : vk.ImageLayout.SHADER_READ_ONLY_OPTIMAL
 	attachments := [2]vk.AttachmentDescription{
 		{
-			format = .R8G8B8A8_UNORM, samples = {._1},
+			format = color_format, samples = {._1},
 			loadOp = .CLEAR, storeOp = .STORE,
 			stencilLoadOp = .DONT_CARE, stencilStoreOp = .DONT_CARE,
-			initialLayout = .UNDEFINED, finalLayout = .SHADER_READ_ONLY_OPTIMAL,
+			initialLayout = .UNDEFINED, finalLayout = final_layout,
 		},
 		{
 			format = .D32_SFLOAT, samples = {._1},
@@ -332,12 +481,23 @@ vk_create_frame_objects :: proc(st: ^Vk_State) -> bool {
 		pColorAttachments = &color_ref,
 		pDepthStencilAttachment = &depth_ref,
 	}
+	// Acquire-semaphore wait stage is COLOR_ATTACHMENT_OUTPUT; the
+	// external dependency makes the layout transition wait for it.
+	dependency := vk.SubpassDependency{
+		srcSubpass = vk.SUBPASS_EXTERNAL,
+		dstSubpass = 0,
+		srcStageMask = {.COLOR_ATTACHMENT_OUTPUT},
+		dstStageMask = {.COLOR_ATTACHMENT_OUTPUT},
+		dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
+	}
 	rp_info := vk.RenderPassCreateInfo{
 		sType = .RENDER_PASS_CREATE_INFO,
 		attachmentCount = 2,
 		pAttachments = &attachments[0],
 		subpassCount = 1,
 		pSubpasses = &subpass,
+		dependencyCount = 1,
+		pDependencies = &dependency,
 	}
 	return vk_check(vk.CreateRenderPass(st.device, &rp_info, nil, &st.render_pass), "vkCreateRenderPass")
 }
@@ -559,7 +719,7 @@ vk_create_buffer :: proc(dev: ^Device, kind: Buffer_Kind, data: []byte, elem_siz
 vk_destroy_buffer :: proc(dev: ^Device, buf: ^Buffer) {
 	st := vk_state(dev)
 	if buf.id != 0 {
-		append(&st.pending_destroy, Vk_Pending_Destroy{kind = .Buffer, id = buf.id})
+		append(&st.pending_destroy, Vk_Pending_Destroy{kind = .Buffer, id = buf.id, slot = st.frame_index})
 		buf.id = 0
 	}
 }
@@ -659,7 +819,7 @@ vk_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 vk_destroy_texture :: proc(dev: ^Device, tex: ^Texture) {
 	st := vk_state(dev)
 	if tex.id != 0 {
-		append(&st.pending_destroy, Vk_Pending_Destroy{kind = .Texture, id = tex.id})
+		append(&st.pending_destroy, Vk_Pending_Destroy{kind = .Texture, id = tex.id, slot = st.frame_index})
 		tex.id = 0
 	}
 }
@@ -697,16 +857,22 @@ vk_create_program :: proc(dev: ^Device, vertex_src, fragment_src: string) -> (Pr
 vk_destroy_program :: proc(dev: ^Device, prog: ^Program) {
 	st := vk_state(dev)
 	if prog.id != 0 {
-		append(&st.pending_destroy, Vk_Pending_Destroy{kind = .Program, id = prog.id})
+		append(&st.pending_destroy, Vk_Pending_Destroy{kind = .Program, id = prog.id, slot = st.frame_index})
 		prog.id = 0
 	}
 }
 
-// Actually free everything queued by destroy_*; only called when no
+// Actually free queued destroy_* entries for one frame slot (or all when
+// slot < 0); only called when that slot's fence has been waited, so no
 // recorded/submitted frame can still reference the objects.
 @(private)
-vk_process_pending_destroys :: proc(st: ^Vk_State) {
+vk_process_pending_destroys :: proc(st: ^Vk_State, slot: int = -1) {
+	remaining: [dynamic]Vk_Pending_Destroy
 	for pd in st.pending_destroy {
+		if slot >= 0 && pd.slot != slot {
+			append(&remaining, pd)
+			continue
+		}
 		switch pd.kind {
 		case .Buffer:
 			if int(pd.id) < len(st.buffers) {
@@ -736,7 +902,156 @@ vk_process_pending_destroys :: proc(st: ^Vk_State) {
 			}
 		}
 	}
-	clear(&st.pending_destroy)
+	delete(st.pending_destroy)
+	st.pending_destroy = remaining
+}
+
+// ------------------------------------------------------------- swapchain ----
+
+@(private)
+vk_destroy_swapchain :: proc(st: ^Vk_State) {
+	for fb in st.swap_framebuffers {
+		if fb != 0 { vk.DestroyFramebuffer(st.device, fb, nil) }
+	}
+	clear(&st.swap_framebuffers)
+	for view in st.swap_views {
+		if view != 0 { vk.DestroyImageView(st.device, view, nil) }
+	}
+	clear(&st.swap_views)
+	for i in 0 ..< len(st.swap_depth_imgs) {
+		if st.swap_depth_views[i] != 0 { vk.DestroyImageView(st.device, st.swap_depth_views[i], nil) }
+		if st.swap_depth_imgs[i] != 0 { vk.DestroyImage(st.device, st.swap_depth_imgs[i], nil) }
+		if st.swap_depth_mems[i] != 0 { vk.FreeMemory(st.device, st.swap_depth_mems[i], nil) }
+	}
+	clear(&st.swap_depth_imgs)
+	clear(&st.swap_depth_mems)
+	clear(&st.swap_depth_views)
+	for sem in st.render_finished {
+		if sem != 0 { vk.DestroySemaphore(st.device, sem, nil) }
+	}
+	clear(&st.render_finished)
+	clear(&st.swap_images)
+	if st.swapchain != 0 {
+		vk.DestroySwapchainKHR(st.device, st.swapchain, nil)
+		st.swapchain = 0
+	}
+	st.swap_w, st.swap_h = 0, 0
+}
+
+// (Re)create the swapchain at the requested size (clamped to surface
+// limits). Caller guarantees the device is idle.
+@(private)
+vk_create_swapchain :: proc(st: ^Vk_State) -> bool {
+	caps: vk.SurfaceCapabilitiesKHR
+	if !vk_check(vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(st.phys, st.surface,
+		([^]vk.SurfaceCapabilitiesKHR)(&caps)), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") {
+		return false
+	}
+	extent := caps.currentExtent
+	if extent.width == ~u32(0) {
+		extent.width = clamp(u32(max(st.width, 1)), caps.minImageExtent.width, caps.maxImageExtent.width)
+		extent.height = clamp(u32(max(st.height, 1)), caps.minImageExtent.height, caps.maxImageExtent.height)
+	}
+	if extent.width == 0 || extent.height == 0 {
+		// Minimized window: retry next frame.
+		st.swapchain_dirty = true
+		return false
+	}
+	image_count := caps.minImageCount + 1
+	if caps.maxImageCount > 0 {
+		image_count = min(image_count, caps.maxImageCount)
+	}
+	usage: vk.ImageUsageFlags = {.COLOR_ATTACHMENT}
+	st.capture_supported = .TRANSFER_SRC in caps.supportedUsageFlags
+	if st.capture_supported { usage += {.TRANSFER_SRC} }
+	info := vk.SwapchainCreateInfoKHR{
+		sType = .SWAPCHAIN_CREATE_INFO_KHR,
+		surface = st.surface,
+		minImageCount = image_count,
+		imageFormat = st.surface_format.format,
+		imageColorSpace = st.surface_format.colorSpace,
+		imageExtent = extent,
+		imageArrayLayers = 1,
+		imageUsage = usage,
+		imageSharingMode = .EXCLUSIVE,
+		preTransform = caps.currentTransform,
+		compositeAlpha = {.OPAQUE},
+		presentMode = st.present_mode,
+		clipped = true,
+		oldSwapchain = st.swapchain,
+	}
+	new_swapchain: vk.SwapchainKHR
+	if !vk_check(vk.CreateSwapchainKHR(st.device, &info, nil, &new_swapchain),
+		"vkCreateSwapchainKHR") {
+		return false
+	}
+	// Old swapchain resources die with the old handle (device is idle).
+	old := st.swapchain
+	st.swapchain = 0
+	vk_destroy_swapchain(st)
+	if old != 0 { vk.DestroySwapchainKHR(st.device, old, nil) }
+	st.swapchain = new_swapchain
+	st.swap_w, st.swap_h = int(extent.width), int(extent.height)
+	st.swapchain_dirty = false
+
+	count: u32
+	if !vk_check(vk.GetSwapchainImagesKHR(st.device, st.swapchain, &count, nil),
+		"vkGetSwapchainImagesKHR") || count == 0 {
+		return false
+	}
+	images := make([]vk.Image, count)
+	defer delete(images)
+	if !vk_check(vk.GetSwapchainImagesKHR(st.device, st.swapchain, &count,
+		raw_data(images)), "vkGetSwapchainImagesKHR") {
+		return false
+	}
+	for img in images {
+		append(&st.swap_images, img)
+		view_info := vk.ImageViewCreateInfo{
+			sType = .IMAGE_VIEW_CREATE_INFO,
+			image = img,
+			viewType = .D2,
+			format = st.surface_format.format,
+			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+		}
+		view: vk.ImageView
+		if !vk_check(vk.CreateImageView(st.device, &view_info, nil, &view),
+			"vkCreateImageView(swapchain)") {
+			return false
+		}
+		append(&st.swap_views, view)
+		dimg, dmem, dview, dok := vk_make_image(st, st.swap_w, st.swap_h, .D32_SFLOAT,
+			{.DEPTH_STENCIL_ATTACHMENT}, {.DEPTH})
+		if !dok { return false }
+		append(&st.swap_depth_imgs, dimg)
+		append(&st.swap_depth_mems, dmem)
+		append(&st.swap_depth_views, dview)
+		views := [2]vk.ImageView{view, dview}
+		fb_info := vk.FramebufferCreateInfo{
+			sType = .FRAMEBUFFER_CREATE_INFO,
+			renderPass = st.render_pass,
+			attachmentCount = 2,
+			pAttachments = &views[0],
+			width = extent.width,
+			height = extent.height,
+			layers = 1,
+		}
+		fb: vk.Framebuffer
+		if !vk_check(vk.CreateFramebuffer(st.device, &fb_info, nil, &fb),
+			"vkCreateFramebuffer(swapchain)") {
+			return false
+		}
+		append(&st.swap_framebuffers, fb)
+		sem_info := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
+		sem: vk.Semaphore
+		if !vk_check(vk.CreateSemaphore(st.device, &sem_info, nil, &sem),
+			"vkCreateSemaphore(render_finished)") {
+			return false
+		}
+		append(&st.render_finished, sem)
+	}
+	fmt.printf("[rhi/vulkan] swapchain %dx%d, %d images\n", st.swap_w, st.swap_h, count)
+	return true
 }
 
 // ---------------------------------------------------------------- frame ----
@@ -799,14 +1114,31 @@ vk_set_viewport :: proc(dev: ^Device, w, h: int) {
 @(private)
 vk_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
 	st := vk_state(dev)
-	// Submit the previous frame first (interface has no end_frame).
-	vk_flush_frame(dev)
+	if st.frame_open { vk_flush_frame(dev) } // caller skipped end_frame
+	if st.surface != 0 {
+		vk_begin_frame_windowed(dev, r, g, b, a)
+		return
+	}
+	// Offscreen: single slot, submit+wait in end_frame.
+	st.frame_index = 0
+	st.cmd = st.frames[0].cmd
 	if !vk_ensure_target(st) { return }
+	vk.WaitForFences(st.device, 1, &st.frames[0].fence, true, ~u64(0))
+	vk.ResetFences(st.device, 1, &st.frames[0].fence)
 	vk.ResetCommandBuffer(st.cmd, {})
 	begin := vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO}
-	if !vk_check(vk.BeginCommandBuffer(st.cmd, &begin), "vkBeginCommandBuffer") { return }
+	if !vk_check(vk.BeginCommandBuffer(st.cmd, &begin), "vkBeginCommandBuffer") {
+		empty := vk.SubmitInfo{sType = .SUBMIT_INFO}
+		vk.QueueSubmit(st.queue, 1, &empty, st.frames[0].fence)
+		return
+	}
 	st.frame_open = true
 	vk_set_viewport(dev, st.width, st.height)
+	vk_begin_render_pass(st, st.framebuffer, st.target_w, st.target_h, r, g, b, a)
+}
+
+@(private)
+vk_begin_render_pass :: proc(st: ^Vk_State, fb: vk.Framebuffer, w, h: int, r, g, b, a: f32) {
 	clears := [2]vk.ClearValue{
 		{color = {float32 = {r, g, b, a}}},
 		{depthStencil = {depth = 1, stencil = 0}},
@@ -814,37 +1146,126 @@ vk_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
 	rp_begin := vk.RenderPassBeginInfo{
 		sType = .RENDER_PASS_BEGIN_INFO,
 		renderPass = st.render_pass,
-		framebuffer = st.framebuffer,
-		renderArea = {offset = {0, 0}, extent = {u32(st.target_w), u32(st.target_h)}},
+		framebuffer = fb,
+		renderArea = {offset = {0, 0}, extent = {u32(w), u32(h)}},
 		clearValueCount = 2,
 		pClearValues = &clears[0],
 	}
 	vk.CmdBeginRenderPass(st.cmd, &rp_begin, .INLINE)
 }
 
-// End + submit the recorded frame (if any) and wait for it, then run
-// deferred destroys. Exported because the vtable has no end_frame/present;
-// begin_frame calls this for the previous frame automatically.
+@(private)
+vk_begin_frame_windowed :: proc(dev: ^Device, r, g, b, a: f32) {
+	st := vk_state(dev)
+	// Recreate on resize request / OUT_OF_DATE / first frame.
+	if st.swapchain == 0 || st.swapchain_dirty ||
+	   st.width != st.swap_w || st.height != st.swap_h {
+		vk.DeviceWaitIdle(st.device)
+		vk_process_pending_destroys(st)
+		if !vk_create_swapchain(st) { return }
+	}
+	frame := &st.frames[st.frame_index]
+	vk.WaitForFences(st.device, 1, &frame.fence, true, ~u64(0))
+	vk_process_pending_destroys(st, st.frame_index)
+	res := vk.AcquireNextImageKHR(st.device, st.swapchain, ~u64(0),
+		frame.image_available, 0, &st.image_index)
+	if res == .ERROR_OUT_OF_DATE_KHR {
+		vk.DeviceWaitIdle(st.device)
+		vk_process_pending_destroys(st)
+		if !vk_create_swapchain(st) { return }
+		res = vk.AcquireNextImageKHR(st.device, st.swapchain, ~u64(0),
+			frame.image_available, 0, &st.image_index)
+	}
+	if res != .SUCCESS && res != .SUBOPTIMAL_KHR {
+		fmt.eprintf("[rhi/vulkan] vkAcquireNextImageKHR failed: %v\n", res)
+		return
+	}
+	if res == .SUBOPTIMAL_KHR { st.swapchain_dirty = true }
+	vk.ResetFences(st.device, 1, &frame.fence)
+	st.cmd = frame.cmd
+	vk.ResetCommandBuffer(st.cmd, {})
+	begin := vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO}
+	if !vk_check(vk.BeginCommandBuffer(st.cmd, &begin), "vkBeginCommandBuffer") {
+		// Fence was reset but nothing will signal it; re-signal via empty
+		// submit so the next wait does not hang.
+		empty := vk.SubmitInfo{sType = .SUBMIT_INFO}
+		vk.QueueSubmit(st.queue, 1, &empty, frame.fence)
+		return
+	}
+	st.frame_open = true
+	vk_set_viewport(dev, st.swap_w, st.swap_h)
+	vk_begin_render_pass(st, st.swap_framebuffers[st.image_index],
+		st.swap_w, st.swap_h, r, g, b, a)
+}
+
+// end_frame: submit + present (windowed) or submit + wait (offscreen).
+// Also called by capture/shutdown to finish an open frame.
 vk_flush_frame :: proc(dev: ^Device) {
 	st := vk_state(dev)
-	if st == nil || !st.frame_open {
-		if st != nil { vk_process_pending_destroys(st) }
+	if st == nil { return }
+	if !st.frame_open {
+		if st.surface == 0 { vk_process_pending_destroys(st) }
 		return
 	}
 	vk.CmdEndRenderPass(st.cmd)
-	if vk_check(vk.EndCommandBuffer(st.cmd), "vkEndCommandBuffer") {
-		submit := vk.SubmitInfo{
-			sType = .SUBMIT_INFO,
-			commandBufferCount = 1,
-			pCommandBuffers = &st.cmd,
-		}
-		if vk_check(vk.QueueSubmit(st.queue, 1, &submit, st.fence), "vkQueueSubmit(frame)") {
-			vk.WaitForFences(st.device, 1, &st.fence, true, ~u64(0))
-			vk.ResetFences(st.device, 1, &st.fence)
-		}
+	vk_submit_and_present(st, nil)
+}
+
+// Submit the recorded frame; when capture_staging is non-nil the caller
+// already recorded a copy into it after the render pass (windowed
+// capture) and wants the fence waited before reading it back.
+@(private)
+vk_submit_and_present :: proc(st: ^Vk_State, capture_staging: ^vk.Buffer) {
+	frame := &st.frames[st.frame_index]
+	if !vk_check(vk.EndCommandBuffer(st.cmd), "vkEndCommandBuffer") {
+		st.frame_open = false
+		return
+	}
+	wait_stage := vk.PipelineStageFlags{.COLOR_ATTACHMENT_OUTPUT}
+	submit := vk.SubmitInfo{
+		sType = .SUBMIT_INFO,
+		commandBufferCount = 1,
+		pCommandBuffers = &st.cmd,
+	}
+	if st.surface != 0 {
+		submit.waitSemaphoreCount = 1
+		submit.pWaitSemaphores = &frame.image_available
+		submit.pWaitDstStageMask = &wait_stage
+		submit.signalSemaphoreCount = 1
+		submit.pSignalSemaphores = &st.render_finished[st.image_index]
+	}
+	if !vk_check(vk.QueueSubmit(st.queue, 1, &submit, frame.fence),
+		"vkQueueSubmit(frame)") {
+		st.frame_open = false
+		return
 	}
 	st.frame_open = false
-	vk_process_pending_destroys(st)
+	if st.surface != 0 {
+		present := vk.PresentInfoKHR{
+			sType = .PRESENT_INFO_KHR,
+			waitSemaphoreCount = 1,
+			pWaitSemaphores = &st.render_finished[st.image_index],
+			swapchainCount = 1,
+			pSwapchains = &st.swapchain,
+			pImageIndices = &st.image_index,
+		}
+		res := vk.QueuePresentKHR(st.queue, &present)
+		if res == .ERROR_OUT_OF_DATE_KHR || res == .SUBOPTIMAL_KHR {
+			st.swapchain_dirty = true
+		} else if res != .SUCCESS {
+			fmt.eprintf("[rhi/vulkan] vkQueuePresentKHR failed: %v\n", res)
+		}
+		st.frame_index = 1 - st.frame_index
+		if capture_staging != nil {
+			// Capture needs the pixels now; wait this slot's fence.
+			vk.WaitForFences(st.device, 1, &frame.fence, true, ~u64(0))
+		}
+	} else {
+		// Offscreen: wait so capture/destroys are safe, keep fence
+		// signaled for the next begin_frame wait-free path.
+		vk.WaitForFences(st.device, 1, &frame.fence, true, ~u64(0))
+		vk_process_pending_destroys(st)
+	}
 }
 
 // ----------------------------------------------------------------- draw ----
@@ -1055,12 +1476,85 @@ vk_uniform_vec3 :: proc(dev: ^Device, prog: Program, name: cstring, v: [3]f32) {
 @(private)
 vk_uniform_f32 :: proc(dev: ^Device, prog: Program, name: cstring, v: f32) {}
 
+// Windowed capture: record a copy of the acquired swapchain image into a
+// staging buffer after the render pass, then submit+present as usual and
+// wait the slot fence before mapping. Finishes the frame (the following
+// end_frame is a no-op). Converts BGRA swapchains to RGBA.
+@(private)
+vk_capture_windowed :: proc(dev: ^Device) -> (pixels: []u8, w, h: int, ok: bool) {
+	st := vk_state(dev)
+	if !st.frame_open {
+		fmt.eprintf("[rhi/vulkan] capture with no open frame\n")
+		return nil, 0, 0, false
+	}
+	if !st.capture_supported {
+		fmt.eprintf("[rhi/vulkan] swapchain lacks TRANSFER_SRC, capture unsupported\n")
+		vk_flush_frame(dev)
+		return nil, 0, 0, false
+	}
+	w, h = st.swap_w, st.swap_h
+	zeros := make([]byte, w * h * 4)
+	defer delete(zeros)
+	staging, staging_mem, sok := vk_make_host_buffer(st, {.TRANSFER_DST}, zeros)
+	if !sok {
+		vk_flush_frame(dev)
+		return nil, 0, 0, false
+	}
+	defer {
+		vk.DestroyBuffer(st.device, staging, nil)
+		vk.FreeMemory(st.device, staging_mem, nil)
+	}
+	vk.CmdEndRenderPass(st.cmd)
+	img := st.swap_images[st.image_index]
+	barrier := vk.ImageMemoryBarrier{
+		sType = .IMAGE_MEMORY_BARRIER,
+		srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
+		dstAccessMask = {.TRANSFER_READ},
+		oldLayout = .PRESENT_SRC_KHR,
+		newLayout = .TRANSFER_SRC_OPTIMAL,
+		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		image = img,
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+	}
+	vk.CmdPipelineBarrier(st.cmd, {.COLOR_ATTACHMENT_OUTPUT}, {.TRANSFER},
+		{}, 0, nil, 0, nil, 1, &barrier)
+	region := vk.BufferImageCopy{
+		imageSubresource = {aspectMask = {.COLOR}, layerCount = 1},
+		imageExtent = {u32(w), u32(h), 1},
+	}
+	vk.CmdCopyImageToBuffer(st.cmd, img, .TRANSFER_SRC_OPTIMAL, staging, 1, &region)
+	barrier.srcAccessMask = {.TRANSFER_READ}
+	barrier.dstAccessMask = {}
+	barrier.oldLayout = .TRANSFER_SRC_OPTIMAL
+	barrier.newLayout = .PRESENT_SRC_KHR
+	vk.CmdPipelineBarrier(st.cmd, {.TRANSFER}, {.BOTTOM_OF_PIPE},
+		{}, 0, nil, 0, nil, 1, &barrier)
+	vk_submit_and_present(st, &staging)
+	src: rawptr
+	if !vk_check(vk.MapMemory(st.device, staging_mem, 0, vk.DeviceSize(w * h * 4),
+		{}, &src), "vkMapMemory(capture)") {
+		return nil, 0, 0, false
+	}
+	pixels = make([]u8, w * h * 4)
+	mem_pkg.copy(raw_data(pixels), src, w * h * 4)
+	vk.UnmapMemory(st.device, staging_mem)
+	if st.surface_format.format == .B8G8R8A8_UNORM ||
+	   st.surface_format.format == .B8G8R8A8_SRGB {
+		for i := 0; i < len(pixels); i += 4 {
+			pixels[i], pixels[i + 2] = pixels[i + 2], pixels[i]
+		}
+	}
+	return pixels, w, h, true
+}
+
 // Copy the offscreen color target to CPU memory (RGBA8, row 0 = top of the
 // image as stored, which is the GL NDC +Y edge thanks to the shader Y-flip). Flushes any open frame first. Caller owns the returned slice.
 // Not in the vtable; exists for screenshot parity and tests.
 vk_readback :: proc(dev: ^Device) -> (pixels: []u8, w, h: int, ok: bool) {
 	st := vk_state(dev)
 	if st == nil { return nil, 0, 0, false }
+	if st.surface != 0 { return vk_capture_windowed(dev) }
 	vk_flush_frame(dev)
 	if st.framebuffer == 0 { return nil, 0, 0, false }
 	w, h = st.target_w, st.target_h
@@ -1153,10 +1647,21 @@ vk_shutdown_state :: proc(st: ^Vk_State) {
 		if st.desc_pool != 0 { vk.DestroyDescriptorPool(st.device, st.desc_pool, nil) }
 		if st.pipeline_layout != 0 { vk.DestroyPipelineLayout(st.device, st.pipeline_layout, nil) }
 		if st.desc_layout != 0 { vk.DestroyDescriptorSetLayout(st.device, st.desc_layout, nil) }
+		vk_destroy_swapchain(st)
 		if st.render_pass != 0 { vk.DestroyRenderPass(st.device, st.render_pass, nil) }
-		if st.fence != 0 { vk.DestroyFence(st.device, st.fence, nil) }
+		for frame in st.frames {
+			if frame.fence != 0 { vk.DestroyFence(st.device, frame.fence, nil) }
+			if frame.image_available != 0 {
+				vk.DestroySemaphore(st.device, frame.image_available, nil)
+			}
+		}
 		if st.cmd_pool != 0 { vk.DestroyCommandPool(st.device, st.cmd_pool, nil) }
 		vk.DestroyDevice(st.device, nil)
+	}
+	if st.surface != 0 && st.window.destroy_surface != nil {
+		st.window.destroy_surface(st.window.user, rawptr(st.instance),
+			rawptr(uintptr(st.surface)))
+		st.surface = 0
 	}
 	if st.instance != nil { vk.DestroyInstance(st.instance, nil) }
 	vk_free_state(st)
@@ -1170,5 +1675,12 @@ vk_free_state :: proc(st: ^Vk_State) {
 	delete(st.programs)
 	delete(st.pipelines)
 	delete(st.pending_destroy)
+	delete(st.swap_images)
+	delete(st.swap_views)
+	delete(st.swap_framebuffers)
+	delete(st.swap_depth_imgs)
+	delete(st.swap_depth_mems)
+	delete(st.swap_depth_views)
+	delete(st.render_finished)
 	free(st)
 }
