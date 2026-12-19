@@ -31,6 +31,7 @@ Phys_Thread :: struct {
 	posted:    i64,            // total steps posted
 	autopilot: bool,
 	ctrl:      sim.Control,    // manual template (gear overridden)
+	tuning:    race.Driver_Tuning, // hot-reload driver tuning snapshot
 	gear_delta: int,
 	reset_req: bool,
 	stop:      bool,
@@ -84,6 +85,14 @@ phys_thread_snapshot :: proc(pt: ^Phys_Thread, wait_steps: i64 = -1) -> Phys_Sna
 	return snap
 }
 
+// Thread-safe tuning update: the main thread (hot reload) writes this
+// snapshot under the mutex; the loop copies it before each step batch.
+phys_thread_set_tuning :: proc(pt: ^Phys_Thread, tuning: race.Driver_Tuning) {
+	sync.mutex_lock(&pt.mu)
+	pt.tuning = tuning
+	sync.mutex_unlock(&pt.mu)
+}
+
 phys_thread_request :: proc(pt: ^Phys_Thread, gear_delta: int, reset: bool) {
 	sync.mutex_lock(&pt.mu)
 	pt.gear_delta += gear_delta
@@ -107,6 +116,7 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 		pt.pending = 0
 		autopilot := pt.autopilot
 		ctrl_tmpl := pt.ctrl
+		tuning := pt.tuning
 		if pt.gear_delta != 0 {
 			sess.gear = clamp(sess.gear + pt.gear_delta, -1, sess.gear_max)
 			pt.gear_delta = 0
@@ -118,6 +128,7 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 		if reset {
 			session_reset(sess)
 		}
+		sess.driver.tuning = tuning
 		for _ in 0 ..< n {
 			ctrl: sim.Control
 			if autopilot {

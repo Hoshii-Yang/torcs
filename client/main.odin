@@ -14,6 +14,9 @@
 //               [--backend-test]  scripted switch+resize+fullscreen check
 //               [--bench]  autopilot benchmark: per-phase frame stats
 //               [--physics-thread on|off]  500Hz physics thread (default on)
+//               [--hot-reload]  load driving logic from build/game.so and
+//                               reload it on change (default off)
+//               [--game-lib path]  game library path (default build/game.so)
 //               [--list]   (print catalog and exit)
 package main
 
@@ -513,6 +516,8 @@ main :: proc() {
 	fullscreen := false
 	bench := false
 	physics_thread := true
+	hot_reload := false
+	game_lib_path := "build/game.so"
 	lighting := lighting_defaults()
 	args := os.args
 	for i := 1; i < len(args); i += 1 {
@@ -557,6 +562,9 @@ main :: proc() {
 		case "--bench": bench = true
 		case "--physics-thread":
 			if i + 1 < len(args) { physics_thread = args[i+1] != "off"; i += 1 }
+		case "--hot-reload": hot_reload = true
+		case "--game-lib":
+			if i + 1 < len(args) { game_lib_path = args[i+1]; i += 1 }
 		case "--lighting":
 			if i + 1 < len(args) { lighting.enabled = args[i+1] != "off"; i += 1 }
 		case "--shadows":
@@ -652,6 +660,11 @@ main :: proc() {
 	}
 
 	perf.load_ms = sdl.GetTicks() - load_t0
+	hr: Hot_Reload
+	if hot_reload {
+		if !hotreload_init(&hr, game_lib_path) { os.exit(1) }
+	}
+	defer hotreload_shutdown(&hr)
 	pt: Phys_Thread
 	if physics_thread { phys_thread_start(&pt, &sess) }
 	defer phys_thread_stop(&pt)
@@ -767,6 +780,15 @@ main :: proc() {
 				win_w, win_h = int(pw), int(ph)
 			}
 		}
+		hotreload_poll(&hr)
+		tuning := hotreload_tuning(&hr)
+		if hot_reload {
+			if physics_thread {
+				phys_thread_set_tuning(&pt, tuning)
+			} else {
+				sess.driver.tuning = tuning
+			}
+		}
 		frame_start := sdl.GetTicks()
 		t_frame0 := perf_now()
 		t_phys0 := t_frame0
@@ -837,6 +859,12 @@ main :: proc() {
 		} else {
 			rst = sess.car.st
 			rlt = sess.lt
+		}
+		if hot_reload {
+			hr_speed_kmh := math.sqrt(rst.vel_local.x*rst.vel_local.x + rst.vel_local.y*rst.vel_local.y) * 3.6
+			fmt.printf("[hotreload] frame=%d ver=%d target_speed_scale=%.2f steer_gain=%.2f throttle_gain=%.2f speed_kmh=%.1f pos=%.1f,%.1f time=%.2f\n",
+				frame, hr.version, hr.params.target_speed_scale, hr.params.steer_gain,
+				hr.params.throttle_gain, hr_speed_kmh, rst.pos.x, rst.pos.y, rst.time)
 		}
 		t_phys1 := perf_now()
 		dev := &rend.dev

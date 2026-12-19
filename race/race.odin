@@ -63,6 +63,14 @@ bind :: proc(b: ^Track_Binding, car: ^sim.Car) {
 	car.surface = sim.Track_Surface{query = surface_query, userdata = b}
 }
 
+// Driving-logic tuning (hot reload / game package). Zero fields mean the
+// neutral value 1.0 so existing callers stay bit-identical (golden hash).
+Driver_Tuning :: struct {
+	target_speed_scale: f32,
+	steer_gain:         f32,
+	throttle_gain:      f32,
+}
+
 // Deterministic test driver: pure pursuit on the centreline with a
 // curvature-based target speed. Same inputs -> same lap, bit for bit
 // on the same build; used for golden regression.
@@ -72,6 +80,7 @@ Test_Driver :: struct {
 	hint_ok: bool,
 	stuck_time: f64,
 	reverse_until: f64,
+	tuning: Driver_Tuning,
 }
 
 RPM :: math.PI / 30
@@ -87,7 +96,9 @@ driver_control :: proc(d: ^Test_Driver, tr: ^track.Track, car: ^sim.Car) -> sim.
 	dy := target.pos.y - car.st.pos.y
 	desired := math.atan2(dy, dx)
 	err := sim.norm_pi_pi(desired - car.st.yaw)
-	steer := clamp(err * 1.8, -1, 1)
+	steer_gain := f64(d.tuning.steer_gain)
+	if steer_gain <= 0 { steer_gain = 1.0 }
+	steer := clamp(err * 1.8 * steer_gain, -1, 1)
 
 	// Target speed: scan upcoming curvature, brake-distance aware.
 	target_speed := 80.0
@@ -102,6 +113,9 @@ driver_control :: proc(d: ^Test_Driver, tr: ^track.Track, car: ^sim.Car) -> sim.
 		}
 	}
 	target_speed = clamp(target_speed, 14, 80)
+	speed_scale := f64(d.tuning.target_speed_scale)
+	if speed_scale <= 0 { speed_scale = 1.0 }
+	target_speed *= speed_scale
 	// Stuck recovery: reverse out for 1.5s with opposite lock.
 	if speed < 1.5 && car.st.time > 5 {
 		d.stuck_time += sim.DT_500HZ
@@ -123,6 +137,9 @@ driver_control :: proc(d: ^Test_Driver, tr: ^track.Track, car: ^sim.Car) -> sim.
 		ctrl.brake = clamp((speed - target_speed) / 8, 0, 1)
 		ctrl.throttle = 0
 	}
+	throttle_gain := f64(d.tuning.throttle_gain)
+	if throttle_gain <= 0 { throttle_gain = 1.0 }
+	ctrl.throttle = clamp(ctrl.throttle * throttle_gain, 0, 1)
 	// Automatic gearbox. Thresholds are the Cavallo-tuned values, scaled
 	// down for lower-revving cars (36GP etc.) and capped by the car's
 	// actual gear count; for the Cavallo this is bit-identical to the
