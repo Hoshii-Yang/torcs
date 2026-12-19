@@ -16,3 +16,6 @@ host/host
 game/libgame.so
 *.out
 bin/
+
+# Downloaded full content set (several GB, see tools/fetch_content.py)
+data/
