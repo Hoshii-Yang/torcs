@@ -127,6 +127,8 @@ Device :: struct {
 	capture: proc(dev: ^Device) -> (pixels: []u8, w, h: int, ok: bool),
 	set_viewport: proc(dev: ^Device, w, h: int),
 	draw: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_count: int, tex: ^Texture),
+	// Phase 11: draw a sub-range of a merged index buffer (batching).
+	draw_range: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_offset, index_count: int, tex: ^Texture),
 	set_frame_uniforms: proc(dev: ^Device, fu: ^Frame_Uniforms),
 	set_shadow_texture: proc(dev: ^Device, tex: ^Texture),
 	set_uniform_mat4: proc(dev: ^Device, prog: Program, name: cstring, m: ^[16]f32),

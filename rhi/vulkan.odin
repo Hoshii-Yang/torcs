@@ -319,6 +319,7 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil) -> bool {
 	dev.capture = vk_readback
 	dev.set_viewport = vk_set_viewport
 	dev.draw = vk_draw
+	dev.draw_range = vk_draw_range
 	dev.set_uniform_mat4 = vk_uniform_mat4
 	dev.set_uniform_vec4 = vk_uniform_vec4
 	dev.set_uniform_vec3 = vk_uniform_vec3
@@ -1779,6 +1780,11 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 
 @(private)
 vk_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_count: int, tex: ^Texture) {
+	vk_draw_range(dev, pipe, vbuf, ibuf, 0, index_count, tex)
+}
+
+@(private)
+vk_draw_range :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_offset, index_count: int, tex: ^Texture) {
 	st := vk_state(dev)
 	if !st.frame_open || index_count <= 0 { return }
 	if int(vbuf.id) >= len(st.buffers) { return }
@@ -1812,9 +1818,9 @@ vk_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index
 	vk.CmdBindVertexBuffers(st.cmd, 0, 1, &vb, &offset)
 	if ibuf.id != 0 && int(ibuf.id) < len(st.buffers) && st.buffers[ibuf.id].buf != 0 {
 		vk.CmdBindIndexBuffer(st.cmd, st.buffers[ibuf.id].buf, 0, .UINT32)
-		vk.CmdDrawIndexed(st.cmd, u32(index_count), 1, 0, 0, 0)
+		vk.CmdDrawIndexed(st.cmd, u32(index_count), 1, u32(index_offset), 0, 0)
 	} else {
-		vk.CmdDraw(st.cmd, u32(index_count), 1, 0, 0)
+		vk.CmdDraw(st.cmd, u32(index_count), 1, u32(index_offset), 0)
 	}
 }
 

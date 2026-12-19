@@ -69,6 +69,7 @@ init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
 	dev.capture = gl_capture
 	dev.set_viewport = gl_set_viewport
 	dev.draw = gl_draw
+	dev.draw_range = gl_draw_range
 	dev.set_frame_uniforms = gl_set_frame_uniforms
 	dev.set_shadow_texture = gl_set_shadow_texture
 	dev.set_uniform_mat4 = gl_uniform_mat4
@@ -398,6 +399,11 @@ gl_apply_frame_uniforms :: proc(st: ^Gl_State, prog: u32) {
 
 @(private)
 gl_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_count: int, tex: ^Texture) {
+	gl_draw_range(dev, pipe, vbuf, ibuf, 0, index_count, tex)
+}
+
+@(private)
+gl_draw_range :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_offset, index_count: int, tex: ^Texture) {
 	st := gl_state(dev)
 	// VAO cache: attribs+element buffer captured once per buffer pair.
 	vao: u32 = 0
@@ -485,9 +491,9 @@ gl_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index
 		st.cur_tex1 = st.shadow_tex_id
 	}
 	if ibuf.id != 0 {
-		gl.DrawElements(gl.TRIANGLES, i32(index_count), gl.UNSIGNED_INT, nil)
+		gl.DrawElements(gl.TRIANGLES, i32(index_count), gl.UNSIGNED_INT, rawptr(uintptr(index_offset * 4)))
 	} else {
-		gl.DrawArrays(gl.TRIANGLES, 0, i32(index_count))
+		gl.DrawArrays(gl.TRIANGLES, i32(index_offset), i32(index_count))
 	}
 }
 

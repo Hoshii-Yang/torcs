@@ -385,6 +385,7 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 	dev.capture = d3d11_readback
 	dev.set_viewport = d3d_set_viewport
 	dev.draw = d3d_draw
+	dev.draw_range = d3d_draw_range
 	dev.set_uniform_mat4 = d3d_uniform_mat4
 	dev.set_uniform_vec4 = d3d_uniform_vec4
 	dev.set_uniform_vec3 = d3d_uniform_vec3
@@ -828,6 +829,11 @@ d3d_get_pipeline :: proc(st: ^D3D_State, pipe: ^Pipeline) -> ^D3D_Pipeline {
 
 @(private)
 d3d_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_count: int, tex: ^Texture) {
+	d3d_draw_range(dev, pipe, vbuf, ibuf, 0, index_count, tex)
+}
+
+@(private)
+d3d_draw_range :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_offset, index_count: int, tex: ^Texture) {
 	st := d3d_state(dev)
 	if index_count <= 0 { return }
 	if int(vbuf.id) >= len(st.buffers) || st.buffers[vbuf.id].buf == nil { return }
@@ -887,9 +893,9 @@ d3d_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, inde
 
 	if ibuf.id != 0 && int(ibuf.id) < len(st.buffers) && st.buffers[ibuf.id].buf != nil {
 		ctx.IASetIndexBuffer(ctx, st.buffers[ibuf.id].buf, .R32_UINT, 0)
-		ctx.DrawIndexed(ctx, u32(index_count), 0, 0)
+		ctx.DrawIndexed(ctx, u32(index_count), u32(index_offset), 0)
 	} else {
-		ctx.Draw(ctx, u32(index_count), 0)
+		ctx.Draw(ctx, u32(index_count), u32(index_offset))
 	}
 }
 

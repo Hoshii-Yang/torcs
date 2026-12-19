@@ -59,6 +59,8 @@ Session :: struct {
 	track_parts: [3]Track_Part,
 	track_tex:   [3]rhi.Texture,
 	scene_chunks: []Scene_Chunk,
+	scene_groups: []Scene_Group,
+	vis_keys: [dynamic]Vis_Key,
 	scene_tex:    []rhi.Texture,
 	scene_ok:     bool,
 	scene_tris:   int,
@@ -95,11 +97,13 @@ session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
 	for &tex in s.track_tex {
 		if tex.id != 0 { dev.destroy_texture(dev, &tex) }
 	}
-	for &chunk in s.scene_chunks {
-		dev.destroy_buffer(dev, &chunk.mesh.vbuf)
-		dev.destroy_buffer(dev, &chunk.mesh.ibuf)
+	for &grp in s.scene_groups {
+		dev.destroy_buffer(dev, &grp.mesh.vbuf)
+		dev.destroy_buffer(dev, &grp.mesh.ibuf)
 	}
+	delete(s.scene_groups)
 	delete(s.scene_chunks)
+	delete(s.vis_keys)
 	for &tex in s.scene_tex {
 		if tex.id != 0 { dev.destroy_texture(dev, &tex) }
 	}
@@ -262,13 +266,13 @@ session_load_scene :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Inf
 	offset, residual := assets.refine_scene_offset(&scene, s.tr, {f32(odx), f32(ody), f32(odz)})
 	fmt.printf("[client] scene offset (%.2f, %.2f, %.2f) refined (%.2f, %.2f), analytic inlier frac %.2f\n",
 		odx, ody, odz, offset.x, offset.y, residual)
-	s.scene_chunks = build_scene_chunks(dev, &scene, batch_tex, batch_alpha, offset)
+	s.scene_chunks, s.scene_groups = build_scene_chunks(dev, &scene, batch_tex, batch_alpha, offset)
 	s.scene_tex = textures[:]
 	s.scene_ok = len(s.scene_chunks) > 0
 	s.scene_tris = scene.triangles
-	fmt.printf("[client] scene %s: %d objects, %d tris, %d batches -> %d chunks, %d textures (%d missing), %d ms, bounds x[%.0f,%.0f] y[%.0f,%.0f] z[%.0f,%.0f]\n",
+	fmt.printf("[client] scene %s: %d objects, %d tris, %d batches -> %d chunks/%d groups, %d textures (%d missing), %d ms, bounds x[%.0f,%.0f] y[%.0f,%.0f] z[%.0f,%.0f]\n",
 		ti.id, scene.objects, scene.triangles, len(scene.batches),
-		len(s.scene_chunks), len(s.scene_tex), missing, sdl.GetTicks() - t0,
+		len(s.scene_chunks), len(s.scene_groups), len(s.scene_tex), missing, sdl.GetTicks() - t0,
 		scene.bounds_min.x, scene.bounds_max.x, scene.bounds_min.y, scene.bounds_max.y,
 		scene.bounds_min.z, scene.bounds_max.z)
 }
@@ -720,15 +724,17 @@ main :: proc() {
 			dev.set_uniform_vec4(dev, rend.shadow_prog, "u_model_pos_yaw", {})
 			if draw_scene {
 				planes := frustum_planes(light_vp)
-				for &chunk in sess.scene_chunks {
-					if chunk.blend { continue }
-					if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
+				collect_visible(sess.scene_chunks, planes, car_pos, false, true, &sess.vis_keys)
+				for vk in sess.vis_keys {
+					chunk := &sess.scene_chunks[vk.idx]
 					p := chunk.double_side ? &rend.pipe_shadow : &rend.pipe_shadow_cull
 					set_material(dev, rend.shadow_prog, chunk.mat_amb, chunk.mat_emis,
 						chunk.mat_spec, chunk.mat_shi,
 						rhi.draw_flags(chunk.tex >= 0, chunk.alpha_test, false))
 					tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
-					dev.draw(dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
+					grp := &sess.scene_groups[chunk.group]
+					dev.draw_range(dev, p, grp.mesh.vbuf, grp.mesh.ibuf,
+						chunk.index_offset, chunk.index_count, tex)
 					sess.stat_shadow_draws += 1
 				}
 			}
@@ -764,15 +770,17 @@ main :: proc() {
 		dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw", {})
 		if draw_scene {
 			planes := frustum_planes(vp)
-			for &chunk in sess.scene_chunks {
-				if chunk.blend { continue }
-				if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
+			collect_visible(sess.scene_chunks, planes, eye, false, false, &sess.vis_keys)
+			for vk in sess.vis_keys {
+				chunk := &sess.scene_chunks[vk.idx]
 				p := chunk.double_side ? &rend.pipe : &rend.pipe_cull
 				set_material(dev, rend.prog, chunk.mat_amb, chunk.mat_emis,
 					chunk.mat_spec, chunk.mat_shi,
 					rhi.draw_flags(chunk.tex >= 0, chunk.alpha_test, lit))
 				tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
-				dev.draw(dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
+				grp := &sess.scene_groups[chunk.group]
+				dev.draw_range(dev, p, grp.mesh.vbuf, grp.mesh.ibuf,
+					chunk.index_offset, chunk.index_count, tex)
 				sess.stat_draws += 1
 				sess.stat_tris += chunk.tris
 			}
@@ -798,15 +806,17 @@ main :: proc() {
 			dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &vp)
 			dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw", {})
 			planes := frustum_planes(vp)
-			for &chunk in sess.scene_chunks {
-				if !chunk.blend { continue }
-				if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
+			collect_visible(sess.scene_chunks, planes, eye, true, false, &sess.vis_keys)
+			for vk in sess.vis_keys {
+				chunk := &sess.scene_chunks[vk.idx]
 				p := chunk.double_side ? &rend.pipe_blend : &rend.pipe_blend_cull
 				set_material(dev, rend.prog, chunk.mat_amb, chunk.mat_emis,
 					chunk.mat_spec, chunk.mat_shi,
 					rhi.draw_flags(chunk.tex >= 0, false, lit))
 				tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
-				dev.draw(dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
+				grp := &sess.scene_groups[chunk.group]
+				dev.draw_range(dev, p, grp.mesh.vbuf, grp.mesh.ibuf,
+					chunk.index_offset, chunk.index_count, tex)
 				sess.stat_draws += 1
 				sess.stat_tris += chunk.tris
 			}

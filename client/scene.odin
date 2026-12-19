@@ -180,31 +180,51 @@ mat_translate_rotz :: proc(x, y, z, heading: f32) -> Mat4 {
 
 // --- Official track scene (ACC/AC) rendering -------------------------------
 
-// One spatially-chunked piece of a scene batch: static VBO + AABB for
-// frustum culling. tex indexes the session texture list (-1 = none).
+// One spatially-chunked piece of a scene batch. Phase 11: geometry is
+// merged into per-material-group big buffers (Scene_Group); a chunk is
+// just an index range + AABB/centre/radius for culling. tex indexes the
+// session texture list (-1 = none).
 Scene_Chunk :: struct {
-	mesh:        Mesh,
-	tex:         int,
-	alpha_test:  bool,
-	double_side: bool,
-	blend:       bool,
-	mat_amb:     [3]f32,
-	mat_emis:    [3]f32,
-	mat_spec:    [3]f32,
-	mat_shi:     f32,
-	bounds_min:  [3]f32,
-	bounds_max:  [3]f32,
-	tris:        int,
+	group:        int,
+	index_offset: int,
+	index_count:  int,
+	tex:          int,
+	alpha_test:   bool,
+	double_side:  bool,
+	blend:        bool,
+	mat_amb:      [3]f32,
+	mat_emis:     [3]f32,
+	mat_spec:     [3]f32,
+	mat_shi:      f32,
+	bounds_min:   [3]f32,
+	bounds_max:   [3]f32,
+	center:       [3]f32,
+	radius:       f32,
+	tris:         int,
 }
 
-SCENE_CELL :: 500.0 // metres; chunk grid for frustum culling
+Scene_Group :: struct {
+	mesh: Mesh,
+}
 
-// Build chunks from parsed scene batches. batch_tex/batch_alpha are
-// parallel to scene.batches (texture index or -1, alpha-test flag).
-// offset maps scene coordinates into the track world frame
-// (track.scene_offset).
+// Chunk grid for frustum culling, adaptive by scene size (bench-tuned:
+// small scenes gain from finer cells, huge ones drown in draw calls).
+scene_cell :: proc(triangles: int) -> f64 {
+	return triangles < 80_000 ? 200.0 : 500.0
+}
+
+// Build merged groups + chunks from parsed scene batches.
+// batch_tex/batch_alpha are parallel to scene.batches. offset maps
+// scene coordinates into the track world frame (track.scene_offset).
+// Triangles are staged per chunk, then appended to their material
+// group in chunk order so every chunk is one contiguous index range.
 build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
-	batch_tex: []int, batch_alpha: []bool, offset: [3]f32) -> []Scene_Chunk {
+	batch_tex: []int, batch_alpha: []bool, offset: [3]f32) -> ([]Scene_Chunk, []Scene_Group) {
+	cell := scene_cell(scene.triangles)
+	GKey :: struct {
+		tex: int, alpha, dbl, blend: bool,
+		amb, emis, spec: [3]f32, shi: f32,
+	}
 	Accum :: struct {
 		verts: [dynamic]Vertex,
 		chunk: Scene_Chunk,
@@ -212,16 +232,27 @@ build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
 	Key :: struct { batch, cx, cy: int }
 	accums: [dynamic]Accum
 	index := make(map[Key]int, context.temp_allocator)
+	group_index := make(map[GKey]int, context.temp_allocator)
+	group_count := 0
 	for batch, bi in scene.batches {
-		textured := batch_tex[bi] >= 0
+		gk := GKey{batch_tex[bi], batch_alpha[bi], batch.double_side,
+			batch.blend, batch.mat_amb, batch.mat_emis, batch.mat_spec,
+			batch.mat_shi}
+		gi, gfound := group_index[gk]
+		if !gfound {
+			gi = group_count
+			group_count += 1
+			group_index[gk] = gi
+		}
 		for t := 0; t + 2 < len(batch.vertices); t += 3 {
 			tri := batch.vertices[t:t+3]
-			cx := int(math.floor(f64((tri[0].pos.x + tri[1].pos.x + tri[2].pos.x) / 3 + offset.x) / SCENE_CELL))
-			cy := int(math.floor(f64((tri[0].pos.y + tri[1].pos.y + tri[2].pos.y) / 3 + offset.y) / SCENE_CELL))
+			cx := int(math.floor(f64((tri[0].pos.x + tri[1].pos.x + tri[2].pos.x) / 3 + offset.x) / cell))
+			cy := int(math.floor(f64((tri[0].pos.y + tri[1].pos.y + tri[2].pos.y) / 3 + offset.y) / cell))
 			key := Key{bi, cx, cy}
 			ai, found := index[key]
 			if !found {
 				append(&accums, Accum{chunk = Scene_Chunk{
+					group = gi,
 					tex = batch_tex[bi],
 					alpha_test = batch_alpha[bi],
 					double_side = batch.double_side,
@@ -237,10 +268,8 @@ build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
 				index[key] = ai
 			}
 			acc := &accums[ai]
-			// Face normal fallback for legacy .ac scenes (no normals).
 			face_n := norm3(cross3(sub3(tri[1].pos, tri[0].pos), sub3(tri[2].pos, tri[0].pos)))
 			for v in tri {
-				_ = textured
 				pos := [3]f32{v.pos.x + offset.x, v.pos.y + offset.y, v.pos.z + offset.z}
 				n := v.normal
 				if dot3(n, n) < 0.25 { n = face_n } else { n = norm3(n) }
@@ -253,16 +282,40 @@ build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
 			acc.chunk.tris += 1
 		}
 	}
+	// Merge staged chunks into group buffers (chunk order).
+	Group_Accum :: struct {
+		verts: [dynamic]Vertex,
+		indices: [dynamic]u32,
+	}
+	groups := make([]Group_Accum, group_count)
 	chunks := make([]Scene_Chunk, len(accums))
 	for &acc, i in accums {
-		indices := make([]u32, len(acc.verts), context.temp_allocator)
-		for j in 0..<len(indices) { indices[j] = u32(j) }
-		acc.chunk.mesh = upload_mesh(dev, acc.verts[:], indices)
-		chunks[i] = acc.chunk
+		grp := &groups[acc.chunk.group]
+		base := u32(len(grp.verts))
+		acc.chunk.index_offset = len(grp.indices)
+		acc.chunk.index_count = len(acc.verts)
+		for v, vi in acc.verts {
+			append(&grp.verts, v)
+			append(&grp.indices, base + u32(vi))
+		}
+		c := acc.chunk
+		c.center = {(c.bounds_min.x + c.bounds_max.x) / 2,
+			(c.bounds_min.y + c.bounds_max.y) / 2,
+			(c.bounds_min.z + c.bounds_max.z) / 2}
+		d := sub3(c.bounds_max, c.bounds_min)
+		c.radius = 0.5 * math.sqrt(dot3(d, d))
+		chunks[i] = c
 		delete(acc.verts)
 	}
 	delete(accums)
-	return chunks
+	out_groups := make([]Scene_Group, group_count)
+	for &g, i in groups {
+		out_groups[i] = Scene_Group{mesh = upload_mesh(dev, g.verts[:], g.indices[:])}
+		delete(g.verts)
+		delete(g.indices)
+	}
+	delete(groups)
+	return chunks, out_groups
 }
 
 // Frustum planes from a column-major view-projection matrix
@@ -286,4 +339,51 @@ aabb_visible :: proc(planes: [6][4]f32, mn, mx: [3]f32) -> bool {
 		if p.x*x + p.y*y + p.z*z + p.w < 0 { return false }
 	}
 	return true
+}
+
+// --- Phase 11 visible-set collection: cull + sort ---------------------
+// Opaque/shadow: sort by material group (state changes) then front to
+// back (early-z). Blend: back to front. Small chunks are distance
+// culled in the main pass; shadow casters beyond the shadow radius
+// (95 m ortho + margin) are skipped.
+Vis_Key :: struct {
+	key: u64,
+	idx: int,
+}
+
+collect_visible :: proc(chunks: []Scene_Chunk, planes: [6][4]f32,
+	eye: [3]f32, blend: bool, shadow: bool, out: ^[dynamic]Vis_Key) {
+	clear(out)
+	for &chunk, i in chunks {
+		if chunk.blend != blend { continue }
+		if shadow && chunk.blend { continue }
+		d := sub3(chunk.center, eye)
+		dist := math.sqrt(dot3(d, d))
+		if shadow {
+			if dist > 115 + chunk.radius { continue }
+		} else {
+			if chunk.radius < 8 && dist > 900 { continue }
+			if chunk.radius < 20 && dist > 1700 { continue }
+		}
+		if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
+		dist_q := u64(min(dist / 4, 1_000_000))
+		key: u64
+		if blend && !shadow {
+			key = (1_000_000 - dist_q) << 20 | u64(i)
+		} else {
+			key = u64(chunk.group) << 40 | dist_q << 20 | u64(i)
+		}
+		append(out, Vis_Key{key, i})
+	}
+	// Insertion sort: visible sets are a few hundred, nearly sorted
+	// frame to frame.
+	for i in 1 ..< len(out) {
+		v := out[i]
+		j := i - 1
+		for j >= 0 && out[j].key > v.key {
+			out[j + 1] = out[j]
+			j -= 1
+		}
+		out[j + 1] = v
+	}
 }
