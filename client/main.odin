@@ -229,39 +229,70 @@ session_load_scene :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Inf
 	defer assets.destroy_scene(&scene)
 	track_listing := dir_listing(ti.dir)
 	shared_listing := dir_listing(SHARED_TEX_DIR)
-	tex_cache := make(map[string]int, context.temp_allocator) // name -> index or -1
-	tex_cache_alpha: [dynamic]bool // parallel to textures
-	defer delete(tex_cache_alpha)
-	textures: [dynamic]rhi.Texture
-	batch_tex := make([]int, len(scene.batches), context.temp_allocator)
-	batch_alpha := make([]bool, len(scene.batches), context.temp_allocator)
+	// Collect unique texture names, resolve paths, decode in parallel
+	// (Phase 11), upload on this thread.
+	uniq_names: [dynamic]string
+	uniq_paths: [dynamic]string
+	defer delete(uniq_names)
+	defer delete(uniq_paths)
+	name_to_uniq := make(map[string]int, context.temp_allocator)
+	batch_uniq := make([]int, len(scene.batches), context.temp_allocator)
 	missing := 0
 	for batch, bi in scene.batches {
-		batch_tex[bi] = -1
+		batch_uniq[bi] = -1
 		if batch.texture == "" { continue }
-		if idx, found := tex_cache[batch.texture]; found {
-			batch_tex[bi] = idx
-			if idx >= 0 { batch_alpha[bi] = tex_cache_alpha[idx] }
+		if idx, found := name_to_uniq[batch.texture]; found {
+			batch_uniq[bi] = idx
 			continue
 		}
 		path := resolve_texture(batch.texture, track_listing, shared_listing)
 		if path == "" {
-			tex_cache[batch.texture] = -1
+			name_to_uniq[batch.texture] = -1
 			missing += 1
 			continue
 		}
-		tex, alpha := load_texture_file(dev, path)
+		append(&uniq_names, batch.texture)
+		append(&uniq_paths, path)
+		name_to_uniq[batch.texture] = len(uniq_names) - 1
+		batch_uniq[bi] = len(uniq_names) - 1
+	}
+	t_decode := sdl.GetTicks()
+	decoded := decode_textures_parallel(uniq_paths[:])
+	decode_ms := sdl.GetTicks() - t_decode
+	defer delete(decoded)
+	textures: [dynamic]rhi.Texture
+	uniq_tex := make([]int, len(uniq_names), context.temp_allocator)
+	uniq_alpha := make([]bool, len(uniq_names), context.temp_allocator)
+	tex_vram := 0 // bytes incl. mip chain estimate (x4/3)
+	for d, i in decoded {
+		uniq_tex[i] = -1
+		if !d.ok {
+			fmt.eprintf("[client] texture decode failed: %s\n", uniq_paths[i])
+			missing += 1
+			continue
+		}
+		tex := dev.create_texture_rgba(dev, d.w, d.h, d.pixels)
+		delete(d.pixels)
 		if tex.id == 0 {
-			tex_cache[batch.texture] = -1
 			missing += 1
 			continue
 		}
 		append(&textures, tex)
-		append(&tex_cache_alpha, alpha)
-		batch_tex[bi] = len(textures) - 1
-		batch_alpha[bi] = alpha
-		tex_cache[batch.texture] = batch_tex[bi]
+		uniq_tex[i] = len(textures) - 1
+		uniq_alpha[i] = d.alpha
+		tex_vram += d.w * d.h * 4 * 4 / 3
 	}
+	batch_tex := make([]int, len(scene.batches), context.temp_allocator)
+	batch_alpha := make([]bool, len(scene.batches), context.temp_allocator)
+	for _, bi in scene.batches {
+		batch_tex[bi] = -1
+		if batch_uniq[bi] >= 0 {
+			batch_tex[bi] = uniq_tex[batch_uniq[bi]]
+			batch_alpha[bi] = uniq_alpha[batch_uniq[bi]]
+		}
+	}
+	fmt.printf("[client] scene textures: %d unique, decode %d ms (parallel), vram ~%.1f MB\n",
+		len(uniq_names), decode_ms, f64(tex_vram) / 1048576)
 	odx, ody, odz := track.scene_offset(s.tr)
 	offset, residual := assets.refine_scene_offset(&scene, s.tr, {f32(odx), f32(ody), f32(odz)})
 	fmt.printf("[client] scene offset (%.2f, %.2f, %.2f) refined (%.2f, %.2f), analytic inlier frac %.2f\n",
