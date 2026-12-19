@@ -68,6 +68,8 @@ bind :: proc(b: ^Track_Binding, car: ^sim.Car) {
 // on the same build; used for golden regression.
 Test_Driver :: struct {
 	gear: int,
+	last_s: f64, // spatial query hint (perf; result identical near car)
+	hint_ok: bool,
 	stuck_time: f64,
 	reverse_until: f64,
 }
@@ -75,7 +77,9 @@ Test_Driver :: struct {
 RPM :: math.PI / 30
 
 driver_control :: proc(d: ^Test_Driver, tr: ^track.Track, car: ^sim.Car) -> sim.Control {
-	q := track.query(tr, car.st.pos.x, car.st.pos.y)
+	q := track.query(tr, car.st.pos.x, car.st.pos.y, d.hint_ok ? d.last_s : -1)
+	d.last_s = q.s
+	d.hint_ok = true
 	speed := math.sqrt(car.st.vel_local.x*car.st.vel_local.x + car.st.vel_local.y*car.st.vel_local.y)
 	look := clamp(speed * 0.85, 7, 48)
 	target := track.point_at(tr, q.s + look, 0)

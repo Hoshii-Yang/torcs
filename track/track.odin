@@ -566,8 +566,8 @@ query :: proc(tr: ^Track, x, y: f64, hint_s: f64 = -1) -> Query_Result {
 			mid := (a + b) / 2
 			if tr.pieces[mid].s_start + tr.pieces[mid].length < hs { a = mid + 1 } else { b = mid }
 		}
-		lo = a - 60
-		hi = a + 60
+		lo = a - 16
+		hi = a + 16
 	}
 	for idx in lo..<hi {
 		piece := tr.pieces[((idx % np) + np) % np]
@@ -680,9 +680,27 @@ point_at :: proc(tr: ^Track, s_in: f64, lateral: f64 = 0) -> Point_At {
 	if s < 0 {
 		s += tr.total_length
 	}
-	// Linear scan is fine at data-layer scale (~1000 pieces); a spatial
-	// index can come with the physics phase if profiling demands it.
-	for piece in tr.pieces {
+	// Binary search the piece containing s (pieces are s-sorted and
+	// sequential); fall back to the linear scan if it does not contain
+	// s, preserving the original semantics exactly.
+	start_idx := 0
+	if np := len(tr.pieces); np > 0 {
+		a, b := 0, np - 1
+		for a < b {
+			mid := (a + b + 1) / 2
+			if tr.pieces[mid].s_start <= s { a = mid } else { b = mid - 1 }
+		}
+		if s <= tr.pieces[a].s_start + tr.pieces[a].length {
+			start_idx = a
+			// Boundary s belongs to the earlier piece in the linear
+			// scan (frac=1 there vs frac=0 here, segment differs).
+			if a > 0 && s == tr.pieces[a].s_start &&
+				s <= tr.pieces[a - 1].s_start + tr.pieces[a - 1].length {
+				start_idx = a - 1
+			}
+		}
+	}
+	for piece in tr.pieces[start_idx:] {
 		if s < piece.s_start || s > piece.s_start + piece.length {
 			continue
 		}
