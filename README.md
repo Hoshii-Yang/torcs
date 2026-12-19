@@ -52,6 +52,8 @@ License，少数 CC-BY/GPL），作者署名也在该文件里。盘点见
 ./build/torcs-odin --sun 120,25              # 太阳方位/高度（度）
 ./build/torcs-odin --shadows high            # 阴影 off|low(1024)|high(2048)
 ./build/torcs-odin --lighting off            # 关光照（纯纹理色）
+./build/torcs-odin --bench --track jarama    # 性能基准（autopilot 300 帧）
+./build/torcs-odin --physics-thread off      # 物理回主线程（默认独立线程）
 ```
 
 光照/天空/阴影：太阳方向与环境光默认取赛道 XML 的 Graphic 段
@@ -66,6 +68,11 @@ License，少数 CC-BY/GPL），作者署名也在该文件里。盘点见
 SDL surface + swapchain 双帧同步；驾驶/菜单中按 **B** 运行时
 GL ↔ Vulkan 切换（保留所选赛道/车辆与比赛进度）。窗口可拖拽 resize，
 两后端都处理。后端细节与验证见 docs/BACKEND_REPORT.md。
+
+性能：500Hz 物理独立线程（快照双缓冲，`--physics-thread off` 可关）、
+场景几何按材质组合并大缓冲 + 可见集排序/剔除、纹理解码并行化。
+`--bench` 输出分阶段帧时间/draw/三角/加载耗时，方法与数字见
+docs/PERF_REPORT.md（含 GTX 950M 2GB 目标硬件估算）。
 ```
 
 赛道默认加载官方 ACC/AC 场景（建筑/看台/地形/树木，75/75 可解析，
