@@ -38,6 +38,16 @@
 - 推荐：1080p + GL + shadows low + MSAA4 + aniso8
 - 手机版理论可行（Android+Vulkan），分辨率缩放待做
 
+
+## 截图
+
+![菜单主页](docs/shots/menu-alpha-home.jpg)
+![黄昏尾追](docs/shots/paint021-hd-dusk.jpg)
+![默认尾追](docs/shots/paint021-hd-default.jpg)
+![车辆选择](docs/shots/menu-alpha-cars.jpg)
+![Boxer](docs/shots/cars-sc-boxer-96.jpg)
+![36GP](docs/shots/cars-36gp-silber-w25b.jpg)
+
 ## 快速开始
 
 ```sh
