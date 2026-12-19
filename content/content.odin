@@ -26,11 +26,12 @@ ROOTS_DATA := [?]string{"data", "reference/speed-dreams-data/data"}
 ROOTS := ROOTS_DATA[:] 
 
 Track_Info :: struct {
-	id:       string, // directory name, e.g. "corkscrew"; owned
-	name:     string, // display name; owned
-	category: string, // circuit/road/speedway/dirt/...; owned
-	dir:      string, // content directory; owned
-	xml_path: string, // owned
+	id:         string, // directory name, e.g. "corkscrew"; owned
+	name:       string, // display name; owned
+	category:   string, // circuit/road/speedway/dirt/...; owned
+	dir:        string, // content directory; owned
+	xml_path:   string, // owned
+	scene_path: string, // main .acc/.ac scene file, "" if none; owned
 }
 
 Car_Info :: struct {
@@ -78,7 +79,7 @@ destroy :: proc(cat: ^Catalog) {
 	a := cat.allocator
 	for t in cat.tracks {
 		delete(t.id, a); delete(t.name, a); delete(t.category, a)
-		delete(t.dir, a); delete(t.xml_path, a)
+		delete(t.dir, a); delete(t.xml_path, a); delete(t.scene_path, a)
 	}
 	for c in cat.cars {
 		delete(c.id, a); delete(c.name, a); delete(c.category, a)
@@ -164,6 +165,49 @@ pick_file :: proc(dir, id, ext: string, allocator: runtime.Allocator) -> string 
 	return strings.concatenate({dir, "/", best}, allocator)
 }
 
+// pick_scene finds the track's main scene file: <id>.acc preferred,
+// then <id>.ac, then a case-insensitive match of either (Derby1 ships
+// derby1.acc), then the largest .ac that is not a source/collision/
+// shadow auxiliary (*-src, *-trk, *-msh, *-shad, *-relief).
+@(private)
+pick_scene :: proc(dir, id: string, allocator: runtime.Allocator) -> string {
+	for ext in ([?]string{".acc", ".ac"}) {
+		preferred := strings.concatenate({dir, "/", id, ext}, allocator)
+		if os.exists(preferred) { return preferred }
+		delete(preferred, allocator)
+	}
+	entries, err := os.read_all_directory_by_path(dir, allocator)
+	if err != nil { return "" }
+	defer {
+		for e in entries { os.file_info_delete(e, allocator) }
+		delete(entries, allocator)
+	}
+	lower_id := strings.to_lower(id, context.temp_allocator)
+	best := ""
+	best_size: i64 = -1
+	for e in entries {
+		if e.type != .Regular { continue }
+		lower := strings.to_lower(e.name, context.temp_allocator)
+		if lower == strings.concatenate({lower_id, ".acc"}, context.temp_allocator) ||
+		   lower == strings.concatenate({lower_id, ".ac"}, context.temp_allocator) {
+			return strings.concatenate({dir, "/", e.name}, allocator)
+		}
+		if !strings.has_suffix(lower, ".ac") { continue }
+		aux := false
+		for suf in ([?]string{"-src.ac", "-trk.ac", "-msh.ac", "-shad.ac", "-relief.ac",
+			"-trk-src.ac", "-msh-src.ac", "-shad-src.ac", "-obj-1-src.ac"}) {
+			if strings.has_suffix(lower, suf) { aux = true; break }
+		}
+		if aux { continue }
+		if e.size > best_size {
+			best_size = e.size
+			best = e.name
+		}
+	}
+	if best == "" { return "" }
+	return strings.concatenate({dir, "/", best}, allocator)
+}
+
 @(private)
 scan_tracks :: proc(cat: ^Catalog, root: string) {
 	a := cat.allocator
@@ -199,6 +243,7 @@ scan_tracks :: proc(cat: ^Catalog, root: string) {
 				category = strings.clone(category, a),
 				dir = dir,
 				xml_path = xml,
+				scene_path = pick_scene(dir, id, a),
 			})
 		}
 	}
