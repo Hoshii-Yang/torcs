@@ -1,149 +1,221 @@
 catalog: 75 tracks, 93 cars
 [scene] align inliers 391 -> 483 of 516 edge samples
-SCENE ok   aalborg                      circuit      14068 tris   33 batches  29 tex  0 missing align 0.76 delta   9.2 m    142 ms 
+[scene] align dz -5.95 m from 362 samples
+SCENE ok   aalborg                      circuit      14068 tris   33 batches  29 tex  0 missing align 0.76 delta   9.2 m    120 ms 
 [scene] align inliers 339 -> 1406 of 1406 edge samples
-SCENE ok   ardennen-spa                 circuit     131996 tris  112 batches 104 tex  0 missing align 0.24 delta  28.8 m   1018 ms 
+[scene] align dz -0.50 m from 1406 samples
+SCENE ok   ardennen-spa                 circuit     131996 tris  112 batches 104 tex  0 missing align 0.24 delta  28.8 m    879 ms 
 [scene] align inliers 220 -> 532 of 574 edge samples
-SCENE ok   braga                        circuit      41895 tris   46 batches  44 tex  0 missing align 0.38 delta  22.6 m    202 ms 
+[scene] align dz -0.35 m from 530 samples
+SCENE ok   braga                        circuit      41895 tris   46 batches  44 tex  0 missing align 0.38 delta  22.6 m    189 ms 
 [scene] align inliers 225 -> 798 of 798 edge samples
-SCENE ok   brondehach                   circuit      34436 tris  234 batches 202 tex  0 missing align 0.28 delta  25.3 m    251 ms 
+[scene] align dz -15.74 m from 797 samples
+SCENE ok   brondehach                   circuit      34436 tris  234 batches 202 tex  0 missing align 0.28 delta  25.3 m    255 ms 
 [scene] align inliers 496 -> 998 of 998 edge samples
-SCENE ok   bueno                        circuit      50916 tris   53 batches  51 tex  0 missing align 0.50 delta  20.0 m    342 ms 
+[scene] align dz -4.15 m from 998 samples
+SCENE ok   bueno                        circuit      50916 tris   53 batches  51 tex  0 missing align 0.50 delta  20.0 m    343 ms 
 [scene] align inliers 71 -> 572 of 636 edge samples
-SCENE ok   chemisay                     circuit      27099 tris   50 batches  45 tex  0 missing align 0.11 delta  49.4 m    147 ms 
+[scene] align dz -0.94 m from 456 samples
+SCENE ok   chemisay                     circuit      27099 tris   50 batches  45 tex  0 missing align 0.11 delta  49.4 m    153 ms 
 [scene] align inliers 130 -> 726 of 728 edge samples
-SCENE ok   corkscrew                    circuit      28918 tris  171 batches 158 tex  0 missing align 0.18 delta  55.7 m    198 ms 
+[scene] align dz -4.29 m from 548 samples
+SCENE ok   corkscrew                    circuit      28918 tris  171 batches 158 tex  0 missing align 0.18 delta  55.7 m    214 ms 
 [scene] align inliers 370 -> 764 of 764 edge samples
-SCENE ok   dijon                        circuit      75149 tris   62 batches  61 tex  0 missing align 0.48 delta  25.6 m    384 ms 
+[scene] align dz 0.00 m from 764 samples
+SCENE ok   dijon                        circuit      75149 tris   62 batches  61 tex  0 missing align 0.48 delta  25.6 m    326 ms 
 [scene] align inliers 201 -> 821 of 888 edge samples
-SCENE ok   espie                        circuit      24644 tris  174 batches 165 tex  0 missing align 0.23 delta  27.1 m    226 ms 
+[scene] align dz 0.00 m from 535 samples
+SCENE ok   espie                        circuit      24644 tris  174 batches 165 tex  0 missing align 0.23 delta  27.1 m    228 ms 
 [scene] align inliers 144 -> 1512 of 1512 edge samples
-SCENE ok   hidden-valley                circuit      94918 tris  147 batches 141 tex  0 missing align 0.10 delta  61.1 m    459 ms 
+[scene] align dz 0.00 m from 1474 samples
+SCENE ok   hidden-valley                circuit      94918 tris  147 batches 141 tex  0 missing align 0.10 delta  61.1 m    505 ms 
 [scene] align inliers 353 -> 888 of 888 edge samples
-SCENE ok   Imula                        circuit      98279 tris   98 batches  95 tex  0 missing align 0.40 delta  30.5 m    452 ms 
+[scene] align dz -7.04 m from 886 samples
+SCENE ok   Imula                        circuit      98279 tris   98 batches  95 tex  0 missing align 0.40 delta  30.5 m    456 ms 
 [scene] align inliers 348 -> 770 of 770 edge samples
-SCENE ok   jarama                       circuit      48892 tris   71 batches  67 tex  0 missing align 0.45 delta  36.9 m    249 ms 
+[scene] align dz -0.08 m from 770 samples
+SCENE ok   jarama                       circuit      48892 tris   71 batches  67 tex  0 missing align 0.45 delta  36.9 m    232 ms 
 [scene] align inliers 286 -> 1087 of 1266 edge samples
-SCENE ok   karwada                      circuit      38844 tris   50 batches  40 tex  0 missing align 0.23 delta  33.7 m    273 ms 
+[scene] align dz 0.00 m from 973 samples
+SCENE ok   karwada                      circuit      38844 tris   50 batches  40 tex  0 missing align 0.23 delta  33.7 m    275 ms 
 [scene] align inliers 707 -> 1384 of 1384 edge samples
-SCENE ok   kurpfalzring                 circuit      86351 tris  134 batches 106 tex  0 missing align 0.51 delta  12.6 m    428 ms 
+[scene] align dz -1.95 m from 1384 samples
+SCENE ok   kurpfalzring                 circuit      86351 tris  134 batches 106 tex  0 missing align 0.51 delta  12.6 m    445 ms 
 [scene] align inliers 522 -> 1036 of 1036 edge samples
-SCENE ok   migrants                     circuit      48882 tris   74 batches  70 tex  0 missing align 0.50 delta  16.5 m    271 ms 
+[scene] align dz 0.00 m from 1035 samples
+SCENE ok   migrants                     circuit      48882 tris   74 batches  70 tex  0 missing align 0.50 delta  16.5 m    309 ms 
 [scene] align inliers 255 -> 660 of 664 edge samples
-SCENE ok   ruudskogen                   circuit      63768 tris   23 batches  23 tex  0 missing align 0.38 delta  20.0 m    274 ms 
+[scene] align dz 0.00 m from 632 samples
+SCENE ok   ruudskogen                   circuit      63768 tris   23 batches  23 tex  0 missing align 0.38 delta  20.0 m    268 ms 
 [scene] align inliers 392 -> 876 of 876 edge samples
-SCENE ok   sao-paulo                    circuit      79272 tris  118 batches 111 tex  0 missing align 0.45 delta   5.3 m    316 ms 
+[scene] align dz -1.16 m from 875 samples
+SCENE ok   sao-paulo                    circuit      79272 tris  118 batches 111 tex  0 missing align 0.45 delta   5.3 m    323 ms 
 [scene] align inliers 369 -> 670 of 670 edge samples
-SCENE ok   tuna                         circuit      21400 tris   22 batches  22 tex  0 missing align 0.55 delta  14.4 m    178 ms 
+[scene] align dz -14.76 m from 650 samples
+SCENE ok   tuna                         circuit      21400 tris   22 batches  22 tex  0 missing align 0.55 delta  14.4 m    187 ms 
 [scene] align inliers 178 -> 1072 of 1072 edge samples
-SCENE ok   brno                         circuit      78156 tris   37 batches  37 tex  0 missing align 0.17 delta  51.2 m    343 ms 
+[scene] align dz 1.35 m from 953 samples
+SCENE ok   brno                         circuit      78156 tris   37 batches  37 tex  0 missing align 0.17 delta  51.2 m    340 ms 
 [scene] align inliers 395 -> 1070 of 1070 edge samples
-SCENE ok   melbourne                    circuit      64294 tris  233 batches 228 tex  0 missing align 0.37 delta  12.6 m    328 ms 
+[scene] align dz 0.00 m from 1070 samples
+SCENE ok   melbourne                    circuit      64294 tris  233 batches 228 tex  0 missing align 0.37 delta  12.6 m    380 ms 
 [scene] align inliers 491 -> 926 of 926 edge samples
-SCENE ok   racepark                     circuit      82578 tris   67 batches  62 tex  0 missing align 0.53 delta  16.3 m    307 ms 
+[scene] align dz 0.00 m from 923 samples
+SCENE ok   racepark                     circuit      82578 tris   67 batches  62 tex  0 missing align 0.53 delta  16.3 m    305 ms 
 [scene] align inliers 341 -> 1448 of 1448 edge samples
-SCENE ok   racepark3                    circuit      83869 tris   63 batches  57 tex  0 missing align 0.24 delta  39.4 m    433 ms 
-SCENE ok   garage                       development   15956 tris   13 batches  12 tex  0 missing align 0.00 delta   0.0 m     76 ms WARN align?
+[scene] align dz -7.94 m from 1379 samples
+SCENE ok   racepark3                    circuit      83869 tris   63 batches  57 tex  0 missing align 0.24 delta  39.4 m    430 ms 
+SCENE ok   garage                       development   15956 tris   13 batches  12 tex  0 missing align 0.00 delta   0.0 m     78 ms WARN align?
 [scene] align inliers 415 -> 502 of 502 edge samples
-SCENE ok   Derby1                       dirt         66277 tris   53 batches  51 tex  0 missing align 0.83 delta   5.7 m    223 ms 
+[scene] align dz 0.00 m from 502 samples
+SCENE ok   Derby1                       dirt         66277 tris   53 batches  51 tex  0 missing align 0.83 delta   5.7 m    210 ms 
 [scene] align inliers 6 -> 11 of 214 edge samples
-SCENE ok   dirt-1                       dirt         12696 tris   25 batches  25 tex  0 missing align 0.03 delta   2.5 m     41 ms 
+[scene] align rejected, keeping analytic offset
+SCENE ok   dirt-1                       dirt         12696 tris   25 batches  25 tex  0 missing align 0.03 delta   0.0 m     60 ms WARN align?
 [scene] align inliers 98 -> 200 of 200 edge samples
-SCENE ok   dirt-2                       dirt          7973 tris   32 batches  32 tex  0 missing align 0.49 delta   5.7 m     62 ms 
+[scene] align dz 0.00 m from 200 samples
+SCENE ok   dirt-2                       dirt          7973 tris   32 batches  32 tex  0 missing align 0.49 delta   5.7 m     96 ms 
 [scene] align inliers 0 -> 28 of 652 edge samples
-SCENE ok   dirt-4                       dirt         10544 tris   22 batches  19 tex  0 missing align 0.00 delta 108.1 m     69 ms 
+[scene] align rejected, keeping analytic offset
+SCENE ok   dirt-4                       dirt         10544 tris   22 batches  19 tex  0 missing align 0.00 delta   0.0 m     67 ms WARN align?
 [scene] align inliers 362 -> 627 of 628 edge samples
-SCENE ok   dirt-6                       dirt          7979 tris   30 batches  30 tex  0 missing align 0.58 delta   7.1 m    112 ms 
-SCENE ok   dirt-5                       dirt         33969 tris    8 batches   8 tex  0 missing align 0.00 delta   0.0 m    132 ms WARN align?
-SCENE ok   garguree                     dirt         22137 tris   39 batches  32 tex  0 missing align 0.00 delta   0.0 m     61 ms WARN align?
+[scene] align dz -4.52 m from 461 samples
+SCENE ok   dirt-6                       dirt          7979 tris   30 batches  30 tex  0 missing align 0.58 delta   7.1 m    114 ms 
+SCENE ok   dirt-5                       dirt         33969 tris    8 batches   8 tex  0 missing align 0.00 delta   0.0 m    133 ms WARN align?
+SCENE ok   garguree                     dirt         22137 tris   39 batches  32 tex  0 missing align 0.00 delta   0.0 m     56 ms WARN align?
 [scene] align inliers 78 -> 108 of 202 edge samples
+[scene] align dz -0.44 m from 107 samples
 SCENE ok   mixed-1                      dirt          8299 tris    9 batches   9 tex  0 missing align 0.39 delta   5.7 m     38 ms 
 [scene] align inliers 99 -> 123 of 282 edge samples
-SCENE ok   mixed-2                      dirt          5144 tris    9 batches   9 tex  0 missing align 0.35 delta   3.2 m     47 ms 
+[scene] align dz -0.44 m from 88 samples
+SCENE ok   mixed-2                      dirt          5144 tris    9 batches   9 tex  0 missing align 0.35 delta   3.2 m     44 ms 
 [scene] align inliers 162 -> 290 of 512 edge samples
-SCENE ok   sandpit                      dirt         34796 tris   76 batches  68 tex  0 missing align 0.32 delta   8.4 m    160 ms 
+[scene] align dz 4.74 m from 268 samples
+SCENE ok   sandpit                      dirt         34796 tris   76 batches  68 tex  0 missing align 0.32 delta   8.4 m    157 ms 
 [scene] align inliers 582 -> 582 of 582 edge samples
-SCENE ok   Snow-Olsen                   dirt         63263 tris   29 batches  29 tex  0 missing align 1.00 delta   0.0 m    219 ms 
+[scene] align dz 0.00 m from 579 samples
+SCENE ok   Snow-Olsen                   dirt         63263 tris   29 batches  29 tex  0 missing align 1.00 delta   0.0 m    228 ms 
 [scene] align inliers 477 -> 924 of 1338 edge samples
-SCENE ok   trackfest                    dirt        200917 tris   88 batches  85 tex  1 missing align 0.36 delta  12.5 m    844 ms WARN missing-tex
+[scene] align dz -14.11 m from 913 samples
+SCENE ok   trackfest                    dirt        200917 tris   88 batches  85 tex  1 missing align 0.36 delta  12.5 m    830 ms WARN missing-tex
 [scene] align inliers 893 -> 998 of 998 edge samples
-SCENE ok   woodenrally                  dirt        116926 tris   38 batches  37 tex  0 missing align 0.89 delta  11.3 m    455 ms 
+[scene] align dz -5.17 m from 998 samples
+SCENE ok   woodenrally                  dirt        116926 tris   38 batches  37 tex  0 missing align 0.89 delta  11.3 m    476 ms 
 [scene] align inliers 49 -> 826 of 826 edge samples
-SCENE ok   petit                        gprix        27273 tris   13 batches  12 tex  0 missing align 0.06 delta  40.0 m    208 ms 
+[scene] align dz -17.42 m from 815 samples
+SCENE ok   petit                        gprix        27273 tris   13 batches  12 tex  0 missing align 0.06 delta  40.0 m    214 ms 
 [scene] align inliers 189 -> 296 of 296 edge samples
-SCENE ok   bathfish                     karting     472782 tris   27 batches  27 tex  0 missing align 0.64 delta   5.7 m    974 ms 
+[scene] align dz -0.92 m from 295 samples
+SCENE ok   bathfish                     karting     472782 tris   27 batches  27 tex  0 missing align 0.64 delta   5.7 m    893 ms 
 [scene] align inliers 191 -> 324 of 324 edge samples
-SCENE ok   racearena                    karting      79249 tris   40 batches  37 tex  0 missing align 0.59 delta   8.9 m    225 ms 
+[scene] align dz -0.09 m from 324 samples
+SCENE ok   racearena                    karting      79249 tris   40 batches  37 tex  0 missing align 0.59 delta   8.9 m    202 ms 
 [scene] align inliers 106 -> 885 of 888 edge samples
-SCENE ok   alicante                     road         29059 tris   60 batches  59 tex  0 missing align 0.12 delta  40.4 m    198 ms 
+[scene] align dz -10.49 m from 580 samples
+SCENE ok   alicante                     road         29059 tris   60 batches  59 tex  0 missing align 0.12 delta  40.4 m    210 ms 
 [scene] align inliers 1360 -> 1360 of 1360 edge samples
-SCENE ok   allondaz                     road         38481 tris   49 batches  39 tex  0 missing align 1.00 delta   0.0 m    319 ms 
+[scene] align dz 0.00 m from 1170 samples
+SCENE ok   allondaz                     road         38481 tris   49 batches  39 tex  0 missing align 1.00 delta   0.0 m    329 ms 
 [scene] align inliers 115 -> 626 of 648 edge samples
-SCENE ok   lombaro                      road         14571 tris   18 batches  18 tex  0 missing align 0.18 delta  10.3 m    111 ms 
+[scene] align dz -1.15 m from 433 samples
+SCENE ok   lombaro                      road         14571 tris   18 batches  18 tex  0 missing align 0.18 delta  10.3 m    115 ms 
 [scene] align inliers 220 -> 481 of 568 edge samples
-SCENE ok   charmey                      road          9781 tris   40 batches  39 tex  0 missing align 0.39 delta  15.8 m    107 ms 
+[scene] align dz 0.00 m from 338 samples
+SCENE ok   charmey                      road          9781 tris   40 batches  39 tex  0 missing align 0.39 delta  15.8 m    105 ms 
 [scene] align inliers 478 -> 1214 of 1408 edge samples
-SCENE ok   e-track-4                    road         14857 tris   16 batches  16 tex  0 missing align 0.34 delta  14.5 m    252 ms 
+[scene] align dz 0.00 m from 699 samples
+SCENE ok   e-track-4                    road         14857 tris   16 batches  16 tex  0 missing align 0.34 delta  14.5 m    262 ms 
 [scene] align inliers 302 -> 754 of 754 edge samples
-SCENE ok   inuksuk                      road         48028 tris   64 batches  57 tex  0 missing align 0.40 delta  16.0 m    247 ms 
+[scene] align dz -0.00 m from 754 samples
+SCENE ok   inuksuk                      road         48028 tris   64 batches  57 tex  0 missing align 0.40 delta  16.0 m    291 ms 
 [scene] align inliers 1601 -> 2744 of 2744 edge samples
-SCENE ok   longjour                     road        281864 tris  185 batches 176 tex 14 missing align 0.58 delta  21.0 m   1908 ms WARN missing-tex
+[scene] align dz -17.04 m from 2482 samples
+SCENE ok   longjour                     road        281864 tris  185 batches 176 tex 14 missing align 0.58 delta  21.0 m   1751 ms WARN missing-tex
 [scene] align inliers 787 -> 1124 of 1256 edge samples
-SCENE ok   ole-road-1                   road         22028 tris   21 batches  21 tex  0 missing align 0.63 delta   7.3 m    234 ms 
+[scene] align dz 0.00 m from 710 samples
+SCENE ok   ole-road-1                   road         22028 tris   21 batches  21 tex  0 missing align 0.63 delta   7.3 m    246 ms 
 [scene] align inliers 257 -> 584 of 584 edge samples
-SCENE ok   peters                       road         22454 tris   76 batches  59 tex  0 missing align 0.44 delta  17.0 m    163 ms 
+[scene] align dz -4.28 m from 584 samples
+SCENE ok   peters                       road         22454 tris   76 batches  59 tex  0 missing align 0.44 delta  17.0 m    165 ms 
 [scene] align inliers 228 -> 378 of 410 edge samples
-SCENE ok   pinabashi                    road         12927 tris   44 batches  42 tex  0 missing align 0.56 delta  15.0 m     85 ms 
+[scene] align dz -2.38 m from 278 samples
+SCENE ok   pinabashi                    road         12927 tris   44 batches  42 tex  0 missing align 0.56 delta  15.0 m     89 ms 
 [scene] align inliers 155 -> 553 of 652 edge samples
-SCENE ok   prenzlau                     road         13215 tris   22 batches  21 tex  0 missing align 0.24 delta   7.6 m    133 ms 
+[scene] align dz 0.00 m from 359 samples
+SCENE ok   prenzlau                     road         13215 tris   22 batches  21 tex  0 missing align 0.24 delta   7.6 m    146 ms 
 [scene] align inliers 425 -> 856 of 856 edge samples
-SCENE ok   salty                        road         35694 tris   78 batches  64 tex  0 missing align 0.50 delta  17.0 m    219 ms 
+[scene] align dz -9.81 m from 595 samples
+SCENE ok   salty                        road         35694 tris   78 batches  64 tex  0 missing align 0.50 delta  17.0 m    220 ms 
 [scene] align inliers 2071 -> 4495 of 4542 edge samples
-SCENE ok   spring                       road         51961 tris   28 batches  28 tex  0 missing align 0.46 delta  12.4 m    958 ms 
+[scene] align dz 0.00 m from 2984 samples
+SCENE ok   spring                       road         51961 tris   28 batches  28 tex  0 missing align 0.46 delta  12.4 m   1026 ms 
 [scene] align inliers 213 -> 674 of 770 edge samples
-SCENE ok   street-1                     road         29260 tris   52 batches  43 tex  0 missing align 0.28 delta  16.5 m    170 ms 
+[scene] align dz 0.00 m from 539 samples
+SCENE ok   street-1                     road         29260 tris   52 batches  43 tex  0 missing align 0.28 delta  16.5 m    207 ms 
 [scene] align inliers 241 -> 582 of 582 edge samples
-SCENE ok   Summer-Olsen                 road         54233 tris   29 batches  29 tex  2 missing align 0.41 delta   5.7 m    191 ms WARN missing-tex
+[scene] align dz 0.00 m from 579 samples
+SCENE ok   Summer-Olsen                 road         54233 tris   29 batches  29 tex  2 missing align 0.41 delta   5.7 m    193 ms WARN missing-tex
 [scene] align inliers 274 -> 1092 of 1092 edge samples
-SCENE ok   torino                       road         45409 tris  157 batches 157 tex  0 missing align 0.25 delta  22.4 m    267 ms 
+[scene] align dz -18.44 m from 980 samples
+SCENE ok   torino                       road         45409 tris  157 batches 157 tex  0 missing align 0.25 delta  22.4 m    297 ms 
 [scene] align inliers 900 -> 900 of 900 edge samples
-SCENE ok   atlanta                      road         95861 tris   78 batches  61 tex  1 missing align 1.00 delta   0.0 m    443 ms WARN missing-tex
+[scene] align dz -17.64 m from 757 samples
+SCENE ok   atlanta                      road         95861 tris   78 batches  61 tex  1 missing align 1.00 delta   0.0 m    486 ms WARN missing-tex
 [scene] align inliers 437 -> 840 of 840 edge samples
-SCENE ok   auriac                       road         21227 tris   47 batches  47 tex  0 missing align 0.52 delta  14.5 m    165 ms 
+[scene] align dz 0.00 m from 693 samples
+SCENE ok   auriac                       road         21227 tris   47 batches  47 tex  0 missing align 0.52 delta  14.5 m    182 ms 
 [scene] align inliers 2876 -> 4490 of 4490 edge samples
-SCENE ok   nordschleife                 road        219540 tris   37 batches  37 tex  0 missing align 0.64 delta   5.7 m   1396 ms 
+[scene] align dz 0.01 m from 4490 samples
+SCENE ok   nordschleife                 road        219540 tris   37 batches  37 tex  0 missing align 0.64 delta   5.7 m   1577 ms 
 [scene] align inliers 347 -> 367 of 380 edge samples
-SCENE ok   a-speedway                   speedway      4334 tris   11 batches  11 tex  0 missing align 0.91 delta   3.6 m     54 ms 
+[scene] align dz -0.02 m from 236 samples
+SCENE ok   a-speedway                   speedway      4334 tris   11 batches  11 tex  0 missing align 0.91 delta   3.6 m     55 ms 
 [scene] align inliers 300 -> 300 of 322 edge samples
-SCENE ok   arizona                      speedway     21104 tris   48 batches  44 tex  0 missing align 0.93 delta   0.0 m     90 ms 
+[scene] align dz -0.00 m from 300 samples
+SCENE ok   arizona                      speedway     21104 tris   48 batches  44 tex  0 missing align 0.93 delta   0.0 m     91 ms 
 [scene] align inliers 664 -> 708 of 798 edge samples
-SCENE ok   b-speedway                   speedway      7586 tris   13 batches  13 tex  0 missing align 0.83 delta   1.8 m    131 ms 
+[scene] align dz -0.07 m from 479 samples
+SCENE ok   b-speedway                   speedway      7586 tris   13 batches  13 tex  0 missing align 0.83 delta   1.8 m    137 ms 
 [scene] align inliers 517 -> 553 of 658 edge samples
-SCENE ok   c-speedway                   speedway      6171 tris   13 batches  13 tex  0 missing align 0.79 delta   2.8 m     98 ms 
+[scene] align dz 0.00 m from 259 samples
+SCENE ok   c-speedway                   speedway      6171 tris   13 batches  13 tex  0 missing align 0.79 delta   2.8 m     99 ms 
 [scene] align inliers 482 -> 482 of 482 edge samples
-SCENE ok   caddo                        speedway     26840 tris   10 batches  10 tex  0 missing align 1.00 delta   0.0 m    153 ms 
+[scene] align dz 0.00 m from 482 samples
+SCENE ok   caddo                        speedway     26840 tris   10 batches  10 tex  0 missing align 1.00 delta   0.0 m    148 ms 
 [scene] align inliers 574 -> 581 of 684 edge samples
-SCENE ok   d-speedway                   speedway      6554 tris   13 batches  13 tex  0 missing align 0.84 delta   2.3 m    106 ms 
+[scene] align dz 0.00 m from 267 samples
+SCENE ok   d-speedway                   speedway      6554 tris   13 batches  13 tex  0 missing align 0.84 delta   2.3 m    110 ms 
 [scene] align inliers 672 -> 688 of 820 edge samples
-SCENE ok   e-speedway                   speedway      7748 tris   13 batches  13 tex  0 missing align 0.82 delta   1.1 m    120 ms 
+[scene] align dz 0.00 m from 325 samples
+SCENE ok   e-speedway                   speedway      7748 tris   13 batches  13 tex  0 missing align 0.82 delta   1.1 m    123 ms 
 [scene] align inliers 129 -> 324 of 324 edge samples
-SCENE ok   e-track-5                    speedway      7978 tris    8 batches   8 tex  0 missing align 0.40 delta   5.7 m     66 ms 
+[scene] align dz -1.26 m from 318 samples
+SCENE ok   e-track-5                    speedway      7978 tris    8 batches   8 tex  0 missing align 0.40 delta   5.7 m     64 ms 
 [scene] align inliers 612 -> 628 of 740 edge samples
-SCENE ok   f-speedway                   speedway      7160 tris   13 batches  13 tex  0 missing align 0.83 delta   1.1 m    110 ms 
+[scene] align dz 0.00 m from 289 samples
+SCENE ok   f-speedway                   speedway      7160 tris   13 batches  13 tex  0 missing align 0.83 delta   1.1 m    112 ms 
 [scene] align inliers 690 -> 710 of 804 edge samples
-SCENE ok   longpond                     speedway     36720 tris   49 batches  45 tex  0 missing align 0.86 delta   0.8 m    196 ms 
+[scene] align dz -0.00 m from 337 samples
+SCENE ok   longpond                     speedway     36720 tris   49 batches  45 tex  0 missing align 0.86 delta   0.8 m    205 ms 
 [scene] align inliers 343 -> 351 of 462 edge samples
-SCENE ok   manton                       speedway     25353 tris   47 batches  40 tex  0 missing align 0.74 delta   1.4 m    122 ms 
+[scene] align dz 0.00 m from 259 samples
+SCENE ok   manton                       speedway     25353 tris   47 batches  40 tex  0 missing align 0.74 delta   1.4 m    119 ms 
 [scene] align inliers 332 -> 332 of 332 edge samples
-SCENE ok   mile                         speedway     62162 tris   70 batches  69 tex  0 missing align 1.00 delta   0.0 m    193 ms 
+[scene] align dz -1.24 m from 332 samples
+SCENE ok   mile                         speedway     62162 tris   70 batches  69 tex  0 missing align 1.00 delta   0.0 m    176 ms 
 [scene] align inliers 715 -> 717 of 804 edge samples
-SCENE ok   milky-five                   speedway     61312 tris  109 batches  96 tex  0 missing align 0.89 delta   1.0 m    297 ms 
+[scene] align dz -1.47 m from 428 samples
+SCENE ok   milky-five                   speedway     61312 tris  109 batches  96 tex  0 missing align 0.89 delta   1.0 m    316 ms 
 [scene] align inliers 544 -> 551 of 594 edge samples
-SCENE ok   newton                       speedway     36609 tris   78 batches  59 tex  0 missing align 0.92 delta   0.7 m    171 ms 
+[scene] align dz -0.00 m from 408 samples
+SCENE ok   newton                       speedway     36609 tris   78 batches  59 tex  0 missing align 0.92 delta   0.7 m    178 ms 
 [scene] align inliers 652 -> 675 of 804 edge samples
-SCENE ok   sunshine                     speedway     24090 tris   10 batches  10 tex  0 missing align 0.81 delta   1.1 m    174 ms 
+[scene] align dz 0.00 m from 374 samples
+SCENE ok   sunshine                     speedway     24090 tris   10 batches  10 tex  0 missing align 0.81 delta   1.1 m    180 ms 
 [scene] align inliers 170 -> 170 of 170 edge samples
-SCENE ok   tennessee                    speedway     10682 tris    9 batches   9 tex  0 missing align 1.00 delta   0.0 m     54 ms 
+[scene] align dz 0.00 m from 170 samples
+SCENE ok   tennessee                    speedway     10682 tris    9 batches   9 tex  0 missing align 1.00 delta   0.0 m     55 ms 
 [scene] align inliers 375 -> 412 of 488 edge samples
-SCENE ok   alamo                        speedway     69629 tris   70 batches  66 tex  0 missing align 0.77 delta   2.9 m    233 ms 
-scenes: 75 ok, 7 warn, 0 fail, 3987286 total tris
+[scene] align dz -3.58 m from 174 samples
+SCENE ok   alamo                        speedway     69629 tris   70 batches  66 tex  0 missing align 0.77 delta   2.9 m    309 ms 
+scenes: 75 ok, 9 warn, 0 fail, 3987286 total tris

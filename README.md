@@ -12,7 +12,7 @@
 ```sh
 ./build.sh release   # 发布版单二进制 build/torcs-odin
 ./build.sh client    # 开发版客户端 build/client
-./build.sh test      # 全部单元测试（46 个）
+./build.sh test      # 全部单元测试（52 个）
 ./build.sh golden    # 无头黄金圈回归 build/golden
 ./build.sh           # 热重载 host + game.so + client
 ```
@@ -32,7 +32,8 @@ License，少数 CC-BY/GPL），作者署名也在该文件里。盘点见
 `data/MANIFEST.txt`，兼容性扫测：
 
 ```sh
-~/workspace/tools/odin/odin build tools/sweep -out:build/sweep && ./build/sweep
+./build.sh sweep && ./build/sweep            # 赛道几何 + 车辆参数扫测
+./build/sweep --scenes                       # 75 条赛道场景解析/对齐/纹理扫测
 ```
 
 ## 运行
@@ -43,7 +44,11 @@ License，少数 CC-BY/GPL），作者署名也在该文件里。盘点见
 ./build/torcs-odin --list                          # 列出全部内容
 ./build/torcs-odin                                 # Jarama + Cavallo 360
 ./build/torcs-odin --autopilot --frames 900 --screenshot out.ppm
+./build/torcs-odin --scene off               # 程序 ribbon 而非官方 ACC 场景
 ```
+
+赛道默认加载官方 ACC/AC 场景（建筑/看台/地形/树木，75/75 可解析，
+见 docs/SCENE_REPORT.md）；驾驶中 T 键切换场景/ribbon。
 
 菜单：Tab/←→ 切列（赛道/车辆），↑↓ 选择，PgUp/PgDn 翻页，
 Enter 加载所选进入驾驶，M 回菜单，Esc 退出。
@@ -65,7 +70,7 @@ TRB1、TA50、Stock、RS、MP5、MPA11/12 等 22 类。
 - `race/` 物理-赛道桥接、测试车手、圈速、回放
 - `rhi/` 渲染硬件接口 + GL46/Vulkan/D3D11 后端
 - `client/` SDL3 客户端（驾驶/HUD/菜单/声音）
-- `assets/` ACC 模型加载
+- `assets/` ACC 车模 + 赛道场景解析、SGI 纹理解码、场景对齐配准
 - `tools/fetch_content.py` 拉完整内容包；`tools/sweep` 兼容性扫测
 - `host/` + `game/` 热重载模板
-- `docs/` 设计、implement plan、进度、晨报、内容报告
+- `docs/` 设计、implement plan、进度、晨报、内容报告、场景报告

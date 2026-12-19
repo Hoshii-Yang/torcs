@@ -106,6 +106,12 @@ refine_scene_offset :: proc(scene: ^Scene, tr: ^track.Track, offset: [3]f32) -> 
 	}
 	fmt.printf("[scene] align inliers %d -> %d of %d edge samples\n",
 		base_score, best_score, len(samples))
+	if best_score * 10 < len(samples) * 3 {
+		// Registration failed (scene in an unexpected frame, e.g.
+		// dirt-4); keep the analytic offset rather than garbage.
+		fmt.printf("[scene] align rejected, keeping analytic offset\n")
+		return offset, f32(base_score) / f32(len(samples))
+	}
 	// Z registration: median (track elevation - road vertex elevation)
 	// over centreline samples with a road vertex nearby in xy.
 	dzs: [dynamic]f32
