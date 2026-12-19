@@ -119,10 +119,17 @@ driver_control :: proc(d: ^Test_Driver, tr: ^track.Track, car: ^sim.Car) -> sim.
 		ctrl.brake = clamp((speed - target_speed) / 8, 0, 1)
 		ctrl.throttle = 0
 	}
-	// Automatic gearbox.
-	if car.st.engine.rads > 8300 * RPM && d.gear < 6 && car.st.trans.gear == d.gear {
+	// Automatic gearbox. Thresholds are the Cavallo-tuned values, scaled
+	// down for lower-revving cars (36GP etc.) and capped by the car's
+	// actual gear count; for the Cavallo this is bit-identical to the
+	// original constants, so the golden lap hash is unchanged.
+	limiter_rpm := car.params.engine.revs_limiter / RPM
+	up_rpm := limiter_rpm >= 8500 ? 8300.0 : limiter_rpm * 0.97
+	down_rpm := limiter_rpm >= 8500 ? 3800.0 : limiter_rpm * 0.45
+	gear_cap := min(6, car.st.trans.gear_max)
+	if car.st.engine.rads > up_rpm * RPM && d.gear < gear_cap && car.st.trans.gear == d.gear {
 		d.gear += 1
-	} else if car.st.engine.rads < 3800 * RPM && d.gear > 1 && car.st.trans.gear == d.gear {
+	} else if car.st.engine.rads < down_rpm * RPM && d.gear > 1 && car.st.trans.gear == d.gear {
 		d.gear -= 1
 	}
 	ctrl.gear = d.gear
