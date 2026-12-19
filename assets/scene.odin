@@ -133,7 +133,7 @@ parse_scene :: proc(text: string, allocator := context.allocator) -> (scene: Sce
 			f := scan_floats(line[len("texoff "):], 2)
 			texoff = {f[0], f[1]}
 		case strings.has_prefix(line, "numvert "):
-			n := strconv.parse_int(strings.trim_space(line[len("numvert "):])) or_else 0
+			n, _ := strconv.parse_int(strings.trim_space(line[len("numvert "):]))
 			clear(&verts)
 			reserve(&verts, n)
 			for k in 0..<n {
@@ -150,9 +150,9 @@ parse_scene :: proc(text: string, allocator := context.allocator) -> (scene: Sce
 			for i < len(lines) {
 				l2 := strings.trim_space(lines[i]); i += 1
 				if strings.has_prefix(l2, "mat ") {
-					mat_idx = strconv.parse_int(strings.trim_space(l2[len("mat "):])) or_else 0
+					mat_idx, _ = strconv.parse_int(strings.trim_space(l2[len("mat "):]))
 				} else if strings.has_prefix(l2, "refs ") {
-					n := strconv.parse_int(strings.trim_space(l2[len("refs "):])) or_else 0
+					n, _ := strconv.parse_int(strings.trim_space(l2[len("refs "):]))
 					reserve(&refs, n)
 					for k in 0..<n {
 						if i >= len(lines) { break }

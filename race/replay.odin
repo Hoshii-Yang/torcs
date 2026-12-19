@@ -63,7 +63,7 @@ load_replay :: proc(path: string, allocator := context.allocator) -> (controls: 
 		}
 		c.steer = bits(f[0]); c.throttle = bits(f[1]); c.brake = bits(f[2])
 		c.clutch = bits(f[3]); c.ebrake = bits(f[4])
-		c.gear = (strconv.parse_int(f[5]) or_else 0)
+		c.gear, _ = strconv.parse_int(f[5])
 		append(&out, c)
 	}
 	return out[:], expected_hash, true

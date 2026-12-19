@@ -45,6 +45,7 @@ tex_worker :: proc(job: ^Tex_Job) {
 		i := sync.atomic_add(&job.next, 1)
 		if i >= len(job.paths) { return }
 		job.results[i] = decode_texture_file(job.paths[i])
+		free_all(context.temp_allocator)
 	}
 }
 

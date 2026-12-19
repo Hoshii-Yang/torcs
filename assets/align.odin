@@ -1,7 +1,6 @@
 package assets
 
 import "core:fmt"
-import "core:math"
 import "core:strings"
 
 import "../track"

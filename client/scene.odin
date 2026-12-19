@@ -1,9 +1,7 @@
 package main
 
-import "core:fmt"
 import "core:math"
 import "core:mem"
-import "core:strings"
 import "../assets"
 import "../rhi"
 import "../track"

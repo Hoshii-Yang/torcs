@@ -1,0 +1,473 @@
+// Session lifecycle: loading/destroying a track+car combination, scene
+// textures and chunks, car model, sky dome, shadow map, audio, and
+// runtime backend switching with race-state preservation.
+package main
+
+import "core:c"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import sdl "vendor:sdl3"
+import stbi "vendor:stb/image"
+import "../assets"
+import "../content"
+import "../race"
+import "../rhi"
+import "../sim"
+import "../track"
+import "../vehicle"
+
+BASE_TRACK_DIR :: "reference/speed-dreams-data/data/tracks/circuit/jarama"
+BASE_CAR_DIR :: "reference/speed-dreams-data/data/cars/models/sc-cavallo-360"
+SHARED_TEX_DIR :: "reference/speed-dreams-data/data/data/textures"
+
+// One loaded track+car combination with its GPU resources.
+Session :: struct {
+	tr:          ^track.Track,
+	veh:         ^vehicle.Vehicle_Params,
+	params:      sim.Car_Params,
+	gear_max:    int,
+	track_parts: [3]Track_Part,
+	track_tex:   [3]rhi.Texture,
+	scene_chunks: []Scene_Chunk,
+	scene_groups: []Scene_Group,
+	vis_keys: [dynamic]Vis_Key,
+	scene_tex:    []rhi.Texture,
+	scene_ok:     bool,
+	scene_tris:   int,
+	stat_draws:   int, // scene draw calls last frame
+	stat_tris:    int, // scene triangles drawn last frame
+	car_mesh:    Mesh,
+	car_tex:     rhi.Texture,
+	sky_mesh:    Mesh,
+	sky_tex:     rhi.Texture, // background-sky.png panorama, id 0 = gradient
+	shadow_tex:  rhi.Texture, // shadow map, id 0 = shadows unavailable
+	stat_shadow_draws: int,
+	audio:       Audio,
+	car:         sim.Car,
+	binding:     race.Track_Binding,
+	driver:      race.Test_Driver,
+	gear:        int,
+	lt:          race.Lap_Timer,
+	launch:      int,
+	start:       track.Point_At,
+	bounds_cx:   f32,
+	bounds_cy:   f32,
+	bounds_span: f32,
+	track_label: string, // owned
+	car_label:   string, // owned
+}
+
+session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
+	if s.tr == nil { return }
+	audio_shutdown(&s.audio)
+	for &part in s.track_parts {
+		dev.destroy_buffer(dev, &part.mesh.vbuf)
+		dev.destroy_buffer(dev, &part.mesh.ibuf)
+	}
+	for &tex in s.track_tex {
+		if tex.id != 0 { dev.destroy_texture(dev, &tex) }
+	}
+	for &grp in s.scene_groups {
+		dev.destroy_buffer(dev, &grp.mesh.vbuf)
+		dev.destroy_buffer(dev, &grp.mesh.ibuf)
+	}
+	delete(s.scene_groups)
+	delete(s.scene_chunks)
+	delete(s.vis_keys)
+	for &tex in s.scene_tex {
+		if tex.id != 0 { dev.destroy_texture(dev, &tex) }
+	}
+	delete(s.scene_tex)
+	dev.destroy_buffer(dev, &s.car_mesh.vbuf)
+	dev.destroy_buffer(dev, &s.car_mesh.ibuf)
+	if s.car_tex.id != 0 { dev.destroy_texture(dev, &s.car_tex) }
+	dev.destroy_buffer(dev, &s.sky_mesh.vbuf)
+	dev.destroy_buffer(dev, &s.sky_mesh.ibuf)
+	if s.sky_tex.id != 0 { dev.destroy_texture(dev, &s.sky_tex) }
+	if s.shadow_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_tex) }
+	track.destroy(s.tr)
+	vehicle.destroy(s.veh)
+	delete(s.track_label)
+	delete(s.car_label)
+	s^ = {}
+}
+
+// Generic track surface textures: try the track's own directory first,
+// then the base Jarama textures, else plain colour (texture id 0).
+load_track_textures :: proc(dev: ^rhi.Device, parts: ^[3]Track_Part, track_dir: string) -> [3]rhi.Texture {
+	tex: [3]rhi.Texture
+	for part, i in parts {
+		candidates := [?]string{
+			strings.concatenate({track_dir, "/", part.texture_name}, context.temp_allocator),
+			strings.concatenate({BASE_TRACK_DIR, "/", part.texture_name}, context.temp_allocator),
+		}
+		for cand in candidates {
+			if os.exists(cand) {
+				tex[i] = load_texture(dev, strings.clone(cand))
+				if tex[i].id != 0 { break }
+			}
+		}
+	}
+	return tex
+}
+
+has_transparency :: proc(pixels: []u8) -> bool {
+	for i := 3; i < len(pixels); i += 4 {
+		if pixels[i] < 250 { return true }
+	}
+	return false
+}
+
+// Directory listing as lower-case name -> full path (temp allocator).
+dir_listing :: proc(dir: string) -> map[string]string {
+	listing := make(map[string]string, context.temp_allocator)
+	entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
+	if err != nil { return listing }
+	for e in entries {
+		if e.type == .Regular {
+			listing[strings.to_lower(e.name, context.temp_allocator)] =
+				strings.concatenate({dir, "/", e.name}, context.temp_allocator)
+		}
+	}
+	return listing
+}
+
+// Resolve a scene texture reference: track dir first, then the shared
+// texture dir; basename fallback for subdir references; extension
+// swaps (.rgb <-> .png/.jpg) for legacy names. "" when unresolved.
+resolve_texture :: proc(name: string, track_listing, shared_listing: map[string]string) -> string {
+	base := name
+	if idx := strings.last_index(name, "/"); idx >= 0 { base = name[idx+1:] }
+	if idx := strings.last_index(base, "\\"); idx >= 0 { base = base[idx+1:] }
+	candidates: [dynamic]string
+	defer delete(candidates)
+	append(&candidates, base)
+	if dot := strings.last_index(base, "."); dot > 0 {
+		stem := base[:dot]
+		for ext in ([?]string{".png", ".jpg", ".rgb", ".jpeg"}) {
+			append(&candidates, strings.concatenate({stem, ext}, context.temp_allocator))
+		}
+	}
+	for cand in candidates {
+		lower := strings.to_lower(cand, context.temp_allocator)
+		if path, found := track_listing[lower]; found { return path }
+	}
+	for cand in candidates {
+		lower := strings.to_lower(cand, context.temp_allocator)
+		if path, found := shared_listing[lower]; found { return path }
+	}
+	return ""
+}
+
+// Parse the track's official ACC/AC scene and upload chunked batches.
+// Failure leaves scene_ok=false and the client falls back to ribbon.
+session_load_scene :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info) {
+	if ti.scene_path == "" {
+		fmt.eprintf("[client] no scene file for %s, ribbon fallback\n", ti.id)
+		return
+	}
+	t0 := sdl.GetTicks()
+	scene, ok := assets.load_scene(ti.scene_path)
+	if !ok {
+		fmt.eprintf("[client] scene parse failed: %s, ribbon fallback\n", ti.scene_path)
+		assets.destroy_scene(&scene)
+		return
+	}
+	defer assets.destroy_scene(&scene)
+	track_listing := dir_listing(ti.dir)
+	shared_listing := dir_listing(SHARED_TEX_DIR)
+	// Collect unique texture names, resolve paths, decode in parallel
+	// (Phase 11), upload on this thread.
+	uniq_names: [dynamic]string
+	uniq_paths: [dynamic]string
+	defer delete(uniq_names)
+	defer delete(uniq_paths)
+	name_to_uniq := make(map[string]int, context.temp_allocator)
+	batch_uniq := make([]int, len(scene.batches), context.temp_allocator)
+	missing := 0
+	for batch, bi in scene.batches {
+		batch_uniq[bi] = -1
+		if batch.texture == "" { continue }
+		if idx, found := name_to_uniq[batch.texture]; found {
+			batch_uniq[bi] = idx
+			continue
+		}
+		path := resolve_texture(batch.texture, track_listing, shared_listing)
+		if path == "" {
+			name_to_uniq[batch.texture] = -1
+			missing += 1
+			continue
+		}
+		append(&uniq_names, batch.texture)
+		append(&uniq_paths, path)
+		name_to_uniq[batch.texture] = len(uniq_names) - 1
+		batch_uniq[bi] = len(uniq_names) - 1
+	}
+	t_decode := sdl.GetTicks()
+	decoded := decode_textures_parallel(uniq_paths[:])
+	decode_ms := sdl.GetTicks() - t_decode
+	defer delete(decoded)
+	textures: [dynamic]rhi.Texture
+	uniq_tex := make([]int, len(uniq_names), context.temp_allocator)
+	uniq_alpha := make([]bool, len(uniq_names), context.temp_allocator)
+	tex_vram := 0 // bytes incl. mip chain estimate (x4/3)
+	for d, i in decoded {
+		uniq_tex[i] = -1
+		if !d.ok {
+			fmt.eprintf("[client] texture decode failed: %s\n", uniq_paths[i])
+			missing += 1
+			continue
+		}
+		tex := dev.create_texture_rgba(dev, d.w, d.h, d.pixels)
+		delete(d.pixels)
+		if tex.id == 0 {
+			missing += 1
+			continue
+		}
+		append(&textures, tex)
+		uniq_tex[i] = len(textures) - 1
+		uniq_alpha[i] = d.alpha
+		tex_vram += d.w * d.h * 4 * 4 / 3
+	}
+	batch_tex := make([]int, len(scene.batches), context.temp_allocator)
+	batch_alpha := make([]bool, len(scene.batches), context.temp_allocator)
+	for _, bi in scene.batches {
+		batch_tex[bi] = -1
+		if batch_uniq[bi] >= 0 {
+			batch_tex[bi] = uniq_tex[batch_uniq[bi]]
+			batch_alpha[bi] = uniq_alpha[batch_uniq[bi]]
+		}
+	}
+	fmt.printf("[client] scene textures: %d unique, decode %d ms (parallel), vram ~%.1f MB\n",
+		len(uniq_names), decode_ms, f64(tex_vram) / 1048576)
+	odx, ody, odz := track.scene_offset(s.tr)
+	offset, residual := assets.refine_scene_offset(&scene, s.tr, {f32(odx), f32(ody), f32(odz)})
+	fmt.printf("[client] scene offset (%.2f, %.2f, %.2f) refined (%.2f, %.2f), analytic inlier frac %.2f\n",
+		odx, ody, odz, offset.x, offset.y, residual)
+	s.scene_chunks, s.scene_groups = build_scene_chunks(dev, &scene, batch_tex, batch_alpha, offset)
+	s.scene_tex = textures[:]
+	s.scene_ok = len(s.scene_chunks) > 0
+	s.scene_tris = scene.triangles
+	fmt.printf("[client] scene %s: %d objects, %d tris, %d batches -> %d chunks/%d groups, %d textures (%d missing), %d ms, bounds x[%.0f,%.0f] y[%.0f,%.0f] z[%.0f,%.0f]\n",
+		ti.id, scene.objects, scene.triangles, len(scene.batches),
+		len(s.scene_chunks), len(s.scene_groups), len(s.scene_tex), missing, sdl.GetTicks() - t0,
+		scene.bounds_min.x, scene.bounds_max.x, scene.bounds_min.y, scene.bounds_max.y,
+		scene.bounds_min.z, scene.bounds_max.z)
+}
+
+// First .wav in the car directory (engine sample), else base sample.
+find_engine_wav :: proc(car_dir: string) -> string {
+	entries, err := os.read_all_directory_by_path(car_dir, context.temp_allocator)
+	if err == nil {
+		best := ""
+		for e in entries {
+			if e.type == .Regular && strings.has_suffix(strings.to_lower(e.name, context.temp_allocator), ".wav") {
+				if best == "" || e.name < best { best = e.name }
+			}
+		}
+		if best != "" {
+			return strings.concatenate({car_dir, "/", best})
+		}
+	}
+	base := BASE_CAR_DIR + "/360.wav"
+	return os.exists(base) ? strings.clone(base) : ""
+}
+
+session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci: ^content.Car_Info, lighting: ^Lighting) -> bool {
+	session_destroy(dev, s)
+	tr, terr := track.load_file(ti.xml_path)
+	if terr != .None {
+		fmt.eprintf("[client] track load failed: %v (%s)\n", terr, ti.xml_path)
+		return false
+	}
+	veh, verr := vehicle.load_file(ci.xml_path)
+	if verr != .None {
+		fmt.eprintf("[client] car load failed: %v (%s)\n", verr, ci.xml_path)
+		track.destroy(tr)
+		return false
+	}
+	s.tr = tr
+	s.veh = veh
+	s.params = sim.from_vehicle(veh)
+	s.gear_max = max(veh.gear_max, 1)
+	s.track_label = strings.clone(ti.name)
+	s.car_label = strings.clone(ci.name)
+	fmt.printf("[client] track %s (%s): %d segments, %.1f m, closure %.4f m\n",
+		ti.name, ti.category, len(tr.segments), tr.total_length, tr.closure_error)
+	fmt.printf("[client] car %s (%s): %.0f kg, %d gears\n",
+		ci.name, ci.category, s.params.mass, s.gear_max)
+
+	s.track_parts = build_track_parts(dev, tr)
+	s.track_tex = load_track_textures(dev, &s.track_parts, ti.dir)
+	session_load_scene(dev, s, ti)
+	s.car_mesh, s.car_tex = build_car(dev, ci, veh)
+	sky_v_top: f32 = 0
+	sky_path := strings.concatenate({ti.dir, "/background-sky.png"})
+	if os.exists(sky_path) {
+		s.sky_tex, sky_v_top = load_sky_texture(dev, sky_path)
+	} else {
+		delete(sky_path)
+	}
+	s.sky_mesh = build_sky_dome(dev, sky_v_top)
+	if lighting.shadow_size > 0 && dev.create_shadow_map != nil {
+		s.shadow_tex = dev.create_shadow_map(dev, lighting.shadow_size)
+		if s.shadow_tex.id == 0 {
+			fmt.eprintf("[client] shadow map creation failed, shadows off\n")
+		}
+	}
+	lighting_apply_track(lighting, tr)
+	fmt.printf("[client] sun dir (%.2f, %.2f, %.2f) ambient (%.2f, %.2f, %.2f) sky_tex %v shadow %d\n",
+		lighting.sun_dir.x, lighting.sun_dir.y, lighting.sun_dir.z,
+		lighting.ambient.x, lighting.ambient.y, lighting.ambient.z,
+		s.sky_tex.id != 0, s.shadow_tex.width)
+
+	wav := find_engine_wav(ci.dir)
+	if wav != "" {
+		cwav := strings.clone_to_cstring(wav)
+		audio_init(&s.audio, cwav)
+		delete(cwav)
+		delete(wav)
+	}
+
+	min_x, min_y := f32(1e9), f32(1e9)
+	max_x, max_y := f32(-1e9), f32(-1e9)
+	for seg in tr.segments {
+		for p in ([?]track.Vec2{seg.start_pos, seg.end_pos}) {
+			min_x = min(min_x, f32(p.x)); max_x = max(max_x, f32(p.x))
+			min_y = min(min_y, f32(p.y)); max_y = max(max_y, f32(p.y))
+		}
+	}
+	fmt.printf("[client] track geometry bounds x[%.0f,%.0f] y[%.0f,%.0f]\n", min_x, max_x, min_y, max_y)
+	s.bounds_cx = (min_x + max_x) / 2
+	s.bounds_cy = (min_y + max_y) / 2
+	s.bounds_span = max(max_x - min_x, max_y - min_y)
+	session_reset(s)
+	return true
+}
+
+session_reset :: proc(s: ^Session) {
+	s.start = track.point_at(s.tr, 0, 0)
+	sim.car_init(&s.car, s.params, s.start.pos.x, s.start.pos.y, s.start.heading)
+	s.binding = race.Track_Binding{tr = s.tr}
+	race.bind(&s.binding, &s.car)
+	s.driver = race.Test_Driver{gear = 1}
+	s.gear = 1
+	s.lt = {}
+	s.launch = 0
+}
+
+// Runtime backend switch: tear down session GPU resources + renderer,
+// recreate on the target backend, reload the same track/car and restore
+// race state (car, lap timer, gear, launch, driver). Falls back to the
+// old backend if the target cannot initialise.
+// win_w/win_h are the windowed size (restored when leaving fullscreen);
+// fullscreen state is carried over to the recreated window.
+switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
+	sel_track, sel_car: int, target: rhi.Backend, win_w, win_h: int,
+	fullscreen: bool, lighting: ^Lighting) -> bool {
+	if target == rend.backend { return true }
+	saved_car := sess.car
+	saved_lt := sess.lt
+	saved_gear := sess.gear
+	saved_launch := sess.launch
+	saved_driver := sess.driver
+	saved_last_s := sess.binding.last_s
+	old := rend.backend
+	session_destroy(&rend.dev, sess)
+	destroy_renderer(rend)
+	new_rend, ok := create_renderer(target, win_w, win_h, fullscreen, lighting.aniso, lighting.msaa)
+	if !ok {
+		fmt.eprintf("[client] switch to %s failed, restoring %s\n",
+			rhi.backend_name(target), rhi.backend_name(old))
+		new_rend, ok = create_renderer(old, win_w, win_h, fullscreen, lighting.aniso, lighting.msaa)
+		if !ok { return false }
+	}
+	rend^ = new_rend
+	if !session_load(&rend.dev, sess, &cat.tracks[sel_track], &cat.cars[sel_car], lighting) {
+		return false
+	}
+	sess.car = saved_car
+	sess.lt = saved_lt
+	sess.gear = saved_gear
+	sess.launch = saved_launch
+	sess.driver = saved_driver
+	sess.binding.last_s = saved_last_s
+	fmt.printf("[client] backend %s -> %s (pos %.1f,%.1f time %.2f preserved)\n",
+		rhi.backend_name(old), rhi.backend_name(rend.backend),
+		sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
+	return true
+}
+
+// Load the selected car's ACC model + texture; fall back to a sized box.
+build_car :: proc(dev: ^rhi.Device, ci: ^content.Car_Info, veh: ^vehicle.Vehicle_Params) -> (Mesh, rhi.Texture) {
+	if ci.acc_path != "" {
+		if acc, ok := assets.load_acc(ci.acc_path); ok {
+			defer assets.destroy_acc(&acc)
+			verts := make([]Vertex, len(acc.vertices))
+			defer delete(verts)
+			for v, i in acc.vertices {
+				// model: x forward, y up, z lateral -> world local: x fwd, y left, z up
+				verts[i] = Vertex{{v.pos.x, -v.pos.z, v.pos.y}, {1, 1, 1}, {v.uv.x, 1 - v.uv.y}, norm3({v.normal.x, -v.normal.z, v.normal.y})}
+			}
+			indices := make([]u32, len(verts))
+			defer delete(indices)
+			for i in 0..<len(indices) { indices[i] = u32(i) }
+			mesh := upload_mesh(dev, verts, indices)
+			fmt.printf("[client] ACC car %s: %d verts, texture %s\n", ci.id, len(verts), acc.texture)
+			tex: rhi.Texture
+			if acc.texture != "" {
+				tex = load_texture(dev, strings.concatenate({ci.dir, "/", acc.texture}))
+			}
+			return mesh, tex
+		}
+		fmt.eprintf("[client] ACC load failed for %s, using box\n", ci.id)
+	}
+	l := f32(max(veh.body_length, 2))
+	w := f32(max(veh.body_width, 1))
+	h := f32(max(veh.body_height, 0.5))
+	return build_box(dev, l, w, h, {0.8, 0.1, 0.1}), {}
+}
+
+// Sky panorama loader: also finds the first non-black row (some
+// tracks' background-sky.png has a black band at the top, e.g.
+// nordschleife) so the dome UVs start below it.
+load_sky_texture :: proc(dev: ^rhi.Device, path: string) -> (rhi.Texture, f32) {
+	defer delete(path)
+	cpath := strings.clone_to_cstring(path)
+	defer delete(cpath)
+	w, h, comp: c.int
+	pixels := stbi.load(cpath, &w, &h, &comp, 4)
+	if pixels == nil {
+		fmt.eprintf("[client] texture load failed: %s\n", path)
+		return {}, 0
+	}
+	defer stbi.image_free(pixels)
+	v_top: f32 = 0
+	for row in 0 ..< int(h) {
+		sum := 0
+		for x in 0 ..< int(w) {
+			i := (row * int(w) + x) * 4
+			sum += int(pixels[i]) + int(pixels[i + 1]) + int(pixels[i + 2])
+		}
+		if sum / max(int(w), 1) > 36 { // mean channel > 12
+			v_top = f32(row) / f32(h)
+			break
+		}
+	}
+	return dev.create_texture_rgba(dev, int(w), int(h), pixels[:w*h*4]), v_top
+}
+
+load_texture :: proc(dev: ^rhi.Device, path: string) -> rhi.Texture {
+	defer delete(path)
+	cpath := strings.clone_to_cstring(path)
+	defer delete(cpath)
+	w, h, comp: c.int
+	pixels := stbi.load(cpath, &w, &h, &comp, 4)
+	if pixels == nil {
+		fmt.eprintf("[client] texture load failed: %s\n", path)
+		return {}
+	}
+	defer stbi.image_free(pixels)
+	return dev.create_texture_rgba(dev, int(w), int(h), pixels[:w*h*4])
+}
