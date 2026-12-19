@@ -38,6 +38,7 @@ Client_Config :: struct {
 	touch_hold:     string, // --touch-hold gas,left (scripted fingers)
 	touch_tap:      string, // --touch-tap x,y normalized (menu test)
 	touch_hover:    string, // --touch-hover x,y normalized (menu test)
+	touch_from_settings: bool, // settings.cfg touch_ui beats graphics.cfg
 	lighting:       Lighting,
 }
 
@@ -283,7 +284,11 @@ parse_args :: proc(args: []string) -> Client_Config {
 		case "--time":
 			if i + 1 < len(args) { cfg.lighting.preset = args[i+1]; i += 1 }
 		case "--touch-ui": cfg.cli_graphics += {.Touch_UI}
-			if i + 1 < len(args) { cfg.lighting.touch_ui = args[i+1] != "off" ? 1 : 0; i += 1 }
+			if i + 1 < len(args) {
+				cfg.lighting.touch_ui = args[i+1] == "off" ? 0 :
+					args[i+1] == "auto" ? 2 : 1
+				i += 1
+			}
 		case "--touch-scale": cfg.cli_graphics += {.Touch_Scale}
 			if i + 1 < len(args) { cfg.lighting.touch_scale, _ = strconv.parse_f32(args[i+1]); i += 1 }
 		case "--touch-alpha": cfg.cli_graphics += {.Touch_Alpha}

@@ -60,7 +60,7 @@ Lighting :: struct {
 	dashboard_scale: f32, // panel/text scale (1)
 	dashboard_alpha: f32, // panel opacity (0.6)
 	// alpha 1.0.3 touch UI + render scale (graphics.cfg):
-	touch_ui:        f32, // 1 = virtual buttons shown/active
+	touch_ui:        f32, // 0 off, 1 on, 2 auto (first finger touch)
 	touch_scale:     f32, // button size scale (1)
 	touch_alpha:     f32, // button panel opacity (0.35)
 	render_scale:    f32, // 3D resolution scale 0.5..1 (1 = native)
@@ -108,7 +108,7 @@ lighting_defaults :: proc() -> Lighting {
 		dashboard = 1,
 		dashboard_scale = 1,
 		dashboard_alpha = 0.6,
-		touch_ui = 0,
+		touch_ui = 2, // auto: desktop clean, mobile on first touch
 		touch_scale = 1,
 		touch_alpha = 0.35,
 		render_scale = 1,

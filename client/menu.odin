@@ -19,7 +19,7 @@ import "../content"
 import "../rhi"
 import "../vehicle"
 
-MENU_VERSION :: "ALPHA 1.0.2"
+MENU_VERSION :: "ALPHA 1.0.4"
 SETTINGS_PATH :: "settings.cfg"
 
 Menu_Page :: enum { Home, Tracks, Cars, Settings }
@@ -57,7 +57,7 @@ Menu_State :: struct {
 }
 
 HOME_ITEMS := [?]string{"START DRIVING", "TRACK SELECT", "CAR SELECT", "SETTINGS", "QUIT"}
-SETTINGS_ROWS :: 10
+SETTINGS_ROWS :: 11
 
 menu_init :: proc(m: ^Menu_State, cat: ^content.Catalog, sel_track, sel_car: int) {
 	m.page = .Home
@@ -171,6 +171,7 @@ settings_row_label :: proc(row: int) -> string {
 	case 7: return "WEATHER"
 	case 8: return "REFLECTIONS"
 	case 9: return "SUN GLOW"
+	case 10: return "TOUCH UI"
 	}
 	return ""
 }
@@ -194,6 +195,7 @@ settings_row_value :: proc(cfg: ^Client_Config, row: int) -> string {
 	case 7: return l.weather == "overcast" ? "OVERCAST" : "CLEAR"
 	case 8: return l.reflections > 0 ? "ON" : "OFF"
 	case 9: return l.bloom > 0 ? "ON" : "OFF"
+	case 10: return touch_ui_mode_name(l.touch_ui)
 	}
 	return ""
 }
@@ -247,6 +249,15 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 	case 9:
 		l.bloom = l.bloom > 0 ? 0 : 0.55
 		return .Settings_Light
+	case 10:
+		// OFF -> AUTO -> ON cycle; takes effect next frame
+		// (input + draw read the mode every frame), no reload.
+		cur := int(l.touch_ui + 0.5)
+		order := [?]int{0, 2, 1}
+		pos := 0
+		for v, i in order { if v == cur { pos = i; break } }
+		l.touch_ui = f32(order[(pos + delta) %% len(order)])
+		return .None
 	}
 	return .None
 }
@@ -257,11 +268,13 @@ settings_save :: proc(cfg: ^Client_Config) {
 	text := fmt.tprintf(
 		"# torcs-odin settings (alpha main menu); CLI flags override\n" +
 		"backend=%s\nres=%dx%d\nfullscreen=%s\nshadows=%d\nmsaa=%d\naniso=%.0f\n" +
-		"time=%s\nweather=%s\nreflections=%.2f\nbloom=%.2f\ntrack=%s\ncar=%s\n",
+		"time=%s\nweather=%s\nreflections=%.2f\nbloom=%.2f\ntouch_ui=%s\ntrack=%s\ncar=%s\n",
 		rhi.backend_name(cfg.backend), cfg.win_w, cfg.win_h,
 		cfg.fullscreen ? "on" : "off", l.shadow_size, l.msaa, l.aniso,
 		l.preset, l.weather == "" ? "clear" : l.weather,
-		l.reflections, l.bloom, cfg.track_key, cfg.car_key)
+		l.reflections, l.bloom,
+		l.touch_ui > 1.5 ? "auto" : l.touch_ui > 0.5 ? "on" : "off",
+		cfg.track_key, cfg.car_key)
 	if err := os.write_entire_file(SETTINGS_PATH, transmute([]byte)text); err != nil {
 		fmt.eprintf("[menu] settings save failed: %v\n", err)
 	}
@@ -298,6 +311,13 @@ settings_load :: proc(cfg: ^Client_Config) {
 		case "weather": l.weather = strings.clone(val)
 		case "reflections": l.reflections, _ = strconv.parse_f32(val)
 		case "bloom": l.bloom, _ = strconv.parse_f32(val)
+		case "touch_ui":
+			cfg.touch_from_settings = true
+			switch val {
+			case "on", "1": l.touch_ui = 1
+			case "auto", "2": l.touch_ui = 2
+			case "off", "0": l.touch_ui = 0
+			}
 		case "track": cfg.track_key = strings.clone(val)
 		case "car": cfg.car_key = strings.clone(val)
 		}

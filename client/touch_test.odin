@@ -157,3 +157,32 @@ test_menu_touch_hit :: proc(t: ^testing.T) {
 	act = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.05)
 	testing.expect(t, act == .None && m.page == .Home)
 }
+
+@(test)
+test_touch_ui_mode :: proc(t: ^testing.T) {
+	// off/on ignore the finger latch; auto needs a real finger.
+	testing.expect(t, !touch_ui_active(TOUCH_UI_OFF, true))
+	testing.expect(t, touch_ui_active(TOUCH_UI_ON, false))
+	testing.expect(t, !touch_ui_active(TOUCH_UI_AUTO, false))
+	testing.expect(t, touch_ui_active(TOUCH_UI_AUTO, true))
+	testing.expect(t, touch_ui_mode_name(0) == "OFF" &&
+		touch_ui_mode_name(1) == "ON" &&
+		touch_ui_mode_name(2) == "AUTO")
+	// Settings row cycles OFF -> AUTO -> ON -> OFF (and back).
+	cfg: Client_Config
+	cfg.lighting.touch_ui = TOUCH_UI_OFF
+	_ = settings_adjust(&cfg, 10, 1)
+	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_AUTO)
+	_ = settings_adjust(&cfg, 10, 1)
+	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_ON)
+	_ = settings_adjust(&cfg, 10, 1)
+	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_OFF)
+	_ = settings_adjust(&cfg, 10, -1)
+	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_ON)
+	testing.expect(t, settings_row_label(10) == "TOUCH UI" &&
+		settings_row_value(&cfg, 10) == "ON")
+	// graphics.cfg accepts the auto value.
+	base := graphics_params_from_lighting(&cfg.lighting)
+	p, ok := graphics_params_parse("touch_ui = 2\n", base)
+	testing.expect(t, ok && p.touch_ui == 2)
+}

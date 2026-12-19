@@ -31,6 +31,7 @@ Render_Params :: struct {
 	screenshot:     string,
 	take_shot:      bool,
 	touch:          ^Touch_State, // alpha 1.0.3 virtual buttons
+	touch_active:   bool, // alpha 1.0.4 resolved off/on/auto
 }
 
 render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
@@ -274,7 +275,7 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	if dev.begin_ui_pass != nil { dev.begin_ui_pass(dev) }
 	speed_kmh := math.sqrt(rst.vel_local.x*rst.vel_local.x + rst.vel_local.y*rst.vel_local.y) * 3.6
 	cur_lap := rlt.started ? rst.time - rlt.lap_start : 0
-	if lighting.dashboard > 0.5 {
+	if lighting.dashboard > 0.5 && !rp.show_menu {
 		steer_lock := sess.params.steer_lock
 		draw_dashboard(dev, &rend.pipe, rend.prog, Dashboard_Data{
 			speed_kmh = speed_kmh,
@@ -296,6 +297,7 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			fps = rp.fps,
 			time = rst.time,
 			paused = rp.paused && !rp.show_menu,
+			touch_layout = rp.touch_active,
 			scale = lighting.dashboard_scale,
 			alpha = lighting.dashboard_alpha,
 		}, rp.win_w, rp.win_h)
@@ -305,7 +307,7 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			rlt.best_lap, true, rp.win_w, rp.win_h)
 	}
 	audio_update(&sess.audio, rst.engine.rads / race.RPM, rp.audio_throttle)
-	if lighting.touch_ui > 0.5 && !rp.show_menu && rp.touch != nil {
+	if rp.touch_active && !rp.show_menu && rp.touch != nil {
 		draw_touch_ui(dev, &rend.pipe, rend.prog, rp.touch,
 			lighting.touch_scale, lighting.touch_alpha,
 			rp.win_w, rp.win_h)

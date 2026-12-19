@@ -84,6 +84,25 @@ touch_layout :: proc(scale: f32) -> Touch_Layout {
 	return l
 }
 
+// Touch UI mode (alpha 1.0.4), stored in Lighting.touch_ui /
+// graphics.cfg touch_ui / settings.cfg touch_ui: 0 = off,
+// 1 = on, 2 = auto (buttons appear after the first real SDL
+// finger touch; desktop mouse does not trigger auto, so desktop
+// stays clean until the user opts in via settings/CLI).
+TOUCH_UI_OFF :: f32(0)
+TOUCH_UI_ON :: f32(1)
+TOUCH_UI_AUTO :: f32(2)
+
+touch_ui_active :: proc(mode: f32, seen_finger: bool) -> bool {
+	if mode > 1.5 { return seen_finger }
+	return mode > 0.5
+}
+
+touch_ui_mode_name :: proc(mode: f32) -> string {
+	if mode > 1.5 { return "AUTO" }
+	return mode > 0.5 ? "ON" : "OFF"
+}
+
 touch_hit :: proc(l: ^Touch_Layout, x, y: f32) -> Touch_Button {
 	// Later buttons win overlaps at large scale (pause/gear first
 	// in practice: iterate in reverse declaration order).

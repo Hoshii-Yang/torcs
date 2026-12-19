@@ -20,7 +20,7 @@
 //               [--hot-reload]  load driving logic from build/game.so and
 //                               reload it on change (default off)
 //               [--game-lib path]  game library path (default build/game.so)
-//               [--touch-ui on|off]  virtual touch buttons (mouse = finger)
+//               [--touch-ui on|off|auto]  virtual touch buttons (default auto)
 //               [--touch-hold gas,left] [--touch-tap x,y] [--touch-hover x,y]
 //                               scripted touch injection (acceptance)
 //               [--render-scale 0.5..1]  3D resolution scale, UI native
@@ -219,7 +219,9 @@ main :: proc() {
 	// Alpha 1.0.3: graphics.cfg applies at startup always (touch_ui /
 	// render_scale must work without --dev); live mtime polling
 	// stays a --hot-reload/--dev behaviour.
-	graphics_watcher_init(&gw, cfg.graphics_cfg, &cfg.lighting, cfg.cli_graphics)
+	skip_graphics := cfg.cli_graphics
+	if cfg.touch_from_settings { skip_graphics += {.Touch_UI} }
+	graphics_watcher_init(&gw, cfg.graphics_cfg, &cfg.lighting, skip_graphics)
 	if !cfg.hot_reload { gw.enabled = false }
 	if cfg.hot_reload {
 		shader_watcher_init(&sw, backend)
@@ -267,6 +269,7 @@ main :: proc() {
 	pad_prev: [8]bool
 	pad_cooldown := 0
 	touch: Touch_State // alpha 1.0.3 virtual buttons
+	touch_seen_finger := false // alpha 1.0.4 auto mode latch
 	win_pts_w, win_pts_h := win_w, win_h // window size in points (mouse coords)
 	frame_ms_total := 0.0
 	fps_ema := 0.0 // alpha 1.0.2 dashboard FPS (real frame rate)
@@ -292,6 +295,7 @@ main :: proc() {
 				kind := 0 // 1 down, 2 motion, 3 up
 				#partial switch ev.type {
 				case .FINGER_DOWN:
+					touch_seen_finger = true
 					tid = i64(ev.tfinger.fingerID)
 					tx, ty = ev.tfinger.x, ev.tfinger.y
 					kind = 1
@@ -333,7 +337,7 @@ main :: proc() {
 						if kind == 1 {
 							menu_action = menu_touch_tap(&menu, cat, &cfg, tx, ty)
 						}
-					} else if cfg.lighting.touch_ui > 0.5 {
+					} else if touch_ui_active(cfg.lighting.touch_ui, touch_seen_finger) {
 						layout := touch_layout(cfg.lighting.touch_scale)
 						switch kind {
 						case 1:
@@ -606,7 +610,7 @@ main :: proc() {
 			ctrl_tmpl: sim.Control
 			if !cfg.autopilot {
 				ctrl_tmpl = read_manual_control(gamepad)
-				if cfg.lighting.touch_ui > 0.5 {
+				if touch_ui_active(cfg.lighting.touch_ui, touch_seen_finger) {
 					touch_update(&touch, dt_frame)
 					ctrl_tmpl = merge_touch_control(ctrl_tmpl,
 						touch_control(&touch))
@@ -675,6 +679,7 @@ main :: proc() {
 			take_shot      = accept_shot != "" ||
 				(cfg.screenshot != "" && frame == cfg.frames_limit - 1),
 			touch          = &touch,
+			touch_active   = touch_ui_active(cfg.lighting.touch_ui, touch_seen_finger),
 		}
 		render_frame(&rend, &sess, cat, &cfg.lighting, &rst, &rlt, rlast_s, rp, &timings)
 		perf_record_frame(&perf, frame, timings, &sess)

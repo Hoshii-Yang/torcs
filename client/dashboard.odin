@@ -30,6 +30,7 @@ Dashboard_Data :: struct {
 	fps:        f64,
 	time:       f64, // sim time, redline blink phase
 	paused:     bool,
+	touch_layout: bool, // alpha 1.0.4: buttons own the bottom corners
 	scale:      f32,
 	alpha:      f32,
 }
@@ -103,10 +104,16 @@ draw_dashboard :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline,
 	rpm_frac := clamp(f32(d.rpm / redline), 0, 1)
 	blink := rpm_frac > 0.93 && int(d.time * 5) % 2 == 0
 
-	// ---- bottom-right main: RPM bar / gear / speed ----
+	// ---- main: RPM bar / gear / speed ----
+	// Touch layout (alpha 1.0.4): pedals/gear buttons own the
+	// bottom-right, so the panel shrinks and moves to right-middle
+	// (below the timing panel, above GEAR +/-).
 	{
-		w, h := 0.56 * xw * k, 0.34 * yh * k
+		kk := d.touch_layout ? k * 0.8 : k
+		w, h := 0.56 * xw * kk, 0.34 * yh * kk
 		x, y := f32(0.97) - w, f32(-0.97) + h // left, top
+		if d.touch_layout { y = 0.50 }
+		k = kk
 		if blink { // red border flash at the limiter
 			dash_rect(&panels, &panel_idx, x - 0.008, y + 0.008,
 				w + 0.016, h + 0.016, DASH_RED)
@@ -156,8 +163,27 @@ draw_dashboard :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline,
 			bot_y, small, DASH_GREY)
 	}
 
+	k = clamp(d.scale, 0.5, 2)
 	// ---- bottom-left: pedals + steer ----
-	{
+	// Touch layout: steer buttons own bottom-left and the buttons
+	// themselves are the pedal feedback, so only a compact steer
+	// bar remains, above the steer buttons.
+	if d.touch_layout {
+		w, h := 0.42 * xw * k, 0.11 * yh * k
+		x, y := f32(-0.97), f32(-0.38)
+		dash_rect(&panels, &panel_idx, x, y, w, h, DASH_PANEL)
+		pad := 0.025 * xw * k
+		sx, sw := x + pad, w - 2 * pad
+		sy, sh := y - 0.035 * yh * k, 0.028 * yh * k
+		dash_rect(&verts, &indices, sx, sy, sw, sh, DASH_DARK)
+		dash_rect(&verts, &indices, sx + sw / 2 - 0.002, sy + 0.008,
+			0.004, sh + 0.016, DASH_GREY)
+		mx := sx + sw * (0.5 - clamp(f32(d.steer_norm), -1, 1) * 0.5)
+		dash_rect(&verts, &indices, mx - 0.008 * xw * k, sy + 0.012,
+			0.016 * xw * k, sh + 0.024, DASH_BLUE)
+		hud_text(&verts, &indices, "STEER", sx,
+			sy - sh - 0.028 * yh * k, 0.033 * k, DASH_GREY)
+	} else {
 		w, h := 0.42 * xw * k, 0.30 * yh * k
 		x, y := f32(-0.97), f32(-0.97) + h
 		dash_rect(&panels, &panel_idx, x, y, w, h, DASH_PANEL)

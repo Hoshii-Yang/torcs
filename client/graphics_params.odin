@@ -227,7 +227,7 @@ graphics_params_parse :: proc(text: string,
 	p.dashboard = clamp(p.dashboard, 0, 1)
 	p.dashboard_scale = clamp(p.dashboard_scale, 0.5, 2)
 	p.dashboard_alpha = clamp(p.dashboard_alpha, 0, 1)
-	p.touch_ui = clamp(p.touch_ui, 0, 1)
+	p.touch_ui = clamp(p.touch_ui, 0, 2)
 	p.touch_scale = clamp(p.touch_scale, 0.6, 1.6)
 	p.touch_alpha = clamp(p.touch_alpha, 0, 1)
 	p.render_scale = clamp(p.render_scale, 0.5, 1)
