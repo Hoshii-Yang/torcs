@@ -57,6 +57,7 @@ Session :: struct {
 	binding:     race.Track_Binding,
 	driver:      race.Test_Driver,
 	gear:        int,
+	last_ctrl:   sim.Control, // alpha 1.0.2 dashboard pedals/steer
 	lt:          race.Lap_Timer,
 	launch:      int,
 	start:       track.Point_At,

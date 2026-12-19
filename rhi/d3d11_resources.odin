@@ -162,6 +162,9 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			u_mat_amb.x;
 		return float4(u_mat_emis_flags.xyz, a);
 	}
+	if ((flags & 2048) != 0) { // dashboard UI panel (alpha 1.0.2)
+		return float4(i.color, clamp(u_mat_amb.x, 0.0, 1.0));
+	}
 	if ((flags & 256) != 0) {
 		float a = (1.0 - smoothstep(0.05, 1.0, length(i.uv))) * 0.55;
 		return float4(u_mat_emis_flags.xyz * 1.7, a);

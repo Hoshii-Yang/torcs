@@ -1,6 +1,6 @@
 # T-Odin-RCS
 
-**当前版本：alpha 1.0.0**
+**当前版本：alpha 1.0.2**
 
 **The Odin Racing Car Simulator（TORCS，风格化写法 T-Odin-RCS）**：用 Odin 重写 TORCS / Speed Dreams。保留原版功能与数据兼容，换编译快、支持热重载的语言重构实现。AI 全砍，单人计时。GPLv2-or-later，移植代码保留原作者署名。
 
@@ -28,6 +28,7 @@
 - 近景尾追默认机位，分辨率/全屏 F11
 
 ### 开发体验（前端速度第一，后端扎实第一）
+- 仪表盘（alpha 1.0.2）：CMRT 极简风，半透明黑面板，彩色转速段条（红线闪烁）、大档位/速度、油门刹车条、方向转角、圈速与 delta（最佳圈参考轨迹）、赛道/车辆/FPS；`graphics.cfg` 里 `dashboard/dashboard_scale/dashboard_alpha` 热调
 - 热重载：game.dll 参数 + shader 热重载 + `graphics.cfg` 画面参数热读，改画面不重启
 - 常驻验收进程：定格截图批量对照，反射三档 1 秒出图
 - 一键验证 `tools/verify.sh`：55 测试 + 黄金 hash + 内容 sweep + backend-test
@@ -41,6 +42,7 @@
 
 ## 截图
 
+![仪表盘](docs/shots/dashboard-102.jpg)
 ![菜单主页](docs/shots/menu-alpha-home.jpg)
 ![黄昏尾追](docs/shots/paint021-hd-dusk.jpg)
 ![默认尾追](docs/shots/paint021-hd-default.jpg)

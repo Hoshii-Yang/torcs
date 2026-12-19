@@ -55,6 +55,10 @@ Lighting :: struct {
 	blob_margin_x:   f32, // blob quad length / car length (1.35)
 	blob_margin_y:   f32, // blob quad width / car width (1.55)
 	env_tint:        f32, // env reflection albedo tint scale (1)
+	// alpha 1.0.2 CMRT-style dashboard (graphics.cfg):
+	dashboard:       f32, // 1 = on, 0 = off (PAUSED still shows)
+	dashboard_scale: f32, // panel/text scale (1)
+	dashboard_alpha: f32, // panel opacity (0.6)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -96,6 +100,9 @@ lighting_defaults :: proc() -> Lighting {
 		blob_margin_x = 1.35,
 		blob_margin_y = 1.55,
 		env_tint = 2.5,
+		dashboard = 1,
+		dashboard_scale = 1,
+		dashboard_alpha = 0.6,
 	}
 }
 

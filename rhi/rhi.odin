@@ -201,6 +201,7 @@ FLAG_GUARDRAIL :: 128
 FLAG_GLOW :: 256
 FLAG_CURB :: 512
 FLAG_CAR_GLASS :: 1024 // 0.1.1 translucent glass blend pass
+FLAG_UI :: 2048 // alpha 1.0.2 dashboard panel: vertex colour, alpha = u_mat_amb.x
 
 draw_flags :: proc(use_tex, alpha_test, lit: bool) -> f32 {
 	f := 0

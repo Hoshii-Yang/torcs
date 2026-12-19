@@ -25,6 +25,9 @@ Render_Params :: struct {
 	menu:           ^Menu_State,
 	cfg:            ^Client_Config,
 	audio_throttle: f64,
+	fps:            f64, // alpha 1.0.2 dashboard
+	delta:          f64,
+	delta_valid:    bool,
 	screenshot:     string,
 	take_shot:      bool,
 }
@@ -256,8 +259,36 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	timings.t_main1 = perf_now()
 	speed_kmh := math.sqrt(rst.vel_local.x*rst.vel_local.x + rst.vel_local.y*rst.vel_local.y) * 3.6
 	cur_lap := rlt.started ? rst.time - rlt.lap_start : 0
-	draw_hud(dev, &rend.pipe, rend.prog, speed_kmh, rst.engine.rads / race.RPM,
-		rst.trans.gear, cur_lap, rlt.best_lap, rp.paused && !rp.show_menu, rp.win_w, rp.win_h)
+	if lighting.dashboard > 0.5 {
+		steer_lock := sess.params.steer_lock
+		draw_dashboard(dev, &rend.pipe, rend.prog, Dashboard_Data{
+			speed_kmh = speed_kmh,
+			rpm = rst.engine.rads / race.RPM,
+			rpm_redline = rst.engine.revs_limiter / race.RPM,
+			gear = rst.trans.gear,
+			throttle = sess.last_ctrl.throttle,
+			brake = sess.last_ctrl.brake,
+			steer_norm = steer_lock > 0 ? rst.steer / steer_lock :
+				sess.last_ctrl.steer,
+			lap = rlt.lap,
+			lap_cur = cur_lap,
+			lap_last = rlt.last_lap,
+			lap_best = rlt.best_lap,
+			delta = rp.delta,
+			delta_valid = rp.delta_valid,
+			track_name = sess.track_label,
+			car_name = sess.car_label,
+			fps = rp.fps,
+			time = rst.time,
+			paused = rp.paused && !rp.show_menu,
+			scale = lighting.dashboard_scale,
+			alpha = lighting.dashboard_alpha,
+		}, rp.win_w, rp.win_h)
+	} else if rp.paused && !rp.show_menu {
+		draw_hud(dev, &rend.pipe, rend.prog, speed_kmh,
+			rst.engine.rads / race.RPM, rst.trans.gear, cur_lap,
+			rlt.best_lap, true, rp.win_w, rp.win_h)
+	}
 	audio_update(&sess.audio, rst.engine.rads / race.RPM, rp.audio_throttle)
 	if rp.show_menu {
 		draw_main_menu(dev, &rend.pipe, rend.prog, rp.menu, cat, rp.cfg, rp.win_w, rp.win_h)

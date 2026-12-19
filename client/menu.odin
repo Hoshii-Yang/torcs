@@ -19,7 +19,7 @@ import "../content"
 import "../rhi"
 import "../vehicle"
 
-MENU_VERSION :: "ALPHA 1.0.0"
+MENU_VERSION :: "ALPHA 1.0.2"
 SETTINGS_PATH :: "settings.cfg"
 
 Menu_Page :: enum { Home, Tracks, Cars, Settings }

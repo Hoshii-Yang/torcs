@@ -18,6 +18,7 @@ Phys_Snapshot :: struct {
 	st:       sim.Car_State,
 	lt:       race.Lap_Timer,
 	gear:     int,
+	ctrl:     sim.Control, // last executed (dashboard)
 	steps:    i64, // total steps executed
 	last_s:   f64,
 }
@@ -141,6 +142,7 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 			if sess.launch < 100 { ctrl.throttle = 0; ctrl.clutch = 1 }
 			else if sess.launch < 600 { ctrl.clutch = 1 - f64(sess.launch - 100) / 500 }
 			sess.launch += 1
+			sess.last_ctrl = ctrl
 			sim.step(&sess.car, ctrl, sim.DT_500HZ)
 		}
 		if n > 0 || reset || gear_changed {
@@ -156,6 +158,7 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 			pt.snap.st = sess.car.st
 			pt.snap.lt = sess.lt
 			pt.snap.gear = sess.gear
+			pt.snap.ctrl = sess.last_ctrl
 			pt.snap.steps += i64(n)
 			pt.snap.last_s = sess.binding.last_s
 			sync.cond_signal(&pt.cond)

@@ -129,6 +129,10 @@ void main() {
 		frag = vec4(u_mat_emis_flags.rgb, a);
 		return;
 	}
+	if ((flags & 2048) != 0) { // dashboard UI panel (alpha 1.0.2)
+		frag = vec4(v_color, clamp(u_mat_amb.x, 0.0, 1.0));
+		return;
+	}
 	if ((flags & 256) != 0) { // taillight glow sprite
 		float a = (1.0 - smoothstep(0.05, 1.0, length(v_uv))) * 0.55;
 		frag = vec4(u_mat_emis_flags.rgb * 1.7, a);

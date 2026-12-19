@@ -38,6 +38,9 @@ Graphics_Params :: struct {
 	blob_margin_x:   f32,
 	blob_margin_y:   f32,
 	env_tint:        f32,
+	dashboard:       f32,
+	dashboard_scale: f32,
+	dashboard_alpha: f32,
 }
 
 // Bit per field, marking values the CLI set explicitly (cfg must
@@ -66,6 +69,9 @@ Graphics_Field :: enum {
 	Blob_Margin_X,
 	Blob_Margin_Y,
 	Env_Tint,
+	Dashboard,
+	Dashboard_Scale,
+	Dashboard_Alpha,
 }
 
 graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
@@ -93,6 +99,9 @@ graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
 		blob_margin_x = l.blob_margin_x,
 		blob_margin_y = l.blob_margin_y,
 		env_tint = l.env_tint,
+		dashboard = l.dashboard,
+		dashboard_scale = l.dashboard_scale,
+		dashboard_alpha = l.dashboard_alpha,
 	}
 }
 
@@ -121,6 +130,9 @@ graphics_params_apply :: proc(l: ^Lighting, p: Graphics_Params,
 	if .Blob_Margin_X not_in skip { l.blob_margin_x = p.blob_margin_x }
 	if .Blob_Margin_Y not_in skip { l.blob_margin_y = p.blob_margin_y }
 	if .Env_Tint not_in skip { l.env_tint = p.env_tint }
+	if .Dashboard not_in skip { l.dashboard = p.dashboard }
+	if .Dashboard_Scale not_in skip { l.dashboard_scale = p.dashboard_scale }
+	if .Dashboard_Alpha not_in skip { l.dashboard_alpha = p.dashboard_alpha }
 }
 
 // Parse "key = value" lines (# comments). Starts from base so
@@ -161,6 +173,9 @@ graphics_params_parse :: proc(text: string,
 		case "blob_margin_x": p.blob_margin_x = val
 		case "blob_margin_y": p.blob_margin_y = val
 		case "env_tint": p.env_tint = val
+		case "dashboard": p.dashboard = val
+		case "dashboard_scale": p.dashboard_scale = val
+		case "dashboard_alpha": p.dashboard_alpha = val
 		case:
 			fmt.eprintf("[graphics] unknown cfg key %q ignored\n", key)
 		}
@@ -189,6 +204,9 @@ graphics_params_parse :: proc(text: string,
 	p.blob_margin_x = clamp(p.blob_margin_x, 1, 2.5)
 	p.blob_margin_y = clamp(p.blob_margin_y, 1, 2.5)
 	p.env_tint = clamp(p.env_tint, 0, 5)
+	p.dashboard = clamp(p.dashboard, 0, 1)
+	p.dashboard_scale = clamp(p.dashboard_scale, 0.5, 2)
+	p.dashboard_alpha = clamp(p.dashboard_alpha, 0, 1)
 	return p, true
 }
 

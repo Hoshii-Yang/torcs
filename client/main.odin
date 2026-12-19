@@ -93,6 +93,7 @@ step_physics_inline :: proc(sess: ^Session, n_steps: int, autopilot: bool, ctrl_
 		if sess.launch < 100 { ctrl.throttle = 0; ctrl.clutch = 1 }
 		else if sess.launch < 600 { ctrl.clutch = 1 - f64(sess.launch - 100) / 500 }
 		sess.launch += 1
+		sess.last_ctrl = ctrl
 		sim.step(&sess.car, ctrl, sim.DT_500HZ)
 	}
 	if n_steps > 0 {
@@ -257,6 +258,10 @@ main :: proc() {
 	pad_prev: [8]bool
 	pad_cooldown := 0
 	frame_ms_total := 0.0
+	fps_ema := 0.0 // alpha 1.0.2 dashboard FPS (real frame rate)
+	delta_trk: race.Delta_Tracker
+	delta_val := 0.0
+	delta_ok := false
 	accum := 0.0
 	last_ticks := sdl.GetTicks()
 	frame := 0
@@ -447,6 +452,10 @@ main :: proc() {
 		now := frame_start
 		dt_frame := f64(now - last_ticks) / 1000
 		last_ticks = now
+		if dt_frame > 0.001 && dt_frame < 1 {
+			fps_ema = fps_ema == 0 ? 1 / dt_frame :
+				fps_ema * 0.95 + (1 / dt_frame) * 0.05
+		}
 		if cfg.autopilot { dt_frame = 1.0 / 30 }
 		if dt_frame > 0.1 { dt_frame = 0.1 }
 
@@ -501,6 +510,12 @@ main :: proc() {
 		}
 		timings.t_phys1 = perf_now()
 
+		{
+			cur_lap_t := rlt.started ? rst.time - rlt.lap_start : 0
+			delta_val, delta_ok = race.delta_update(&delta_trk,
+				rlast_s, sess.tr.total_length, cur_lap_t,
+				rlt.lap, rlt.last_lap, rlt.best_lap)
+		}
 		rp := Render_Params{
 			win_w          = win_w,
 			win_h          = win_h,
@@ -515,6 +530,9 @@ main :: proc() {
 			menu           = &menu,
 			cfg            = &cfg,
 			audio_throttle = audio_throttle,
+			fps = fps_ema,
+			delta = delta_val,
+			delta_valid = delta_ok,
 			screenshot     = accept_shot != "" ? accept_shot : cfg.screenshot,
 			take_shot      = accept_shot != "" ||
 				(cfg.screenshot != "" && frame == cfg.frames_limit - 1),
