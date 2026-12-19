@@ -49,6 +49,7 @@ refine_scene_offset :: proc(scene: ^Scene, tr: ^track.Track, offset: [3]f32) -> 
 	for p, i in road {
 		cell := [2]int{int((p.x - mn.x) / CELL) + 1, int((p.y - mn.y) / CELL) + 1}
 		arr := cell_verts[cell]
+		arr.allocator = context.temp_allocator // inner arrays share the map's temp lifetime, else they leak per load
 		append(&arr, i)
 		cell_verts[cell] = arr
 	}

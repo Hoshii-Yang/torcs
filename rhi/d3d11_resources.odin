@@ -36,6 +36,9 @@ cbuffer Frame : register(b1) {
 	float4 u_cascade;
 	float4 u_env_params;
 	float4 u_frontend;
+	float4 u_tune;
+	float4 u_tune2;
+	float4 u_tune3;
 };
 Texture2D u_tex : register(t0);
 SamplerState u_samp : register(s0);
@@ -122,6 +125,11 @@ float hash12(float2 p) {
 	p3 += dot(p3, p3.yzx + 33.33);
 	return frac((p3.x + p3.y) * p3.z);
 }
+float hash13(float3 p) {
+	p = frac(p * 0.1031);
+	p += dot(p, p.zyx + 31.32);
+	return frac((p.x + p.y) * p.z);
+}
 float vnoise(float2 p) {
 	float2 i = floor(p), f = frac(p);
 	f = f * f * (3.0 - 2.0 * f);
@@ -142,11 +150,15 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 	bool lit = (flags & 4) != 0;
 	if ((flags & 8) != 0) {
 		float2 p = i.uv;
-		float outer = 1.0 - smoothstep(0.45, 1.0, length(p));
+		float soft = clamp(u_tune2.w, 0.0, 1.0);
+		float outer = 1.0 - smoothstep(mix(0.50, 0.28, soft),
+			mix(0.88, 1.02, soft), length(p));
 		float2 ip = (p - float2(u_mat_amb.y, u_mat_amb.z)) /
-			float2(max(u_mat_amb.w, 0.2) * 1.10, 0.90);
-		float inner = 1.0 - smoothstep(0.40, 1.0, length(ip));
-		float a = clamp(outer * 0.45 + inner * 0.92, 0.0, 0.96) *
+			float2(max(u_mat_amb.w, 0.2), max(u_mat_spec.x, 0.2)) * 0.72;
+		float inner = 1.0 - smoothstep(mix(0.55, 0.32, soft),
+			mix(1.05, 1.22, soft), length(ip));
+		float a = clamp(outer * mix(0.22, 0.44, soft) +
+			inner * mix(0.92, 0.68, soft), 0.0, 0.96) *
 			u_mat_amb.x;
 		return float4(u_mat_emis_flags.xyz, a);
 	}
@@ -163,12 +175,23 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 	float grade_amt = clamp(u_frontend.x, 0.0, 1.0);
 	bool is_car = (flags & 16) != 0;
 	float albedo_lum = dot(albedo, float3(0.2126, 0.7152, 0.0722));
-	float albedo_sat = max(albedo.r, max(albedo.g, albedo.b)) -
-		min(albedo.r, min(albedo.g, albedo.b));
-	float glass = (is_car && albedo.b > albedo.g && albedo.g > albedo.r &&
-		albedo_lum < 0.42) ? 1.0 : 0.0;
-	float taillight = (is_car && albedo.r > 0.32 && albedo.g < 0.20 &&
-		albedo.b < 0.28) ? 1.0 : 0.0;
+	// 0.2.3 glass texel is green-cyan: g >= b. Blue paint has
+	// b >> g and must stay opaque (Boxer was 78% "glass").
+	float glass = (is_car && albedo.g > albedo.r + 0.10 &&
+		albedo.b > albedo.r + 0.05 && albedo.g >= albedo.b - 0.03 &&
+		albedo_lum < 0.85) ? 1.0 : 0.0;
+	float taillight = (is_car && albedo.r > 0.45 && albedo.g < 0.12 &&
+		albedo.b < 0.18) ? 1.0 : 0.0;
+	float out_a = texel.a;
+	bool glass_pass = (flags & 1024) != 0;
+	if (is_car && lit) {
+		if (glass_pass && glass < 0.5) discard;
+		if (!glass_pass && glass > 0.5) discard;
+		if (glass_pass) {
+			albedo = lerp(albedo, float3(0.100, 0.120, 0.140), 0.75);
+			out_a = 0.60;
+		}
+	}
 	if (lit && grade_amt > 0.0) {
 		if ((flags & 32) != 0) {
 			float3 olive = float3(albedo.r * 0.50, albedo.g * 0.62,
@@ -190,8 +213,13 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		if ((flags & 512) != 0) {
 			albedo = saturate3(albedo * 1.10, 1.0 + 0.38 * grade_amt);
 		}
-		if (is_car && albedo_sat > 0.10 && glass < 0.5) {
-			albedo = saturate3(albedo * 1.14, 1.0 + 0.28 * grade_amt);
+		// 0.1.1_74: paint one step less vivid than the track
+		// grade (still too garish at parity), brightness down a
+		// touch; glass keeps its colour. (No taillight exclusion:
+		// pink/red paint texels match the taillight heuristic.)
+		if (is_car && glass < 0.5) {
+			albedo = saturate3(albedo * 0.86,
+				1.0 - 0.55 * grade_amt * u_tune.w);
 		}
 	}
 	float3 c;
@@ -222,8 +250,23 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float ndh = max(dot(n, h), 0.0);
 			float spec = pow(ndh, max(u_mat_amb.w, 1.0));
 			if (is_car) {
-				spec += 0.38 * pow(ndh, max(u_mat_amb.w * 0.16, 2.0));
-				spec *= 1.0 + glass * 1.6;
+				// 0.2.1 RR3 metallic paint (see GLSL twin).
+				spec += 0.26 * pow(ndh, max(u_mat_amb.w * 0.16, 2.0));
+				spec += u_tune3.y * 0.55 *
+					pow(ndh, max(u_mat_amb.w * 2.2, 8.0));
+				if (glass < 0.5 && u_tune3.x > 0.0) {
+					float3 lp = i.world - u_model_pos_yaw.xyz;
+					float cy = cos(u_model_pos_yaw.w);
+					float sy = sin(u_model_pos_yaw.w);
+					float3 local = float3(cy * lp.x + sy * lp.y,
+						-sy * lp.x + cy * lp.y, lp.z);
+					float flake = hash13(floor(local * 90.0));
+					float glint = smoothstep(0.90, 0.99, flake) *
+						pow(ndh, 24.0);
+					spec += u_tune3.x * glint * 1.6;
+					c *= 1.0 + u_tune3.x * (flake - 0.5) * 0.10;
+				}
+				spec *= glass_pass ? 0.45 : 1.0 + glass * 1.6;
 			}
 			if ((flags & 128) != 0) {
 				float fres_g = pow(1.0 - max(dot(n, v), 0.0), 3.0);
@@ -236,26 +279,30 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 				sin(u_model_pos_yaw.w));
 			float rear = smoothstep(0.15, 0.7,
 				-dot(normalize(n.xy + float2(1e-5, 1e-5)), fwd));
-			c += float3(1.0, 0.05, 0.03) * (taillight * rear * 1.35);
+			c += float3(1.0, 0.05, 0.03) * (taillight * rear * 0.9);
 		}
 		// Phase 15 GT-style baked reflections (see GLSL twin):
 		// static equirect env map, roughness mip, Fresnel;
 		// u_mat_spec.w = material reflectivity.
-		float refl = max(u_mat_spec.w, glass * 0.95);
+		float refl = glass_pass ? u_tune.z * 0.55 :
+			max(u_mat_spec.w, glass * 0.95);
 		if (u_env_params.x > 0.0 && refl > 0.0) {
 			float3 rdir = reflect(-v, n);
 			float2 euv = float2(atan2(rdir.y, rdir.x) * 0.15915494 + 0.5,
 				acos(clamp(rdir.z, -1.0, 1.0)) * 0.31830989);
 			float rough = clamp(1.0 - log2(max(u_mat_amb.w, 1.0)) / 7.0,
 				0.05, 1.0);
+			float lod = rough * u_env_params.y -
+				(is_car ? u_tune3.z : 0.0);
 			float3 env = u_env.SampleLevel(u_env_samp, euv,
-				rough * u_env_params.y).rgb;
+				max(lod, 0.0)).rgb;
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-			float f = lerp(fres, 1.0, refl * 0.38);
+			float f = lerp(fres, 1.0, refl * (is_car ? u_tune.y : 0.38));
 			float3 tint = lerp(float3(1, 1, 1), albedo * 1.6,
-				refl * 0.35);
+				clamp(refl * (is_car ? 0.20 * u_tune3.w : 0.35),
+					0.0, 1.0));
 			c += env * tint * (u_env_params.x * refl * f *
-				lerp(0.32, 1.0, vis));
+				(is_car ? u_tune.x : 1.0) * lerp(0.32, 1.0, vis));
 		}
 	} else {
 		c = albedo;
@@ -273,7 +320,7 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		c *= float3(1.0 + 0.08 * u_grade.z, 1.0, 1.0 - 0.08 * u_grade.z);
 		c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
 	}
-	return float4(c, texel.a);
+	return float4(c, out_a);
 }
 
 // Sky dome: pos is a direction; clip z = w pins to the far plane.
@@ -479,13 +526,13 @@ d3d_destroy_texture :: proc(dev: ^Device, tex: ^Texture) {
 }
 
 @(private)
-d3d_compile :: proc(entry, target: cstring) -> ([]byte, bool) {
+d3d_compile :: proc(entry, target: cstring, source: string = D3D_HLSL) -> ([]byte, bool) {
 	code: ^d3dc.ID3DBlob
 	errors: ^d3dc.ID3DBlob
 	// Column-major matrix packing so the client's GL-style column-major
 	// mat4 bytes can be uploaded verbatim (see D3D_HLSL mul order).
 	flags := transmute(u32)d3dc.D3DCOMPILE{.PACK_MATRIX_COLUMN_MAJOR}
-	hr := d3dc.Compile(rawptr(raw_data(D3D_HLSL)), len(D3D_HLSL), "rhi.hlsl", nil, nil,
+	hr := d3dc.Compile(rawptr(raw_data(source)), len(source), "rhi.hlsl", nil, nil,
 		entry, target, flags, 0, &code, &errors)
 	if errors != nil {
 		msg := ([^]byte)(errors.GetBufferPointer(errors))[:errors.GetBufferSize(errors)]
@@ -526,6 +573,38 @@ d3d_create_program_kind :: proc(dev: ^Device, kind: Program_Kind) -> (Program, b
 	if !ok2 { delete(vs_code); return {}, false }
 	defer delete(ps_code)
 
+	prog: D3D_Program
+	prog.vs_code = vs_code
+	if !d3d_check(st.device.CreateVertexShader(st.device, raw_data(vs_code),
+		len(vs_code), nil, &prog.vs), "CreateVertexShader") {
+		delete(vs_code); return {}, false
+	}
+	if !d3d_check(st.device.CreatePixelShader(st.device, raw_data(ps_code),
+		len(ps_code), nil, &prog.ps), "CreatePixelShader") {
+		d3d_release(prog.vs); delete(vs_code); return {}, false
+	}
+	prog.push.mvp = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}
+	append(&st.programs, prog)
+	return Program{id = u32(len(st.programs) - 1)}, true
+}
+
+// 0.2.0 shader hot reload: compile HLSL source text extracted
+// from this file's D3D_HLSL literal by the client watcher.
+@(private)
+d3d_create_program_hlsl :: proc(dev: ^Device, kind: Program_Kind, source: string) -> (Program, bool) {
+	st := d3d_state(dev)
+	vs_entry: cstring = "vs_main"
+	ps_entry: cstring = "ps_main"
+	switch kind {
+	case .Client:
+	case .Sky: vs_entry, ps_entry = "vs_sky", "ps_sky"
+	case .Shadow_Depth: vs_entry, ps_entry = "vs_shadow", "ps_shadow"
+	}
+	vs_code, ok1 := d3d_compile(vs_entry, "vs_4_0", source)
+	if !ok1 { return {}, false }
+	ps_code, ok2 := d3d_compile(ps_entry, "ps_4_0", source)
+	if !ok2 { delete(vs_code); return {}, false }
+	defer delete(ps_code)
 	prog: D3D_Program
 	prog.vs_code = vs_code
 	if !d3d_check(st.device.CreateVertexShader(st.device, raw_data(vs_code),

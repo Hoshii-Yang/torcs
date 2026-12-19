@@ -13,6 +13,8 @@ Client_Config :: struct {
 	topdown:        bool,
 	autopilot:      bool,
 	show_menu:      bool,
+	menu_page:      string, // --menu-page home|tracks|cars|settings
+	menu_script:    string, // --menu-script down,enter,... (test injection)
 	list_only:      bool,
 	use_scene:      bool,
 	scene_both:     bool, // debug: draw ribbon over scene
@@ -26,8 +28,13 @@ Client_Config :: struct {
 	bench:          bool,
 	physics_thread: bool,
 	hot_reload:     bool,
+	dev:            bool, // --dev = hot reload (game+cfg+shaders)
+	graphics_cfg:   string,
+	cli_graphics:   bit_set[Graphics_Field],
 	camera_close:   bool,
 	game_lib_path:  string,
+	acceptance:     string, // --acceptance cmdfile (resident mode)
+	accept_freeze:  int, // autopilot frames before freezing
 	lighting:       Lighting,
 }
 
@@ -122,8 +129,14 @@ parse_args :: proc(args: []string) -> Client_Config {
 		win_h          = 540,
 		physics_thread = true,
 		game_lib_path  = "build/game.so",
+		graphics_cfg   = "graphics.cfg",
+		accept_freeze  = 60,
+		// 0.1.1: close GT4 chase framing is the default (user kept
+		// the frontend-close composition); --camera far restores 8.5m.
+		camera_close   = true,
 		lighting       = lighting_defaults(),
 	}
+	settings_load(&cfg) // file first, CLI flags below override
 	for i := 1; i < len(args); i += 1 {
 		switch args[i] {
 		case "--frames":
@@ -133,6 +146,12 @@ parse_args :: proc(args: []string) -> Client_Config {
 		case "--topdown": cfg.topdown = true
 		case "--autopilot": cfg.autopilot = true
 		case "--menu": cfg.show_menu = true
+		case "--menu-page":
+			cfg.show_menu = true
+			if i + 1 < len(args) { cfg.menu_page = args[i+1]; i += 1 }
+		case "--menu-script":
+			cfg.show_menu = true
+			if i + 1 < len(args) { cfg.menu_script = args[i+1]; i += 1 }
 		case "--list": cfg.list_only = true
 		case "--track":
 			if i + 1 < len(args) { cfg.track_key = args[i+1]; i += 1 }
@@ -167,8 +186,15 @@ parse_args :: proc(args: []string) -> Client_Config {
 		case "--physics-thread":
 			if i + 1 < len(args) { cfg.physics_thread = args[i+1] != "off"; i += 1 }
 		case "--hot-reload": cfg.hot_reload = true
+		case "--dev": cfg.dev = true; cfg.hot_reload = true
+		case "--graphics-cfg":
+			if i + 1 < len(args) { cfg.graphics_cfg = args[i+1]; i += 1 }
 		case "--game-lib":
 			if i + 1 < len(args) { cfg.game_lib_path = args[i+1]; i += 1 }
+		case "--acceptance":
+			if i + 1 < len(args) { cfg.acceptance = args[i+1]; i += 1 }
+		case "--accept-freeze":
+			if i + 1 < len(args) { cfg.accept_freeze, _ = strconv.parse_int(args[i+1]); i += 1 }
 		case "--lighting":
 			if i + 1 < len(args) { cfg.lighting.enabled = args[i+1] != "off"; i += 1 }
 		case "--shadows":
@@ -215,31 +241,31 @@ parse_args :: proc(args: []string) -> Client_Config {
 			}
 		case "--tonemap":
 			if i + 1 < len(args) { cfg.lighting.tonemap = args[i+1] != "off"; i += 1 }
-		case "--exposure":
+		case "--exposure": cfg.cli_graphics += {.Exposure}
 			if i + 1 < len(args) { cfg.lighting.exposure, _ = strconv.parse_f32(args[i+1]); i += 1 }
-		case "--temperature":
+		case "--temperature": cfg.cli_graphics += {.Temperature}
 			if i + 1 < len(args) { cfg.lighting.temperature, _ = strconv.parse_f32(args[i+1]); i += 1 }
-		case "--height-fog":
+		case "--height-fog": cfg.cli_graphics += {.Height_Fog}
 			if i + 1 < len(args) { cfg.lighting.height_fog, _ = strconv.parse_f32(args[i+1]); i += 1 }
-		case "--bloom":
+		case "--bloom": cfg.cli_graphics += {.Bloom}
 			if i + 1 < len(args) {
 				if args[i+1] == "off" { cfg.lighting.bloom = 0 } else if args[i+1] == "on" { cfg.lighting.bloom = 0.55 } else { cfg.lighting.bloom, _ = strconv.parse_f32(args[i+1]) }
 				i += 1
 			}
 		case "--cascades":
 			if i + 1 < len(args) { cfg.lighting.cascades = args[i+1] != "off"; i += 1 }
-		case "--reflections":
+		case "--reflections": cfg.cli_graphics += {.Reflections}
 			if i + 1 < len(args) {
 				if args[i+1] == "off" { cfg.lighting.reflections = 0 } else if args[i+1] == "on" { cfg.lighting.reflections = 0.7 } else { cfg.lighting.reflections, _ = strconv.parse_f32(args[i+1]) }
 				i += 1
 			}
-		case "--sky-saturation":
+		case "--sky-saturation": cfg.cli_graphics += {.Sky_Saturation}
 			if i + 1 < len(args) { cfg.lighting.sky_saturation, _ = strconv.parse_f32(args[i+1]); i += 1 }
 		case "--blob-shadow":
 			if i + 1 < len(args) { cfg.lighting.blob_shadow = args[i+1] != "off"; i += 1 }
-		case "--shadow-strength":
+		case "--shadow-strength": cfg.cli_graphics += {.Shadow_Strength}
 			if i + 1 < len(args) { cfg.lighting.shadow_strength, _ = strconv.parse_f32(args[i+1]); i += 1 }
-		case "--material-grade":
+		case "--material-grade": cfg.cli_graphics += {.Material_Grade}
 			if i + 1 < len(args) {
 				if args[i+1] == "off" { cfg.lighting.material_grade = 0 } else if args[i+1] == "on" { cfg.lighting.material_grade = 1 } else { cfg.lighting.material_grade, _ = strconv.parse_f32(args[i+1]) }
 				i += 1
@@ -250,7 +276,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 				i += 1
 			}
 		case "--camera":
-			if i + 1 < len(args) { cfg.camera_close = args[i+1] == "close"; i += 1 }
+			if i + 1 < len(args) { cfg.camera_close = args[i+1] != "far" && args[i+1] != "chase"; i += 1 }
 		case "--time":
 			if i + 1 < len(args) { cfg.lighting.preset = args[i+1]; i += 1 }
 		case "--scene":
@@ -260,6 +286,14 @@ parse_args :: proc(args: []string) -> Client_Config {
 				i += 1
 			}
 		}
+	}
+	if cfg.acceptance != "" {
+		// Resident acceptance: deterministic autopilot to the
+		// freeze frame, hot channels live, no frame limit.
+		cfg.autopilot = true
+		cfg.hot_reload = true
+		cfg.show_menu = false
+		cfg.frames_limit = -1
 	}
 	if cfg.bench {
 		cfg.autopilot = true

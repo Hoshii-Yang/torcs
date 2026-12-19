@@ -37,6 +37,24 @@ Lighting :: struct {
 	blob_shadow:  bool, // double-layer contact blob under the car
 	material_grade: f32, // grass/asphalt/guardrail grade (0 = off)
 	weather:      string, // "" | "clear" | "overcast"
+	// 0.2.0 graphics.cfg tuning (defaults = old shader constants):
+	refl_car_weight: f32, // car env reflection weight (1.10)
+	fresnel_mix:     f32, // car fresnel mix (0.44)
+	glass_factor:    f32, // glass reflection factor (0.55)
+	car_saturation:  f32, // car paint saturation scale (1)
+	blob_scale:      f32, // blob quad scale (1)
+	blob_alpha:      f32, // blob strength scale (1)
+	blob_offset:     f32, // blob sun-offset scale (1)
+	blob_softness:   f32, // RR3 soft diffuse blob (1; 0 = old hard)
+	// 0.2.1 RR3 stage B metallic paint:
+	paint_flake:     f32, // metallic flake glint strength (0.35)
+	clearcoat:       f32, // tight clearcoat lobe strength (1)
+	env_sharpness:   f32, // car env mip bias, sharper (0.7)
+	// 0.2.3 multicar fixes:
+	taillight_glow:  f32, // taillight sprite strength (1; 0 = off)
+	blob_margin_x:   f32, // blob quad length / car length (1.35)
+	blob_margin_y:   f32, // blob quad width / car width (1.55)
+	env_tint:        f32, // env reflection albedo tint scale (1)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -63,6 +81,21 @@ lighting_defaults :: proc() -> Lighting {
 		sky_saturation = 2.0,
 		blob_shadow = true,
 		material_grade = 1,
+		refl_car_weight = 1.10,
+		fresnel_mix = 0.44,
+		glass_factor = 0.55,
+		car_saturation = 1,
+		blob_scale = 1,
+		blob_alpha = 1,
+		blob_offset = 1,
+		blob_softness = 1,
+		paint_flake = 0.35,
+		clearcoat = 1,
+		env_sharpness = 0.7,
+		taillight_glow = 1,
+		blob_margin_x = 1.35,
+		blob_margin_y = 1.55,
+		env_tint = 2.5,
 	}
 }
 
@@ -284,6 +317,14 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	if l.enabled && l.blob_shadow {
 		blob_strength = l.weather == "overcast" ? 0.55 : 1
 	}
+	fu.tune = {l.refl_car_weight, l.fresnel_mix, l.glass_factor,
+		l.car_saturation}
+	// RR3 blob linkage: noon sun = deeper/firmer shadow,
+	// low sun (dusk) and overcast = soft diffuse grey.
+	soft_eff := clamp(l.blob_softness * (1.18 - l.sun_dir.z * 0.58), 0, 1)
+	if l.weather == "overcast" { soft_eff = 1 }
+	fu.tune2 = {l.blob_scale, l.blob_alpha, l.blob_offset, soft_eff}
+	fu.tune3 = {l.paint_flake, l.clearcoat, l.env_sharpness, l.env_tint}
 	fu.frontend = {l.enabled ? l.material_grade : 0, 1,
 		l.weather == "overcast" ? 1 : 0, blob_strength}
 	return fu

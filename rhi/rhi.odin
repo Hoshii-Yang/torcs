@@ -83,7 +83,7 @@ Pipeline :: struct {
 	vao: u32,
 }
 
-// Per-frame lighting block, std140 layout (mat4 + vec4s, 320 bytes).
+// Per-frame lighting block, std140 layout (mat4 + vec4s, 368 bytes).
 // sun_dir.xyz points TOWARD the sun; w = shadow sampling enabled.
 // sun_color.rgb is the diffuse light colour, w = shadow strength 0..1.
 // ambient.rgb ambient light, w = fog enabled. fog_params =
@@ -114,6 +114,17 @@ Frame_Uniforms :: struct {
 	// (0 = off), y car-material boost, z overcast weather factor,
 	// w blob-shadow strength.
 	frontend:     [4]f32,
+	// 0.2.0 hot-reloadable graphics tuning (graphics.cfg):
+	// tune = (car env weight, fresnel mix, glass factor,
+	// car saturation scale); tune2 = (blob scale, blob alpha
+	// scale, blob offset scale, unused). Defaults reproduce
+	// the pre-0.2.0 hard-coded shader constants exactly.
+	tune:         [4]f32,
+	tune2:        [4]f32,
+	// 0.2.1 RR3 stage B metallic paint (graphics.cfg):
+	// tune3 = (paint flake strength, clearcoat strength,
+	// env mip sharpness for car paint, unused).
+	tune3:        [4]f32,
 }
 
 Device :: struct {
@@ -131,6 +142,10 @@ Device :: struct {
 	destroy_texture: proc(dev: ^Device, tex: ^Texture),
 	create_program: proc(dev: ^Device, vertex_src, fragment_src: string) -> (Program, bool),
 	create_program_kind: proc(dev: ^Device, kind: Program_Kind) -> (Program, bool),
+	// 0.2.0 shader hot reload (nil when backend lacks the path):
+	// Vulkan from SPIR-V words, D3D11 from HLSL source text.
+	create_program_spirv: proc(dev: ^Device, vs_words, fs_words: []u32) -> (Program, bool),
+	create_program_hlsl: proc(dev: ^Device, kind: Program_Kind, source: string) -> (Program, bool),
 	destroy_program: proc(dev: ^Device, prog: ^Program),
 	begin_frame: proc(dev: ^Device, clear_r, clear_g, clear_b, clear_a: f32),
 	// Record casters into the shadow map (between begin_frame and
@@ -185,6 +200,7 @@ FLAG_ASPHALT :: 64
 FLAG_GUARDRAIL :: 128
 FLAG_GLOW :: 256
 FLAG_CURB :: 512
+FLAG_CAR_GLASS :: 1024 // 0.1.1 translucent glass blend pass
 
 draw_flags :: proc(use_tex, alpha_test, lit: bool) -> f32 {
 	f := 0

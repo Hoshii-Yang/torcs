@@ -22,7 +22,8 @@ Render_Params :: struct {
 	show_menu:      bool,
 	sel_track:      int,
 	sel_car:        int,
-	menu_col:       int,
+	menu:           ^Menu_State,
+	cfg:            ^Client_Config,
 	audio_throttle: f64,
 	screenshot:     string,
 	take_shot:      bool,
@@ -83,10 +84,10 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 
 	if shadows_on {
 		draw_shadow_cascade(rend, sess, light_vp, &sess.shadow_tex,
-			car_pos, model, draw_scene, 58)
+			car_pos, draw_scene, 58)
 		if far_on {
 			draw_shadow_cascade(rend, sess, light_vp_far,
-				&sess.shadow_far_tex, car_pos, model, draw_scene, 240)
+				&sess.shadow_far_tex, car_pos, draw_scene, 240)
 		}
 	}
 	timings.t_shadow1 = perf_now()
@@ -138,10 +139,10 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			dev.draw(dev, &rend.pipe, part.mesh.vbuf, part.mesh.ibuf, part.mesh.index_count, &sess.track_tex[i])
 		}
 	}
-	// Phase 17 double-layer blob contact shadow (1214 stage 2.1),
-	// supplementing CSM: deep inner ellipse under the body + soft
-	// outer ellipse offset away from the sun, so the car reads
-	// planted even where the CSM texel/PCF softens the contact.
+	// Phase 17 double-layer blob contact shadow (1214 stage 2.1).
+	// 0.1.1_74: the car no longer casts into CSM (its true shadow
+	// stretched metres past the body); like GT4 the car shadow is
+	// this dark block tight under the body, all times of day.
 	if lit && lighting.blob_shadow {
 		draw_blob_shadow(rend, sess, lighting, vp, car_pos, f32(rst.yaw))
 	}
@@ -154,8 +155,53 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		rhi.draw_flags(sess.car_tex.id != 0, false, lit) + rhi.FLAG_CAR,
 		0.9) // car paint clearcoat (GT-style env reflection)
 	dev.draw(dev, &rend.pipe, sess.car_mesh.vbuf, sess.car_mesh.ibuf, sess.car_mesh.index_count, &sess.car_tex)
+	if sess.has_wheels {
+		// 0.2.3_81 separate 3D wheels: position/steer/spin from
+		// sim wheel state, unit model scaled to diameter x width.
+		for w, i in rst.wheels {
+			front := i < 2
+			mi := front ? 0 : 1
+			d := f32(w.radius * 2)
+			tw := f32(sess.params.wheels[i].tire_width)
+			scale := mat_identity()
+			scale[0] = d; scale[5] = tw; scale[10] = d
+			spin := mat_identity()
+			cs, sn := math.cos(f32(w.rel_pitch)), math.sin(f32(w.rel_pitch))
+			spin[0] = cs; spin[2] = -sn; spin[8] = sn; spin[10] = cs
+			flip := mat_identity()
+			if i == sim.FRNT_RGT || i == sim.REAR_RGT {
+				flip[0] = -1; flip[5] = -1 // hubcap faces outward
+			}
+			local := mat_translate_rotz(f32(w.rel_pos.x), f32(w.rel_pos.y),
+				f32(w.rel_pos.z), f32(w.rel_yaw))
+			wm := mat_mul(model, mat_mul(local,
+				mat_mul(flip, mat_mul(spin, scale))))
+			wt := &sess.wheel_tex[mi]
+			set_material(dev, rend.prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
+				DEFAULT_MAT_SPEC, 30,
+				rhi.draw_flags(wt.id != 0, false, lit), 0.15)
+			wmvp := mat_mul(vp, wm)
+			dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &wmvp)
+			dev.draw(dev, &rend.pipe, sess.wheel_mesh[mi].vbuf,
+				sess.wheel_mesh[mi].ibuf,
+				sess.wheel_mesh[mi].index_count,
+				wt.id != 0 ? wt : nil)
+		}
+		// restore car mvp for the glass pass below
+		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &mvp)
+	}
 	if lit {
-		draw_taillight_glow(rend, sess, vp, car_pos, f32(rst.yaw))
+		// 0.1.1 glass blend pass: same mesh, shader discards
+		// non-glass; pipe_blob blends without depth write, after
+		// opaque car and before translucent scene batches.
+		set_material(dev, rend.prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
+			DEFAULT_MAT_SPEC, 60,
+			rhi.draw_flags(sess.car_tex.id != 0, false, lit) +
+				rhi.FLAG_CAR + rhi.FLAG_CAR_GLASS,
+			0.9)
+		dev.draw(dev, &rend.pipe_blob, sess.car_mesh.vbuf,
+			sess.car_mesh.ibuf, sess.car_mesh.index_count, &sess.car_tex)
+		draw_taillight_glow(rend, sess, lighting, vp, car_pos, f32(rst.yaw))
 	}
 	if draw_scene {
 		// Translucent scene batches last (glass, water).
@@ -186,7 +232,7 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		rst.trans.gear, cur_lap, rlt.best_lap, rp.paused && !rp.show_menu, rp.win_w, rp.win_h)
 	audio_update(&sess.audio, rst.engine.rads / race.RPM, rp.audio_throttle)
 	if rp.show_menu {
-		draw_menu(dev, &rend.pipe, rend.prog, cat, rp.sel_track, rp.sel_car, rp.menu_col, rhi.backend_name(rend.backend), rp.win_w, rp.win_h)
+		draw_main_menu(dev, &rend.pipe, rend.prog, rp.menu, cat, rp.cfg, rp.win_w, rp.win_h)
 	}
 
 	if rp.take_shot {
@@ -218,11 +264,17 @@ draw_blob_shadow :: proc(rend: ^Renderer, sess: ^Session,
 	horiz := math.sqrt(max(sun.x * sun.x + sun.y * sun.y, 0.0001))
 	// Shadow falls away from the sun; offset grows as sun lowers.
 	away := [2]f32{-sun.x / horiz, -sun.y / horiz}
-	off := clamp(1.15 * horiz / max(sun.z, 0.12), 0.35, 2.4) * 0.28
+	// 0.2.1 RR3 blob: soft diffuse grey shadow under the car,
+	// slight side offset, never stretched; quad has diffusion
+	// room for the wide feathered edge.
+	off := clamp(1.15 * horiz / max(sun.z, 0.12), 0.35, 2.4) * 0.10 *
+		lighting.blob_offset
 	center := [3]f32{car_pos.x + away.x * off, car_pos.y + away.y * off,
 		car_pos.z + 0.04}
-	sx := sess.car_len + 1.8
-	sy := sess.car_wid + 1.3
+	// 0.2.3 proportional margins: +1.6m absolute was +89% of
+	// width but +37% of length (36GP black carpet).
+	sx := sess.car_len * lighting.blob_margin_x * lighting.blob_scale
+	sy := sess.car_wid * lighting.blob_margin_y * lighting.blob_scale
 	m := mat_quad(center, yaw, sx, sy)
 	mvp := mat_mul(vp, m)
 	dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &mvp)
@@ -234,12 +286,17 @@ draw_blob_shadow :: proc(rend: ^Renderer, sess: ^Session,
 	c, s := math.cos(yaw), math.sin(yaw)
 	inner_u := (c * dx + s * dy) / (sx * 0.5)
 	inner_v := (-s * dx + c * dy) / (sy * 0.5)
-	strength: f32 = lighting.weather == "overcast" ? 0.55 : 1
-	// u_mat_amb = (strength, inner_u, inner_v, car_len/quad_len)
+	// Strength follows sun elevation: high sun deepens the
+	// contact shadow, dusk/overcast relax to soft grey (RR3).
+	sun_k := clamp(0.68 + lighting.sun_dir.z * 0.52, 0.68, 1.15)
+	strength: f32 = (lighting.weather == "overcast" ? 0.55 : sun_k) *
+		lighting.blob_alpha
+	// u_mat_amb = (strength, inner_u, inner_v, car_len/quad_len);
+	// u_mat_spec.x = car_wid/quad_wid (inner ellipse both axes).
 	set_material(dev, rend.prog,
 		{strength, inner_u, inner_v},
-		{0.015, 0.02, 0.03}, {0, 0, 0}, sess.car_len / sx,
-		rhi.FLAG_BLOB)
+		{0.015, 0.02, 0.03}, {sess.car_wid / sy, 0, 0},
+		sess.car_len / sx, rhi.FLAG_BLOB)
 	dev.draw(dev, &rend.pipe_blob, rend.quad_mesh.vbuf,
 		rend.quad_mesh.ibuf, rend.quad_mesh.index_count, nil)
 }
@@ -247,7 +304,13 @@ draw_blob_shadow :: proc(rend: ^Renderer, sess: ^Session,
 // Phase 17 taillight glow (1214 stage 3.2): two small additive-feel
 // radial sprites on the rear face instead of a bloom pass.
 draw_taillight_glow :: proc(rend: ^Renderer, sess: ^Session,
-		vp: Mat4, car_pos: [3]f32, yaw: f32) {
+		lighting: ^Lighting, vp: Mat4, car_pos: [3]f32, yaw: f32) {
+	// 0.2.3 gate: vintage classes have no such taillights; the
+	// unconditional sprite grew two red blobs on 36GP cars.
+	if lighting.taillight_glow <= 0 { return }
+	switch sess.car_category {
+	case "36GP", "67GP": return
+	}
 	dev := &rend.dev
 	c, s := math.cos(yaw), math.sin(yaw)
 	for side in ([2]f32{-1, 1}) {
@@ -263,8 +326,10 @@ draw_taillight_glow :: proc(rend: ^Renderer, sess: ^Session,
 		// chase distance; scale x by width, y by height in plane.
 		m := mat_identity()
 		// columns: right = car left axis, up = world z, normal = -fwd
-		m[0] = -s * 0.55; m[1] = c * 0.55; m[2] = 0
-		m[4] = 0; m[5] = 0; m[6] = 0.34
+		gw := sess.car_wid * 0.30 // sprite width follows car width
+		gh := sess.car_hgt * 0.30
+		m[0] = -s * gw; m[1] = c * gw; m[2] = 0
+		m[4] = 0; m[5] = 0; m[6] = gh
 		m[8] = -c; m[9] = -s; m[10] = 0
 		m[12] = center.x; m[13] = center.y; m[14] = center.z
 		mvp := mat_mul(vp, m)
@@ -272,17 +337,19 @@ draw_taillight_glow :: proc(rend: ^Renderer, sess: ^Session,
 		dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw",
 			{center.x, center.y, center.z, yaw})
 		set_material(dev, rend.prog, {0.5, 0, 0},
-			{1, 0.08, 0.05}, {0, 0, 0}, 1, rhi.FLAG_GLOW)
+			{lighting.taillight_glow, 0.08, 0.05}, {0, 0, 0}, 1,
+			rhi.FLAG_GLOW)
 		dev.draw(dev, &rend.pipe_blob, rend.quad_mesh.vbuf,
 			rend.quad_mesh.ibuf, rend.quad_mesh.index_count, nil)
 	}
 }
 
-// One shadow cascade pass: scene casters (alpha-test discard in the
-// depth shader) + car, culled to the cascade radius.
+// One shadow cascade pass: scene casters only (alpha-test discard
+// in the depth shader), culled to the cascade radius. The car does
+// not cast (0.1.1_74): blob shadow under the body instead, GT4-style.
 draw_shadow_cascade :: proc(rend: ^Renderer, sess: ^Session,
 		light_vp: Mat4, tex: ^rhi.Texture, car_pos: [3]f32,
-		model: Mat4, draw_scene: bool, cull_dist: f32) {
+		draw_scene: bool, cull_dist: f32) {
 	dev := &rend.dev
 	vp := light_vp
 	dev.begin_shadow_pass(dev, tex)
@@ -305,14 +372,6 @@ draw_shadow_cascade :: proc(rend: ^Renderer, sess: ^Session,
 			sess.stat_shadow_draws += 1
 		}
 	}
-	car_light_mvp := mat_mul(light_vp, model)
-	dev.set_uniform_mat4(dev, rend.shadow_prog, "u_mvp", &car_light_mvp)
-	set_material(dev, rend.shadow_prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
-		DEFAULT_MAT_SPEC, 60,
-		rhi.draw_flags(sess.car_tex.id != 0, false, false))
-	dev.draw(dev, &rend.pipe_shadow, sess.car_mesh.vbuf, sess.car_mesh.ibuf,
-		sess.car_mesh.index_count, &sess.car_tex)
-	sess.stat_shadow_draws += 1
 }
 
 // Screenshot via the RHI capture contract (RGBA8, row 0 = top), written

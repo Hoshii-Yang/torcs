@@ -23,3 +23,8 @@
 | [SCENE_REPORT.md](SCENE_REPORT.md) | 场景报告 — 赛道 ACC 场景加载（2026-12-19，Phase 7） |
 | [TELEMETRY_PLAN.md](TELEMETRY_PLAN.md) | Phase 10 计划：与原版 Speed Dreams 遥测对账 |
 | [TELEMETRY_REPORT.md](TELEMETRY_REPORT.md) | Phase 10 报告：与原版 Speed Dreams 遥测对账 |
+| [HOTRELOAD_REPORT.md](HOTRELOAD_REPORT.md) | 0.2.0 热重载报告：graphics.cfg 参数外置 + shader 热重载三后端 |
+| [PAINT_RR3_REPORT.md](PAINT_RR3_REPORT.md) | 0.2.1 RR3 阶段B车漆金属感 + Blob 柔影（太阳仰角联动） |
+| [ACCEPTANCE_REPORT.md](ACCEPTANCE_REPORT.md) | 0.2.2 常驻验收进程：定格+指令文件批量截图+崩溃恢复 |
+| [开发准则.md](开发准则.md) | 开发准则（版本/方案先行/前端速度第一·后端扎实第一） |
+- [MENU_REPORT.md](MENU_REPORT.md) — alpha 主菜单（1.0.0_81）

@@ -36,7 +36,6 @@ Scene_Batch :: struct {
 	blend:       bool, // material trans > 0
 	// ACC material lighting coefficients (Phase 9): batches are keyed
 	// by material too, so these are uniform per batch.
-	mat_rgb:     [3]f32,
 	mat_amb:     [3]f32,
 	mat_emis:    [3]f32,
 	mat_spec:    [3]f32,
@@ -223,7 +222,6 @@ scene_batch :: proc(scene: ^Scene, index: ^map[string]int, texture: string,
 		texture = strings.clone(texture, allocator),
 		double_side = double_side,
 		blend = blend,
-		mat_rgb = mat.rgb,
 		mat_amb = mat.amb,
 		mat_emis = mat.emis,
 		mat_spec = mat.spec,

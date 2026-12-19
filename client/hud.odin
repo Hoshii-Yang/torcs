@@ -1,9 +1,7 @@
 package main
 
 import "core:fmt"
-import "../content"
 import "../rhi"
-import "core:strings"
 
 // Minimal stroke font (segments on a 3x5 grid) for HUD digits/letters.
 Glyph :: struct { segs: [8][4]f32, n: int }
@@ -108,10 +106,11 @@ hud_text :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32, text: string, 
 
 draw_hud :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program, speed_kmh, rpm: f64, gear: int, lap, best: f64, paused: bool, win_w, win_h: int) {
 	hud_set_viewport(win_w, win_h)
-	verts: [dynamic]Vertex
-	indices: [dynamic]u32
-	defer delete(verts)
-	defer delete(indices)
+	// P2-1: capacity-retained buffers, no per-frame heap churn.
+	@(static) verts: [dynamic]Vertex
+	@(static) indices: [dynamic]u32
+	clear(&verts)
+	clear(&indices)
 	white := [3]f32{1, 1, 1}
 	yellow := [3]f32{1, 0.85, 0.2}
 	hud_text(&verts, &indices, fmt.tprintf("%3.0f KM/H", speed_kmh), 0.28, -0.72, 0.09, white)
@@ -144,94 +143,3 @@ draw_hud :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program, speed
 }
 
 MENU_ROWS :: 14
-
-// Two-column content menu: tracks | cars, grouped by category (catalog
-// order), scrolling window follows the selection.
-draw_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
-	cat: ^content.Catalog, sel_track, sel_car, col: int, backend_name: string,
-	win_w, win_h: int) {
-	hud_set_viewport(win_w, win_h)
-	verts: [dynamic]Vertex
-	indices: [dynamic]u32
-	defer delete(verts)
-	defer delete(indices)
-	white := [3]f32{1, 1, 1}
-	yellow := [3]f32{1, 0.85, 0.2}
-	grey := [3]f32{0.75, 0.8, 0.85}
-	// dim backdrop panel
-	base := u32(len(verts))
-	append(&verts,
-		Vertex{{-1, -1, 0}, {0.05, 0.07, 0.12}, {0, 0}, {}},
-		Vertex{{1, -1, 0}, {0.05, 0.07, 0.12}, {0, 0}, {}},
-		Vertex{{1, 1, 0}, {0.05, 0.07, 0.12}, {0, 0}, {}},
-		Vertex{{-1, 1, 0}, {0.05, 0.07, 0.12}, {0, 0}, {}})
-	append(&indices, base, base+1, base+2, base, base+2, base+3)
-
-	hud_text(&verts, &indices, "TORCS-ODIN", -0.30, 0.97, 0.11, yellow)
-	hud_text(&verts, &indices, fmt.tprintf("TRACKS %d", len(cat.tracks)), -0.97, 0.82, 0.055, col == 0 ? yellow : grey)
-	hud_text(&verts, &indices, fmt.tprintf("CARS %d", len(cat.cars)), 0.03, 0.82, 0.055, col == 1 ? yellow : grey)
-
-	draw_column :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32,
-		labels: []string, sel: int, x: f32, active: bool) {
-		white := [3]f32{1, 1, 1}
-		yellow := [3]f32{1, 0.85, 0.2}
-		grey := [3]f32{0.75, 0.8, 0.85}
-		start := clamp(sel - MENU_ROWS / 2, 0, max(len(labels) - MENU_ROWS, 0))
-		for row in 0 ..< MENU_ROWS {
-			idx := start + row
-			if idx >= len(labels) { break }
-			y := 0.72 - f32(row) * 0.085
-			is_sel := idx == sel
-			color := is_sel ? yellow : (active ? white : grey)
-			prefix := is_sel ? "> " : "  "
-			text := labels[idx]
-			if len(text) > 21 { text = text[:21] }
-			hud_text(verts, indices, strings.concatenate({prefix, text}, context.temp_allocator),
-				x, y, 0.052, color)
-		}
-		if start > 0 {
-			hud_text(verts, indices, "...", x, 0.72 + 0.055, 0.04, grey)
-		}
-		if start + MENU_ROWS < len(labels) {
-			hud_text(verts, indices, "...", x, 0.72 - f32(MENU_ROWS) * 0.085, 0.04, grey)
-		}
-	}
-
-	track_labels := make([]string, len(cat.tracks), context.temp_allocator)
-	for t, i in cat.tracks {
-		track_labels[i] = strings.concatenate({t.category, " ", t.name}, context.temp_allocator)
-	}
-	car_labels := make([]string, len(cat.cars), context.temp_allocator)
-	for c, i in cat.cars {
-		car_labels[i] = strings.concatenate({c.category, " ", c.name}, context.temp_allocator)
-	}
-	draw_column(&verts, &indices, track_labels, sel_track, -0.97, col == 0)
-	draw_column(&verts, &indices, car_labels, sel_car, 0.03, col == 1)
-
-	sel_t := cat.tracks[sel_track]
-	sel_c := cat.cars[sel_car]
-	// 45 chars at scale 0.055 from x=-0.97 stays inside NDC at 16:9;
-	// long track+car names are truncated instead of overflowing.
-	sel_line := fmt.tprintf("%s + %s", sel_t.name, sel_c.name)
-	if len(sel_line) > 45 { sel_line = sel_line[:45] }
-	hud_text(&verts, &indices, sel_line, -0.97, -0.56, 0.055, yellow)
-	hud_text(&verts, &indices, "TAB COLUMN  UP/DN SELECT  PGUP/PGDN PAGE", -0.97, -0.68, 0.045, white)
-	hud_text(&verts, &indices, "ENTER START  WASD DRIVE  QE GEAR  M MENU", -0.97, -0.79, 0.045, white)
-	hud_text(&verts, &indices,
-		fmt.tprintf("R RESET  P PAUSE  B BACKEND (%s)  ESC QUIT", backend_name),
-		-0.97, -0.90, 0.045, white)
-
-	mesh := upload_mesh(dev, verts[:], indices[:])
-	defer {
-		dev.destroy_buffer(dev, &mesh.vbuf)
-		dev.destroy_buffer(dev, &mesh.ibuf)
-	}
-	ident := mat_identity()
-	dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags", {0, 0, 0, rhi.draw_flags(false, false, false)})
-	dev.set_uniform_vec4(dev, prog, "u_model_pos_yaw", {})
-	dev.set_uniform_mat4(dev, prog, "u_mvp", &ident)
-	pipe2 := pipe^
-	pipe2.depth_test = false
-	pipe2.vao = 0
-	dev.draw(dev, &pipe2, mesh.vbuf, mesh.ibuf, mesh.index_count, nil)
-}

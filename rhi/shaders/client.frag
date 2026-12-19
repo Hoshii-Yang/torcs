@@ -22,6 +22,9 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 u_cascade;
 	vec4 u_env_params;
 	vec4 u_frontend;
+	vec4 u_tune;
+	vec4 u_tune2;
+	vec4 u_tune3;
 } frame;
 layout(set = 1, binding = 1) uniform sampler2D u_shadow;
 layout(set = 1, binding = 2) uniform sampler2D u_shadow_far;
@@ -86,6 +89,11 @@ float hash12(vec2 p) {
 	p3 += dot(p3, p3.yzx + 33.33);
 	return fract((p3.x + p3.y) * p3.z);
 }
+float hash13(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.zyx + 31.32);
+	return fract((p.x + p.y) * p.z);
+}
 float vnoise(vec2 p) {
 	vec2 i = floor(p), f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
@@ -105,11 +113,15 @@ void main() {
 	bool lit_mode = (flags & 4) != 0;
 	if ((flags & 8) != 0) {
 		vec2 p = v_uv;
-		float outer = 1.0 - smoothstep(0.45, 1.0, length(p));
+		float soft = clamp(frame.u_tune2.w, 0.0, 1.0);
+		float outer = 1.0 - smoothstep(mix(0.50, 0.28, soft),
+			mix(0.88, 1.02, soft), length(p));
 		vec2 ip = (p - vec2(push.u_mat_amb.y, push.u_mat_amb.z)) /
-			vec2(max(push.u_mat_amb.w, 0.2) * 1.10, 0.90);
-		float inner = 1.0 - smoothstep(0.40, 1.0, length(ip));
-		float a = clamp(outer * 0.45 + inner * 0.92, 0.0, 0.96) *
+			vec2(max(push.u_mat_amb.w, 0.2), max(push.u_mat_spec.x, 0.2)) * 0.72;
+		float inner = 1.0 - smoothstep(mix(0.55, 0.32, soft),
+			mix(1.05, 1.22, soft), length(ip));
+		float a = clamp(outer * mix(0.22, 0.44, soft) +
+			inner * mix(0.92, 0.68, soft), 0.0, 0.96) *
 			push.u_mat_amb.x;
 		frag = vec4(push.u_mat_emis_flags.rgb, a);
 		return;
@@ -130,12 +142,25 @@ void main() {
 	float grade_amt = clamp(frame.u_frontend.x, 0.0, 1.0);
 	bool is_car = (flags & 16) != 0;
 	float albedo_lum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-	float albedo_sat = max(albedo.r, max(albedo.g, albedo.b)) -
-		min(albedo.r, min(albedo.g, albedo.b));
-	float glass = (is_car && albedo.b > albedo.g && albedo.g > albedo.r &&
-		albedo_lum < 0.42) ? 1.0 : 0.0;
-	float taillight = (is_car && albedo.r > 0.32 && albedo.g < 0.20 &&
-		albedo.b < 0.28) ? 1.0 : 0.0;
+	// 0.2.3 glass texel is green-cyan: g >= b. Blue paint has
+	// b >> g and must stay opaque (Boxer was 78% "glass").
+	float glass = (is_car && albedo.g > albedo.r + 0.10 &&
+		albedo.b > albedo.r + 0.05 && albedo.g >= albedo.b - 0.03 &&
+		albedo_lum < 0.85) ? 1.0 : 0.0;
+	float taillight = (is_car && albedo.r > 0.45 && albedo.g < 0.12 &&
+		albedo.b < 0.18) ? 1.0 : 0.0;
+	// 0.1.1 shallow-black translucent glass, two passes: opaque
+	// pass discards glass (interior shows), FLAG_CAR_GLASS blend
+	// pass discards everything else and outputs alpha 0.60.
+	bool glass_pass = (flags & 1024) != 0;
+	if (is_car && lit_mode) {
+		if (glass_pass && glass < 0.5) discard;
+		if (!glass_pass && glass > 0.5) discard;
+		if (glass_pass) {
+			albedo = mix(albedo, vec3(0.100, 0.120, 0.140), 0.75);
+			a = 0.60;
+		}
+	}
 	if (lit_mode && grade_amt > 0.0) {
 		if ((flags & 32) != 0) {
 			vec3 olive = vec3(albedo.r * 0.50, albedo.g * 0.62,
@@ -157,8 +182,13 @@ void main() {
 		if ((flags & 512) != 0) { // curb red/white vivid (upstream)
 			albedo = saturate3(albedo * 1.10, 1.0 + 0.38 * grade_amt);
 		}
-		if (is_car && albedo_sat > 0.10 && glass < 0.5) {
-			albedo = saturate3(albedo * 1.14, 1.0 + 0.28 * grade_amt);
+		// 0.1.1_74: paint one step less vivid than the track
+		// grade (still too garish at parity), brightness down a
+		// touch; glass keeps its colour. (No taillight exclusion:
+		// pink/red paint texels match the taillight heuristic.)
+		if (is_car && glass < 0.5) {
+			albedo = saturate3(albedo * 0.86,
+				1.0 - 0.55 * grade_amt * frame.u_tune.w);
 		}
 	}
 	vec3 c;
@@ -189,8 +219,26 @@ void main() {
 		float ndh = max(dot(n, h), 0.0);
 		float spec = pow(ndh, max(push.u_mat_amb.w, 1.0));
 		if (is_car) {
-			spec += 0.38 * pow(ndh, max(push.u_mat_amb.w * 0.16, 2.0));
-			spec *= 1.0 + glass * 1.6;
+			// 0.2.1 RR3 metallic paint: broad lobe narrowed,
+			// tight clearcoat band (u_tune3.y) flows along the
+			// bodywork; metallic flakes (u_tune3.x) glint in
+			// car-local cells so they stick to the paint.
+			spec += 0.26 * pow(ndh, max(push.u_mat_amb.w * 0.16, 2.0));
+			spec += frame.u_tune3.y * 0.55 *
+				pow(ndh, max(push.u_mat_amb.w * 2.2, 8.0));
+			if (glass < 0.5 && frame.u_tune3.x > 0.0) {
+				vec3 lp = v_world_pos - push.u_model_pos_yaw.xyz;
+				float cy = cos(push.u_model_pos_yaw.w);
+				float sy = sin(push.u_model_pos_yaw.w);
+				vec3 local = vec3(cy * lp.x + sy * lp.y,
+					-sy * lp.x + cy * lp.y, lp.z);
+				float flake = hash13(floor(local * 90.0));
+				float glint = smoothstep(0.90, 0.99, flake) *
+					pow(ndh, 24.0);
+				spec += frame.u_tune3.x * glint * 1.6;
+				c *= 1.0 + frame.u_tune3.x * (flake - 0.5) * 0.10;
+			}
+			spec *= glass_pass ? 0.45 : 1.0 + glass * 1.6;
 		}
 		if ((flags & 128) != 0) {
 			float fres_g = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0);
@@ -202,7 +250,7 @@ void main() {
 				sin(push.u_model_pos_yaw.w));
 			float rear = smoothstep(0.15, 0.7,
 				-dot(normalize(n.xy + vec2(1e-5)), fwd));
-			c += vec3(1.0, 0.05, 0.03) * (taillight * rear * 1.35);
+			c += vec3(1.0, 0.05, 0.03) * (taillight * rear * 0.9);
 		}
 
 		// Phase 15 GT-style baked reflections: static equirect env
@@ -210,19 +258,27 @@ void main() {
 		// roughness picks the mip level, Fresnel boosts grazing
 		// angles. u_mat_spec.w = material reflectivity (car paint
 		// high, asphalt low). Added before fog/tonemap.
-		float refl = max(push.u_mat_spec.w, glass * 0.95);
+		float refl = glass_pass ? frame.u_tune.z * 0.55 :
+			max(push.u_mat_spec.w, glass * 0.95);
 		if (frame.u_env_params.x > 0.0 && refl > 0.0) {
 			vec3 rdir = reflect(-view_dir, n);
 			vec2 euv = vec2(atan(rdir.y, rdir.x) * 0.15915494 + 0.5,
 				acos(clamp(rdir.z, -1.0, 1.0)) * 0.31830989);
 			float rough = clamp(1.0 - log2(max(push.u_mat_amb.w, 1.0)) / 7.0,
 				0.05, 1.0);
-			vec3 env = textureLod(u_env, euv,
-				rough * frame.u_env_params.y).rgb;
+			// 0.2.1: car paint samples one mip sharper
+			// (u_tune3.z), RR3-crisp env reflection; strength
+			// itself unchanged (0.1.2_76 grade).
+			float lod = rough * frame.u_env_params.y -
+				(is_car ? frame.u_tune3.z : 0.0);
+			vec3 env = textureLod(u_env, euv, max(lod, 0.0)).rgb;
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
-			float f = mix(fres, 1.0, refl * 0.38);
-			vec3 tint = mix(vec3(1.0), albedo * 1.6, refl * 0.35);
+			float f = mix(fres, 1.0, refl * (is_car ? frame.u_tune.y : 0.38));
+			vec3 tint = mix(vec3(1.0), albedo * 1.6,
+				clamp(refl * (is_car ? 0.20 * frame.u_tune3.w : 0.35),
+					0.0, 1.0));
 			c += env * tint * (frame.u_env_params.x * refl * f *
+				(is_car ? frame.u_tune.x : 1.0) *
 				mix(0.32, 1.0, vis));
 		}
 		if (frame.u_ambient.w > 0.5) {

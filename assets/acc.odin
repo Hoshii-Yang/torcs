@@ -37,6 +37,8 @@ parse_acc :: proc(text: string, allocator := context.allocator) -> (mesh: Acc_Me
 
 	verts: [dynamic][6]f32
 	defer delete(verts)
+	refs: [dynamic]Acc_Vertex // reused per SURF (clear, not realloc)
+	defer delete(refs)
 	i := 1
 	for i < len(lines) {
 		line := strings.trim_space(lines[i])
@@ -73,8 +75,7 @@ parse_acc :: proc(text: string, allocator := context.allocator) -> (mesh: Acc_Me
 			flags_str := strings.trim_space(line[len("SURF "):])
 			flags, _ := strconv.parse_int(flags_str, 0)
 			// next lines: mat N / refs N / ref lines
-			refs: [dynamic]Acc_Vertex
-			defer delete(refs)
+			clear(&refs)
 			for i < len(lines) {
 				l2 := strings.trim_space(lines[i]); i += 1
 				if strings.has_prefix(l2, "refs ") {

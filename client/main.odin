@@ -14,6 +14,9 @@
 //               [--backend-test]  scripted switch+resize+fullscreen check
 //               [--bench]  autopilot benchmark: per-phase frame stats
 //               [--physics-thread on|off]  500Hz physics thread (default on)
+//               [--hot-reload|--dev]  hot reload game.so + graphics.cfg
+//                               + shaders (default off)
+//               [--graphics-cfg path]  tuning cfg (default graphics.cfg)
 //               [--hot-reload]  load driving logic from build/game.so and
 //                               reload it on change (default off)
 //               [--game-lib path]  game library path (default build/game.so)
@@ -24,6 +27,7 @@ import "core:c"
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:strings"
 import sdl "vendor:sdl3"
 import "../content"
 import "../race"
@@ -204,24 +208,61 @@ main :: proc() {
 	free_all(context.temp_allocator)
 
 	perf.load_ms = sdl.GetTicks() - load_t0
+	gw: Graphics_Watcher
+	sw: Shader_Watcher
+	if cfg.hot_reload {
+		graphics_watcher_init(&gw, cfg.graphics_cfg, &cfg.lighting, cfg.cli_graphics)
+		shader_watcher_init(&sw, backend)
+	}
+	defer graphics_watcher_shutdown(&gw)
 	hr: Hot_Reload
 	if cfg.hot_reload {
 		if !hotreload_init(&hr, cfg.game_lib_path) { os.exit(1) }
 	}
 	defer hotreload_shutdown(&hr)
+	accept: Acceptance
+	if cfg.acceptance != "" { acceptance_init(&accept, cfg.acceptance) }
+	defer acceptance_shutdown(&accept)
+	accept_busy := false // a batch is being served (for .done)
 	pt: Phys_Thread
 	if cfg.physics_thread { phys_thread_start(&pt, &sess) }
 	defer phys_thread_stop(&pt)
 	show_menu := cfg.show_menu
 	use_scene := cfg.use_scene
 	paused := show_menu
-	menu_col := 0 // 0 = tracks, 1 = cars
+	menu: Menu_State
+	menu_init(&menu, cat, sel_track, sel_car)
+	switch cfg.menu_page {
+	case "tracks": menu.page = .Tracks
+	case "cars": menu.page = .Cars
+	case "settings": menu.page = .Settings
+	}
+	script_keys: [dynamic]sdl.Keycode
+	defer delete(script_keys)
+	if cfg.menu_script != "" {
+		for tok in strings_split(cfg.menu_script) {
+			switch tok {
+			case "up": append(&script_keys, sdl.K_UP)
+			case "down": append(&script_keys, sdl.K_DOWN)
+			case "left": append(&script_keys, sdl.K_LEFT)
+			case "right": append(&script_keys, sdl.K_RIGHT)
+			case "enter": append(&script_keys, sdl.K_RETURN)
+			case "esc": append(&script_keys, sdl.K_ESCAPE)
+			case "tab": append(&script_keys, sdl.K_TAB)
+			case "pgdn": append(&script_keys, sdl.K_PAGEDOWN)
+			case "pgup": append(&script_keys, sdl.K_PAGEUP)
+			}
+		}
+	}
+	pad_prev: [8]bool
+	pad_cooldown := 0
 	frame_ms_total := 0.0
 	accum := 0.0
 	last_ticks := sdl.GetTicks()
 	frame := 0
 	running := true
 	for running {
+		menu_action := Menu_Action.None
 		ev: sdl.Event
 		for sdl.PollEvent(&ev) {
 			if ev.type == .QUIT { running = false }
@@ -233,40 +274,18 @@ main :: proc() {
 				continue
 			}
 			if show_menu {
-				switch key {
-				case sdl.K_ESCAPE: running = false
-				case sdl.K_TAB, sdl.K_LEFT, sdl.K_RIGHT: menu_col = 1 - menu_col
-				case sdl.K_DOWN: menu_move(&sel_track, &sel_car, menu_col, 1, cat)
-				case sdl.K_UP: menu_move(&sel_track, &sel_car, menu_col, -1, cat)
-				case sdl.K_PAGEDOWN: menu_move(&sel_track, &sel_car, menu_col, MENU_ROWS, cat)
-				case sdl.K_PAGEUP: menu_move(&sel_track, &sel_car, menu_col, -MENU_ROWS, cat)
-				case sdl.K_HOME: menu_move(&sel_track, &sel_car, menu_col, -100000, cat)
-				case sdl.K_END: menu_move(&sel_track, &sel_car, menu_col, 100000, cat)
-				case sdl.K_B:
+				if key == sdl.K_B && menu.page == .Home {
 					target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
-					phys_thread_stop(&pt)
-					sw_ok := switch_backend(&rend, &sess, cat, loaded_track, loaded_car, target, windowed_w, windowed_h, fullscreen, &cfg.lighting)
-					if cfg.physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
-					if !sw_ok { running = false }
-				case sdl.K_RETURN, sdl.K_KP_ENTER:
-					phys_thread_stop(&pt)
-					if session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car], &cfg.lighting) {
-						loaded_track, loaded_car = sel_track, sel_car
-						if cfg.physics_thread { phys_thread_start(&pt, &sess) }
-						show_menu = false
-						paused = false
-						accum = 0
-					} else if session_load(&rend.dev, &sess, &cat.tracks[loaded_track], &cat.cars[loaded_car], &cfg.lighting) {
-						if cfg.physics_thread { phys_thread_start(&pt, &sess) }
-					} else {
-						running = false
-					}
+					cfg.backend = target
+					menu_action = .Settings_Renderer
+				} else {
+					menu_action = menu_handle_key(&menu, cat, &cfg, key)
 				}
 			} else {
 				switch key {
-				case sdl.K_ESCAPE: running = false
+				case sdl.K_ESCAPE: show_menu = true; paused = true; menu.page = .Home; menu.dirty = true
 				case sdl.K_P: paused = !paused
-				case sdl.K_M: show_menu = true; paused = true
+				case sdl.K_M: show_menu = true; paused = true; menu.page = .Home; menu.dirty = true
 				case sdl.K_T: use_scene = !use_scene
 				case sdl.K_L: cfg.lighting.enabled = !cfg.lighting.enabled
 				case sdl.K_B:
@@ -284,6 +303,93 @@ main :: proc() {
 				}
 			}
 		}
+
+		// Scripted menu keys (headless flow verification): one key
+		// every 5 frames starting at frame 5.
+		if show_menu && len(script_keys) > 0 && frame >= 5 && (frame - 5) % 5 == 0 {
+			idx := (frame - 5) / 5
+			if idx < len(script_keys) {
+				menu_action = menu_handle_key(&menu, cat, &cfg, script_keys[idx])
+				fmt.printf("[menu] script key %d -> action %v page %v\n", idx, menu_action, menu.page)
+			}
+		}
+		// Gamepad menu navigation: dpad/A/B edge-triggered, left
+		// stick Y with cooldown.
+		if show_menu && gamepad != nil {
+			buttons := [?]sdl.GamepadButton{.DPAD_UP, .DPAD_DOWN, .DPAD_LEFT, .DPAD_RIGHT, .SOUTH, .EAST}
+			keys := [?]sdl.Keycode{sdl.K_UP, sdl.K_DOWN, sdl.K_LEFT, sdl.K_RIGHT, sdl.K_RETURN, sdl.K_ESCAPE}
+			for b, i in buttons {
+				down := sdl.GetGamepadButton(gamepad, b)
+				if down && !pad_prev[i] {
+					menu_action = menu_handle_key(&menu, cat, &cfg, keys[i])
+				}
+				pad_prev[i] = down
+			}
+			if pad_cooldown > 0 { pad_cooldown -= 1 } else {
+				ay := f64(sdl.GetGamepadAxis(gamepad, .LEFTY)) / 32768
+				if ay > 0.6 {
+					menu_action = menu_handle_key(&menu, cat, &cfg, sdl.K_DOWN)
+					pad_cooldown = 12
+				} else if ay < -0.6 {
+					menu_action = menu_handle_key(&menu, cat, &cfg, sdl.K_UP)
+					pad_cooldown = 12
+				}
+			}
+		}
+		sel_track, sel_car = menu.sel_track, menu.sel_car
+		switch menu_action {
+		case .None:
+		case .Quit:
+			running = false
+		case .Start:
+			phys_thread_stop(&pt)
+			if session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car], &cfg.lighting) {
+				loaded_track, loaded_car = sel_track, sel_car
+				cfg.track_key = cat.tracks[sel_track].id
+				cfg.car_key = cat.cars[sel_car].id
+				settings_save(&cfg)
+				if cfg.physics_thread { phys_thread_start(&pt, &sess) }
+				show_menu = false
+				paused = false
+				accum = 0
+				fmt.printf("[menu] start %s + %s\n", cfg.track_key, cfg.car_key)
+			} else if session_load(&rend.dev, &sess, &cat.tracks[loaded_track], &cat.cars[loaded_car], &cfg.lighting) {
+				if cfg.physics_thread { phys_thread_start(&pt, &sess) }
+			} else {
+				running = false
+			}
+		case .Settings_Light:
+			lighting_apply_track(&cfg.lighting, sess.tr)
+			session_rebake_env(&rend.dev, &sess, &cfg.lighting)
+			menu.dirty = true
+		case .Settings_Reload:
+			phys_thread_stop(&pt)
+			if session_load(&rend.dev, &sess, &cat.tracks[loaded_track], &cat.cars[loaded_car], &cfg.lighting) {
+				if cfg.physics_thread { phys_thread_start(&pt, &sess) }
+			} else {
+				running = false
+			}
+			menu.dirty = true
+		case .Settings_Renderer:
+			phys_thread_stop(&pt)
+			menu.mesh_ok = false // old device buffers die with it
+			sw_ok := switch_backend(&rend, &sess, cat, loaded_track, loaded_car,
+				cfg.backend, windowed_w, windowed_h, fullscreen, &cfg.lighting, true)
+			cfg.backend = rend.backend
+			if cfg.physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
+			if !sw_ok { running = false }
+			menu.dirty = true
+		case .Settings_Window:
+			if cfg.fullscreen != fullscreen {
+				fullscreen = toggle_fullscreen(rend.window, fullscreen, &windowed_w, &windowed_h)
+			}
+			if !fullscreen {
+				sdl.SetWindowSize(rend.window, i32(cfg.win_w), i32(cfg.win_h))
+				windowed_w, windowed_h = cfg.win_w, cfg.win_h
+			}
+			menu.dirty = true
+		}
+		if !running { break }
 		if cfg.backend_test {
 			run_backend_test_step(frame, &rend, &sess, &pt, cat, loaded_track, loaded_car,
 				cfg.physics_thread, &windowed_w, &windowed_h, &fullscreen, &cfg.lighting, &running)
@@ -299,6 +405,30 @@ main :: proc() {
 			}
 			if sdl.GetWindowSizeInPixels(rend.window, &pw, &ph) && pw > 0 && ph > 0 {
 				win_w, win_h = int(pw), int(ph)
+			}
+		}
+		graphics_watcher_poll(&gw, &cfg.lighting, cfg.cli_graphics)
+		shader_watcher_poll(&sw, &rend)
+		accept_shot := ""
+		if accept.enabled {
+			if !accept.frozen && frame >= cfg.accept_freeze {
+				paused = true
+				acceptance_mark_frozen(&accept, frame)
+			}
+			shot, quit := acceptance_serve(&accept, &rend.dev, &sess, &cfg, &gw)
+			if quit { running = false; break }
+			accept_shot = shot
+			if accept_shot != "" { accept_busy = true }
+			if accept_busy && len(accept.queue) == 0 && accept_shot == "" {
+				acceptance_publish_done(&accept)
+				accept_busy = false
+			}
+			if accept.frozen && accept_shot == "" && len(accept.queue) == 0 {
+				// Idle: pause rendering, just listen (50ms poll).
+				sdl.Delay(50)
+				last_ticks = sdl.GetTicks()
+				free_all(context.temp_allocator)
+				continue
 			}
 		}
 		hotreload_poll(&hr)
@@ -378,14 +508,16 @@ main :: proc() {
 			camera_close   = cfg.camera_close,
 			use_scene      = use_scene,
 			scene_both     = cfg.scene_both,
-			paused         = paused,
+			paused         = paused && !accept.enabled,
 			show_menu      = show_menu,
 			sel_track      = sel_track,
 			sel_car        = sel_car,
-			menu_col       = menu_col,
+			menu           = &menu,
+			cfg            = &cfg,
 			audio_throttle = audio_throttle,
-			screenshot     = cfg.screenshot,
-			take_shot      = cfg.screenshot != "" && frame == cfg.frames_limit - 1,
+			screenshot     = accept_shot != "" ? accept_shot : cfg.screenshot,
+			take_shot      = accept_shot != "" ||
+				(cfg.screenshot != "" && frame == cfg.frames_limit - 1),
 		}
 		render_frame(&rend, &sess, cat, &cfg.lighting, &rst, &rlt, rlast_s, rp, &timings)
 		perf_record_frame(&perf, frame, timings, &sess)
@@ -401,6 +533,7 @@ main :: proc() {
 		frame > 0 ? frame_ms_total / f64(frame) : 0,
 		sess.stat_draws, sess.stat_shadow_draws, sess.stat_tris, sess.scene_tris)
 	phys_thread_stop(&pt)
+	menu_destroy(&rend.dev, &menu)
 	session_destroy(&rend.dev, &sess)
 	destroy_renderer(&rend)
 }
@@ -426,4 +559,8 @@ menu_move :: proc(sel_track, sel_car: ^int, col, delta: int, cat: ^content.Catal
 	} else {
 		sel_car^ = clamp(sel_car^ + delta, 0, len(cat.cars) - 1)
 	}
+}
+
+strings_split :: proc(text: string) -> []string {
+	return strings.split(text, ",", context.temp_allocator)
 }

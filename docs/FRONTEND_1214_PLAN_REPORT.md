@@ -73,3 +73,53 @@ GL GLSL / Vulkan SPIR-V（`tools/spirv/gen_spirv.py` 重新生成）/ D3D11 HLSL
 - `--render-scale` 未做（理由见上）。
 - 左侧山坡草地贴图未被分类为 grass（纹理名不含 grass），仍偏黄绿，与右侧橄榄草地有色差；后续可扩分类或按区域处理。
 - 真机（GTX 950M）GL 4.6/D3D11/手柄/声音仍待用户下载验收；影深/蓝度默认档待用户观感确认后再定。
+
+---
+
+## 0.1.1 画面调整（pre-alpha，2026-12-19，方案 GRAPHICS_ADJUST_PLAN.md 星审阅通过）
+
+状态：**未提交**（新规：提交/push 等星说提交再提交；改动留在工作区）。
+
+四项调整：
+1. 近景尾追（后 6.2m/高 2.3m，frontend-close 构图）设为默认；`--camera far|chase` 恢复 8.5m 档，`--camera close` 仍可用。
+2. 车漆删除单独提饱和（原 `saturate3(albedo*1.14, 1+0.28*grade)` 三后端各一处），与赛道同材质分级；清漆双 lobe 与 env 反射保留。采样漆面 (220,54,127)→(213,67,125)，饱和范围 166→146（纹理本身粉红，剩余为全局分级，与赛道一致）。
+3. 车窗浅黑半透明双 pass：不透明 pass discard 玻璃像素透出内饰，`FLAG_CAR_GLASS`(1024) blend pass（pipe_blob 无深度写）只画玻璃，alpha 0.60、albedo 向浅黑 (0.10,0.12,0.14) 混 0.75、env 反射×0.50、高光×0.45。玻璃检测修正：纹理本色绿>蓝（关反射采样 (14,88,69)），原 b>g 条件永不成立，改 g>r+0.10 且 b>r+0.05。采样玻璃 (19,134,143) 亮青不透明 → (28,15,19) 浅黑透内饰（座椅可见，见 adjust-closeup.jpg）。
+4. 阴影贴车底不拉长：Blob quad 车长+1.8/车宽+1.3 → +0.7/+0.6，太阳偏移系数 0.28→0.10，外层 alpha 0.45→0.30 且 falloff 收紧 (0.55,0.95)，中心深影 alpha 0.92 与 CSM strength 0.97 保持。采样车左影 (33,33,33)→(44,44,44)（范围收缩、边缘外采样变亮），受光沥青 (81,81,81) 不变，影/受光比 0.54 仍深。
+
+截图（Jarama/cavallo autopilot 300 帧，默认近景尾追）：`adjust-default.jpg` 晴空、`adjust-overcast.jpg` 阴天、`adjust-closeup.jpg` 车身/车窗/车影近景裁切。天空 (112,155,200)、草地 (54,60,14) 与改前一致，未误伤。
+
+验证：55 单元测试全绿；黄金 hash `433eadd906ac353a` 不变；release 构建过；backend-test 过（Vulkan ICD 既有异常，实际 GL 完成）；windows_amd64 rhi 对象生成过；SPIR-V 已重生成、HLSL 同步。代码 Muse 写。遗留：蓝/绿车漆可能被玻璃启发式误判（g/b 显著高于 r 的车），后续可按材质名精确分类；真机验收待星。
+
+---
+
+## 0.1.1_74 阴影缩短+降艳+反射增强（pre-alpha，2026-12-19，方案 SHADOW_SHORTEN_PLAN.md 星审阅通过）
+
+状态：**未提交**（等星说提交再提交；改动留在工作区，含 0.1.1_73 未提交改动）。
+
+1. 车辆退出 CSM 投影（场景物体照常投）：`draw_shadow_cascade` 只画场景 casters，车影完全 Blob 承担（GT4 式）。Blob quad 车长+0.7/车宽+0.6 → +0.4/+0.4，太阳偏移系数 0.10→0.04（近乎正下方），外层 alpha 0.30→0.22、falloff 收紧 (0.50,0.88)，中心深影 alpha 0.92 保持、内椭圆扩至贴合 footprint 边缘。全时段不拉长。
+2. 车漆降艳：三后端 `saturate3(albedo*0.86, 1-0.55*grade)`（玻璃除外；粉/红漆面像素会命中尾灯启发式，故不排除尾灯类，否则降饱和不生效——实测踩坑）。
+3. 反射增强：车漆 env 专属权重 ×1.30、Fresnel 混合 refl*0.38→0.52、染色 refl*0.35→0.20（映天空色而非粉色），玻璃 refl 因子 0.50→0.62。
+
+采样（Jarama/cavallo autopilot 300 帧同机位，960×540，区域均值，73→74）：
+- 车影：旧拉长位置左侧沥青 (48,48,48) 深影 → (93,93,93) 受光（影子不再拖出）；车底正下方 (45,46,47) vs 受光沥青 (84,83,83)，影/受光比 0.54 仍深。阴天车底 (69,71,71)。
+- 漆面后甲板 (229,42,93) 饱和范围 187 → (226,88,141) 范围 138；阴天 (229,112,115) 范围 117。
+- 反射：车顶 (91,35,59) → (98,69,94) 更亮偏蓝（映天空），玻璃 (74,38,50) → (95,84,119)，未过曝发粉。
+
+截图：`shadow74-default.jpg` 晴空尾追、`shadow74-overcast.jpg` 阴天、`shadow74-closeup.jpg` 近景裁切。
+
+验证：tools/verify.sh 全过（release 构建、55 单元测试、黄金 hash `433eadd906ac353a` 不变、sweep、backend-test——Vulkan ICD 既有异常实际 GL 完成）；windows_amd64 rhi 对象生成过；SPIR-V 重生成、HLSL 同步；odin check client 零警告。代码 Muse 写。
+
+## 0.1.2_76 反射回调（pre-alpha，2026-12-19，方案 REFLECTION_TUNE_PLAN.md 星审阅通过）
+
+状态：**未提交**（等星说提交再提交；改动留在工作区，含 0.1.1_73/74 与 0.1.2_75 清理轮未提交改动）。
+
+反馈：0.1.1_74 反射太太太强。回调：车漆 env 专属权重 ×1.30→×1.10、Fresnel 混合 refl*0.52→0.44、玻璃 refl 因子 0.62→0.55；染色 refl*0.20 保留（映天空色）。三后端同步（GL client_gl.frag / Vulkan client.frag + SPIR-V 重生成 / D3D11 HLSL）。
+
+采样（Jarama/cavallo autopilot 300 帧同机位 960×540，区域均值，73 弱 / 74 强 / 76 新档）：
+- 车顶：(188,66,112) → (187,110,146) → **(185,96,129)**，亮度蓝偏居中。
+- 后窗玻璃：(43,27,35) → (64,64,88) → **(58,52,70)**。
+- 后甲板：(211,51,93) → (198,96,126) → **(196,82,110)**。
+
+截图：`refl76-default.jpg` 晴空尾追新档（对照 `adjust-default.jpg` 73、`shadow74-default.jpg` 74）。
+
+验证：tools/verify.sh 全过（VERIFY OK：release、55 单元测试、黄金 hash `433eadd906ac353a` 不变、sweep、backend-test GL 完成）；windows_amd64 rhi 对象生成过；odin check client 零警告。代码 Muse 写。

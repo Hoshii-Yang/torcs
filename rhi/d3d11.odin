@@ -92,7 +92,7 @@ D3D_State :: struct {
 	sampler:        ^d3d11.ISamplerState,
 	shadow_sampler: ^d3d11.ISamplerState,
 	cbuffer:        ^d3d11.IBuffer, // dynamic 128B push, VS/PS b0
-	frame_cbuffer:  ^d3d11.IBuffer, // dynamic 320B Frame_Uniforms, VS/PS b1
+	frame_cbuffer:  ^d3d11.IBuffer, // dynamic 368B Frame_Uniforms, VS/PS b1
 	frame_uniforms: Frame_Uniforms,
 	frame_dirty:    bool,
 	shadow_tex_id:  u32,
@@ -181,7 +181,7 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 		d3d_shutdown_state(st); return false
 	}
 	frame_cb_desc := d3d11.BUFFER_DESC{
-		ByteWidth = 320,
+		ByteWidth = 368,
 		Usage = .DYNAMIC,
 		BindFlags = {.CONSTANT_BUFFER},
 		CPUAccessFlags = {.WRITE},
@@ -204,6 +204,7 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 	dev.destroy_texture = d3d_destroy_texture
 	dev.create_program = d3d_create_program
 	dev.create_program_kind = d3d_create_program_kind
+	dev.create_program_hlsl = d3d_create_program_hlsl
 	dev.destroy_program = d3d_destroy_program
 	dev.begin_frame = d3d_begin_frame
 	dev.begin_shadow_pass = d3d_begin_shadow_pass
@@ -291,6 +292,7 @@ d3d_shutdown_state :: proc(st: ^D3D_State) {
 	for b in st.buffers[1:] { d3d_release(b.buf) }
 	for t in st.textures[1:] {
 		d3d_release(t.srv)
+		d3d_release(t.dsv) // shadow maps only, nil otherwise
 		d3d_release(t.tex)
 	}
 	for &p in st.programs[1:] {

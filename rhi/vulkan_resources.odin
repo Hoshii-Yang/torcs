@@ -457,6 +457,35 @@ vk_create_program_kind :: proc(dev: ^Device, kind: Program_Kind) -> (Program, bo
 	return Program{id = u32(len(st.programs) - 1)}, true
 }
 
+// 0.2.0 shader hot reload: build a program from freshly compiled
+// SPIR-V words (client runs glslang on the GLSL twins). Pipeline
+// cache keys on program id, so the new id gets fresh pipelines;
+// the old program is destroyed through the pending queue.
+@(private)
+vk_create_program_spirv :: proc(dev: ^Device, vs_words, fs_words: []u32) -> (Program, bool) {
+	st := vk_state(dev)
+	make_module :: proc(st: ^Vk_State, code: []u32) -> (vk.ShaderModule, bool) {
+		info := vk.ShaderModuleCreateInfo{
+			sType = .SHADER_MODULE_CREATE_INFO,
+			codeSize = len(code) * size_of(u32),
+			pCode = raw_data(code),
+		}
+		mod: vk.ShaderModule
+		if !vk_check(vk.CreateShaderModule(st.device, &info, nil, &mod), "vkCreateShaderModule") {
+			return 0, false
+		}
+		return mod, true
+	}
+	vs, ok1 := make_module(st, vs_words)
+	if !ok1 { return {}, false }
+	fs, ok2 := make_module(st, fs_words)
+	if !ok2 { vk.DestroyShaderModule(st.device, vs, nil); return {}, false }
+	prog := Vk_Program{vs = vs, fs = fs}
+	prog.push.mvp = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}
+	append(&st.programs, prog)
+	return Program{id = u32(len(st.programs) - 1)}, true
+}
+
 @(private)
 vk_destroy_program :: proc(dev: ^Device, prog: ^Program) {
 	st := vk_state(dev)

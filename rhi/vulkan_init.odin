@@ -142,6 +142,7 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil, msaa: int =
 	dev.destroy_texture = vk_destroy_texture
 	dev.create_program = vk_create_program
 	dev.create_program_kind = vk_create_program_kind
+	dev.create_program_spirv = vk_create_program_spirv
 	dev.destroy_program = vk_destroy_program
 	dev.begin_frame = vk_begin_frame
 	dev.begin_shadow_pass = vk_begin_shadow_pass

@@ -38,6 +38,9 @@ Session :: struct {
 	stat_draws:   int, // scene draw calls last frame
 	stat_tris:    int, // scene triangles drawn last frame
 	car_mesh:    Mesh,
+	wheel_mesh:  [2]Mesh, // separate 3D wheels (front/rear), 0.2.3_81
+	wheel_tex:   [2]rhi.Texture,
+	has_wheels:  bool, // wheel0.acc present: body model excludes wheels
 	car_len:     f32,
 	car_wid:     f32,
 	car_hgt:     f32,
@@ -47,6 +50,7 @@ Session :: struct {
 	shadow_tex:  rhi.Texture, // near cascade shadow map, id 0 = off
 	shadow_far_tex: rhi.Texture, // far cascade (Phase 14 CSM)
 	env_tex:     rhi.Texture, // Phase 15 baked equirect env map
+	sky_pixels:  Sky_Pixels, // retained pano pixels for env rebake
 	stat_shadow_draws: int,
 	audio:       Audio,
 	car:         sim.Car,
@@ -61,6 +65,7 @@ Session :: struct {
 	bounds_span: f32,
 	track_label: string, // owned
 	car_label:   string, // owned
+	car_category: string, // owned; taillight gate (0.2.3)
 }
 
 session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
@@ -86,6 +91,13 @@ session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
 	delete(s.scene_tex)
 	dev.destroy_buffer(dev, &s.car_mesh.vbuf)
 	dev.destroy_buffer(dev, &s.car_mesh.ibuf)
+	for &wm in s.wheel_mesh {
+		dev.destroy_buffer(dev, &wm.vbuf)
+		dev.destroy_buffer(dev, &wm.ibuf)
+	}
+	for &wt in s.wheel_tex {
+		if wt.id != 0 { dev.destroy_texture(dev, &wt) }
+	}
 	if s.car_tex.id != 0 { dev.destroy_texture(dev, &s.car_tex) }
 	dev.destroy_buffer(dev, &s.sky_mesh.vbuf)
 	dev.destroy_buffer(dev, &s.sky_mesh.ibuf)
@@ -93,10 +105,12 @@ session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
 	if s.shadow_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_tex) }
 	if s.shadow_far_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_far_tex) }
 	if s.env_tex.id != 0 { dev.destroy_texture(dev, &s.env_tex) }
+	delete(s.sky_pixels.pixels)
 	track.destroy(s.tr)
 	vehicle.destroy(s.veh)
 	delete(s.track_label)
 	delete(s.car_label)
+	delete(s.car_category)
 	s^ = {}
 }
 
@@ -304,6 +318,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	s.gear_max = max(veh.gear_max, 1)
 	s.track_label = strings.clone(ti.name)
 	s.car_label = strings.clone(ci.name)
+	s.car_category = strings.clone(ci.category)
 	fmt.printf("[client] track %s (%s): %d segments, %.1f m, closure %.4f m\n",
 		ti.name, ti.category, len(tr.segments), tr.total_length, tr.closure_error)
 	fmt.printf("[client] car %s (%s): %.0f kg, %d gears\n",
@@ -316,6 +331,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	s.car_wid = f32(max(veh.body_width, 1))
 	s.car_hgt = f32(max(veh.body_height, 0.5))
 	s.car_mesh, s.car_tex = build_car(dev, ci, veh)
+	s.wheel_mesh, s.wheel_tex, s.has_wheels = build_wheels(dev, ci)
 	sky_v_top: f32 = 0
 	sky_pixels: Sky_Pixels
 	sky_path := strings.concatenate({ti.dir, "/background-sky.png"})
@@ -324,7 +340,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	} else {
 		delete(sky_path)
 	}
-	defer delete(sky_pixels.pixels)
+	s.sky_pixels = sky_pixels // retained for acceptance env rebake
 	s.sky_mesh = build_sky_dome(dev, sky_v_top)
 	if lighting.shadow_size > 0 && dev.create_shadow_map != nil {
 		s.shadow_tex = dev.create_shadow_map(dev, lighting.shadow_size)
@@ -370,6 +386,14 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	return true
 }
 
+// Rebake the env map in place (acceptance time/weather switches
+// without reloading the scene or resetting the car).
+session_rebake_env :: proc(dev: ^rhi.Device, s: ^Session, lighting: ^Lighting) {
+	if s.env_tex.id != 0 { dev.destroy_texture(dev, &s.env_tex) }
+	s.env_tex = build_env_map(dev, lighting,
+		s.sky_pixels.w > 0 ? &s.sky_pixels : nil)
+}
+
 session_reset :: proc(s: ^Session) {
 	s.start = track.point_at(s.tr, 0, 0)
 	sim.car_init(&s.car, s.params, s.start.pos.x, s.start.pos.y, s.start.heading)
@@ -389,8 +413,8 @@ session_reset :: proc(s: ^Session) {
 // fullscreen state is carried over to the recreated window.
 switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	sel_track, sel_car: int, target: rhi.Backend, win_w, win_h: int,
-	fullscreen: bool, lighting: ^Lighting) -> bool {
-	if target == rend.backend { return true }
+	fullscreen: bool, lighting: ^Lighting, force: bool = false) -> bool {
+	if target == rend.backend && !force { return true }
 	saved_car := sess.car
 	saved_lt := sess.lt
 	saved_gear := sess.gear
@@ -451,6 +475,49 @@ build_car :: proc(dev: ^rhi.Device, ci: ^content.Car_Info, veh: ^vehicle.Vehicle
 	w := f32(max(veh.body_width, 1))
 	h := f32(max(veh.body_height, 0.5))
 	return build_box(dev, l, w, h, {0.8, 0.1, 0.1}), {}
+}
+
+// Separate 3D wheel models (0.2.3_81): 44 cars ship wheel0.acc
+// (front) / wheelr0.acc (rear) and their body model excludes the
+// wheels; we never loaded them, so those cars drove wheel-less.
+// Unit model: circle radius 0.5 in file x/y, axle file z; scaled
+// per wheel at render (diameter x tire width), upstream-style.
+build_wheels :: proc(dev: ^rhi.Device, ci: ^content.Car_Info) -> ([2]Mesh, [2]rhi.Texture, bool) {
+	mesh: [2]Mesh
+	tex: [2]rhi.Texture
+	names := [2]string{"wheel0.acc", "wheelr0.acc"}
+	for name, i in names {
+		path := strings.concatenate({ci.dir, "/", name})
+		acc, ok := assets.load_acc(path)
+		delete(path)
+		if !ok && i == 1 {
+			// rear model absent: load the front one again as its
+			// own copy (shared handles would double-destroy).
+			path = strings.concatenate({ci.dir, "/wheel0.acc"})
+			acc, ok = assets.load_acc(path)
+			delete(path)
+		}
+		if !ok { return mesh, tex, false }
+		defer assets.destroy_acc(&acc)
+		verts := make([]Vertex, len(acc.vertices))
+		defer delete(verts)
+		for v, j in acc.vertices {
+			verts[j] = Vertex{{v.pos.x, -v.pos.z, v.pos.y}, {1, 1, 1},
+				{v.uv.x, 1 - v.uv.y},
+				norm3({v.normal.x, -v.normal.z, v.normal.y})}
+		}
+		indices := make([]u32, len(verts))
+		defer delete(indices)
+		for j in 0..<len(indices) { indices[j] = u32(j) }
+		mesh[i] = upload_mesh(dev, verts, indices)
+		if acc.texture != "" {
+			tex[i] = load_texture(dev,
+				strings.concatenate({ci.dir, "/", acc.texture}))
+		}
+		fmt.printf("[client] wheel model %s: %d verts, texture %s\n",
+			name, len(verts), acc.texture)
+	}
+	return mesh, tex, mesh[0].index_count > 0
 }
 
 // Sky panorama loader: also finds the first non-black row (some

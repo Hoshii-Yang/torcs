@@ -317,6 +317,9 @@ vk_free_state :: proc(st: ^Vk_State) {
 	delete(st.swap_depth_imgs)
 	delete(st.swap_depth_mems)
 	delete(st.swap_depth_views)
+	delete(st.swap_msaa_imgs)
+	delete(st.swap_msaa_mems)
+	delete(st.swap_msaa_views)
 	delete(st.render_finished)
 	free(st)
 }

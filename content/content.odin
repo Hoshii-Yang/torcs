@@ -23,7 +23,7 @@ import "../params"
 
 @(private)
 ROOTS_DATA := [?]string{"data", "reference/speed-dreams-data/data"}
-ROOTS := ROOTS_DATA[:] 
+ROOTS := ROOTS_DATA[:]
 
 Track_Info :: struct {
 	id:         string, // directory name, e.g. "corkscrew"; owned
