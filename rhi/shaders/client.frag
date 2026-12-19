@@ -115,15 +115,18 @@ void main() {
 	if ((flags & 8) != 0) {
 		vec2 p = v_uv;
 		float soft = clamp(frame.u_tune2.w, 0.0, 1.0);
-		float outer = 1.0 - smoothstep(mix(0.50, 0.28, soft),
-			mix(0.88, 1.02, soft), length(p));
+		// alpha2 AO contact shadow, two layers: tight dark core
+		// under the body + wide soft penumbra (appendix J).
+		float outer = 1.0 - smoothstep(mix(0.46, 0.24, soft),
+			mix(0.92, 1.05, soft), length(p));
 		vec2 ip = (p - vec2(push.u_mat_amb.y, push.u_mat_amb.z)) /
 			vec2(max(push.u_mat_amb.w, 0.2), max(push.u_mat_spec.x, 0.2)) * 0.72;
 		float inner = 1.0 - smoothstep(mix(0.85, 0.62, soft),
 			mix(1.25, 1.38, soft), length(ip));
-		float a = clamp(outer * mix(0.30, 0.55, soft) +
+		float ao_k = frame.u_tune4.w > 0.0 ? clamp(frame.u_tune4.w, 0.0, 2.0) : 1.0;
+		float a = clamp(clamp(outer * mix(0.30, 0.55, soft) +
 			inner * mix(0.92, 0.78, soft), 0.0, 0.96) *
-			push.u_mat_amb.x;
+			push.u_mat_amb.x * ao_k, 0.0, 0.97);
 		frag = vec4(push.u_mat_emis_flags.rgb, a);
 		return;
 	}
@@ -162,8 +165,15 @@ void main() {
 		if (glass_pass && glass < 0.5) discard;
 		if (!glass_pass && glass > 0.5) discard;
 		if (glass_pass) {
-			albedo = mix(albedo, vec3(0.100, 0.120, 0.140), 0.75);
-			a = 0.60;
+			// alpha2 glass review: alpha 0.44 head-on (interior
+			// visible) rising to 0.74 at grazing angles where the
+			// env reflection takes over; classification unchanged
+			// (g >= b keeps blue paint opaque).
+			albedo = mix(albedo, vec3(0.100, 0.120, 0.140), 0.68);
+			vec3 gn = normalize(v_normal);
+			vec3 gv = normalize(frame.u_cam_pos.xyz - v_world_pos);
+			float gf = pow(1.0 - max(dot(gn, gv), 0.0), 3.0);
+			a = mix(0.44, 0.74, gf);
 		}
 	}
 	if (lit_mode && grade_amt > 0.0) {
@@ -178,6 +188,10 @@ void main() {
 			float stain = vnoise(v_world_pos.xy * 0.055) * 0.65 +
 				vnoise(v_world_pos.xy * 0.35) * 0.35;
 			albedo *= mix(1.0, 0.74 + 0.30 * stain, grade_amt);
+			// alpha2 tyre-rubber darkening patches on the line.
+			float rub = smoothstep(0.52, 0.88,
+				vnoise(v_world_pos.xy * 0.045));
+			albedo *= mix(1.0, 0.82, rub * grade_amt);
 		}
 		if ((flags & 128) != 0) {
 			vec3 dark = albedo * vec3(0.40, 0.43, 0.46) *
@@ -210,25 +224,60 @@ void main() {
 			albedo *= mix(1.0, 0.90 + 0.20 * det, fade);
 		}
 		vec3 diffuse_rgb = use_tex ? v_color : vec3(1.0);
-		float ndl = max(dot(n, frame.u_sun_dir.xyz), 0.0);
+		// alpha2 directional sun (appendix J): sharpened NdotL
+		// plus a narrow wrap term so the terminator stays soft
+		// but the backlit side falls off fast; sun_strength
+		// (env.w) lifts direct light above the ambient floor.
+		float ndl_raw = dot(n, frame.u_sun_dir.xyz);
+		float ndl = max(ndl_raw, 0.0);
+		float wrap = pow(clamp(ndl_raw * 0.5 + 0.5, 0.0, 1.0), 2.0);
+		float sun_k = frame.u_env_params.w > 0.0 ? frame.u_env_params.w : 1.0;
+		float ao_k = frame.u_tune4.w > 0.0 ? clamp(frame.u_tune4.w, 0.0, 2.0) : 1.0;
+		// alpha2 track relief: grass slope faces, guardrail top
+		// edge and curb top catch light; sides/bases sit darker.
+		if (grade_amt > 0.0) {
+			if ((flags & 32) != 0)
+				albedo *= mix(1.0, mix(0.80, 1.06, clamp(n.z, 0.0, 1.0)) *
+					(0.92 + 0.16 * ndl), grade_amt);
+			if ((flags & 128) != 0)
+				albedo *= mix(1.0, 0.82 + 0.34 * max(n.z, 0.0), grade_amt);
+			if ((flags & 512) != 0)
+				albedo *= mix(1.0, 0.78 + 0.30 * clamp(n.z, 0.0, 1.0), grade_amt);
+		}
 		float vis = shadow_factor(v_world_pos, n);
 		float shadow = mix(1.0 - frame.u_sun_color.w, 1.0, vis);
 		float amb_occ = mix(1.0 - 0.62 * frame.u_sun_color.w, 1.0, vis);
 		vec3 amb_light = frame.u_ambient.rgb;
-		if (is_car) amb_light *= mix(0.55, 1.15, n.z * 0.5 + 0.5);
+		// Hemisphere ambient for every lit surface (alpha2):
+		// up faces take sky, side/down faces (building walls,
+		// guardrail sides, wheel arches) fall to the ground
+		// bounce -- contact AO without a texture. ao_strength
+		// scales how deep the falloff goes.
+		float hemi = is_car ? mix(0.42, 1.08, n.z * 0.5 + 0.5)
+			: mix(0.58, 1.02, n.z * 0.5 + 0.5);
+		amb_light *= 1.0 - (1.0 - hemi) * min(ao_k, 1.5);
 		// alpha 1.0.8 scene IBL diffuse ambient (GL twin).
 		if (frame.u_tune4.x > 0.0) {
 			vec3 ground = frame.u_sky_horizon.rgb *
-				vec3(0.55, 0.50, 0.42);
+				vec3(0.42, 0.40, 0.34);
 			vec3 ibl = n.z >= 0.0 ?
 				mix(frame.u_sky_horizon.rgb,
-					frame.u_sky_zenith.rgb, n.z) :
+					frame.u_sky_zenith.rgb * 1.15, n.z) :
 				mix(frame.u_sky_horizon.rgb, ground, -n.z);
-			amb_light += ibl * (frame.u_tune4.x * 0.45);
+			amb_light += ibl * (frame.u_tune4.x * 0.32);
 		}
+		float diff_term = pow(ndl, 1.30) + 0.08 * wrap;
 		c = albedo * (push.u_mat_emis_flags.rgb +
 				push.u_mat_amb.rgb * amb_light * amb_occ)
-			+ albedo * diffuse_rgb * frame.u_sun_color.rgb * (ndl * shadow);
+			+ albedo * diffuse_rgb * frame.u_sun_color.rgb *
+				(diff_term * sun_k * shadow);
+		if (is_car && glass < 0.5) {
+			// Wheel-arch / lower-body contact AO by height above
+			// the car origin; coat + env still shine over it.
+			float lz = v_world_pos.z - push.u_model_pos_yaw.z;
+			float ao_car = mix(0.52, 1.0, smoothstep(0.02, 0.60, lz));
+			c *= 1.0 - (1.0 - ao_car) * min(ao_k, 1.5) * 0.85;
+		}
 		vec3 view_dir = normalize(frame.u_cam_pos.xyz - v_world_pos);
 		vec3 h = normalize(frame.u_sun_dir.xyz + view_dir);
 		float ndh = max(dot(n, h), 0.0);
@@ -255,12 +304,14 @@ void main() {
 			}
 			spec *= glass_pass ? 0.45 : 1.0 + glass * 1.6;
 		}
+		if ((flags & 64) != 0) // asphalt sun sheen hotspot
+			spec += pow(ndh, 42.0) * 0.22 * frame.u_tune4.y;
 		if ((flags & 128) != 0) {
 			float fres_g = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0);
 			spec += fres_g * 0.55 * frame.u_tune4.z;
 		}
 		if (!is_car) spec *= frame.u_tune4.z;
-		c += push.u_mat_spec.rgb * frame.u_sun_color.rgb * (spec * shadow * step(0.0, ndl));
+		c += push.u_mat_spec.rgb * frame.u_sun_color.rgb * (spec * shadow * step(0.0, ndl) * mix(1.0, sun_k, 0.5));
 		if (taillight > 0.5) {
 			vec2 fwd = vec2(cos(push.u_model_pos_yaw.w),
 				sin(push.u_model_pos_yaw.w));
@@ -291,15 +342,27 @@ void main() {
 			float lod = rough * frame.u_env_params.y -
 				(is_car ? frame.u_tune3.z : 0.0);
 			vec3 env = textureLod(u_env, euv, max(lod, 0.0)).rgb;
+			// alpha2 env hierarchy: reflected sky stays bright,
+			// reflected ground falls dark (not a flat wash).
+			env *= mix(0.68, 1.14, rdir.z * 0.5 + 0.5);
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
-			float f = mix(fres, 1.0, refl * (is_car ? frame.u_tune.y :
-				is_road ? 0.65 : 0.38));
+			// Road reflection is a grazing sheen: weak head-on,
+			// strong at shallow angles. Car/scene keep the mix.
+			float f = is_road ? 0.22 + 0.78 * fres
+				: mix(fres, 1.0, refl * (is_car ? frame.u_tune.y : 0.38));
 			vec3 tint = mix(vec3(1.0), albedo * 1.6,
 				clamp(refl * (is_car ? 0.20 * frame.u_tune3.w : 0.35),
 					0.0, 1.0));
 			c += env * tint * (frame.u_env_params.x * refl * f *
 				(is_car ? frame.u_tune.x : 1.0) *
 				mix(0.32, 1.0, vis));
+			if (is_car && glass < 0.5) {
+				// alpha2 clearcoat "car coat": untinted fresnel
+				// env shell over the paint (frontend.y =
+				// coat_strength); reuses the env sample above.
+				c += env * (fres * frame.u_frontend.y * 0.38 *
+					frame.u_env_params.x * mix(0.35, 1.0, vis));
+			}
 		}
 		if (frame.u_ambient.w > 0.5) {
 			float dist = length(frame.u_cam_pos.xyz - v_world_pos);

@@ -52,6 +52,10 @@ Graphics_Params :: struct {
 	cloud_opacity:   f32,
 	cloud_scale:     f32,
 	cloud_softness:  f32,
+	sun_strength:    f32,
+	ambient_floor:   f32,
+	ao_strength:     f32,
+	coat_strength:   f32,
 }
 
 // Bit per field, marking values the CLI set explicitly (cfg must
@@ -94,6 +98,10 @@ Graphics_Field :: enum {
 	Cloud_Opacity,
 	Cloud_Scale,
 	Cloud_Softness,
+	Sun_Strength,
+	Ambient_Floor,
+	AO_Strength,
+	Coat_Strength,
 }
 
 graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
@@ -135,6 +143,10 @@ graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
 		cloud_opacity = l.cloud_opacity,
 		cloud_scale = l.cloud_scale,
 		cloud_softness = l.cloud_softness,
+		sun_strength = l.sun_strength,
+		ambient_floor = l.ambient_floor,
+		ao_strength = l.ao_strength,
+		coat_strength = l.coat_strength,
 	}
 }
 
@@ -177,6 +189,10 @@ graphics_params_apply :: proc(l: ^Lighting, p: Graphics_Params,
 	if .Cloud_Opacity not_in skip { l.cloud_opacity = p.cloud_opacity }
 	if .Cloud_Scale not_in skip { l.cloud_scale = p.cloud_scale }
 	if .Cloud_Softness not_in skip { l.cloud_softness = p.cloud_softness }
+	if .Sun_Strength not_in skip { l.sun_strength = p.sun_strength }
+	if .Ambient_Floor not_in skip { l.ambient_floor = p.ambient_floor }
+	if .AO_Strength not_in skip { l.ao_strength = p.ao_strength }
+	if .Coat_Strength not_in skip { l.coat_strength = p.coat_strength }
 }
 
 // Parse "key = value" lines (# comments). Starts from base so
@@ -231,6 +247,10 @@ graphics_params_parse :: proc(text: string,
 		case "cloud_opacity": p.cloud_opacity = val
 		case "cloud_scale": p.cloud_scale = val
 		case "cloud_softness": p.cloud_softness = val
+		case "sun_strength": p.sun_strength = val
+		case "ambient_floor": p.ambient_floor = val
+		case "ao_strength": p.ao_strength = val
+		case "coat_strength": p.coat_strength = val
 		case:
 			fmt.eprintf("[graphics] unknown cfg key %q ignored\n", key)
 		}
@@ -273,6 +293,10 @@ graphics_params_parse :: proc(text: string,
 	p.cloud_opacity = clamp(p.cloud_opacity, 0, 1)
 	p.cloud_scale = clamp(p.cloud_scale, 0.2, 4)
 	p.cloud_softness = clamp(p.cloud_softness, 0.02, 1)
+	p.sun_strength = clamp(p.sun_strength, 0, 3)
+	p.ambient_floor = clamp(p.ambient_floor, 0, 0.5)
+	p.ao_strength = clamp(p.ao_strength, 0.05, 2)
+	p.coat_strength = clamp(p.coat_strength, 0, 2)
 	return p, true
 }
 

@@ -153,15 +153,17 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 	if ((flags & 8) != 0) {
 		float2 p = i.uv;
 		float soft = clamp(u_tune2.w, 0.0, 1.0);
-		float outer = 1.0 - smoothstep(mix(0.50, 0.28, soft),
-			mix(0.88, 1.02, soft), length(p));
+		// alpha2 AO contact shadow, two layers (GLSL twin).
+		float outer = 1.0 - smoothstep(lerp(0.46, 0.24, soft),
+			lerp(0.92, 1.05, soft), length(p));
 		float2 ip = (p - float2(u_mat_amb.y, u_mat_amb.z)) /
 			float2(max(u_mat_amb.w, 0.2), max(u_mat_spec.x, 0.2)) * 0.72;
-		float inner = 1.0 - smoothstep(mix(0.85, 0.62, soft),
-			mix(1.25, 1.38, soft), length(ip));
-		float a = clamp(outer * mix(0.30, 0.55, soft) +
-			inner * mix(0.92, 0.78, soft), 0.0, 0.96) *
-			u_mat_amb.x;
+		float inner = 1.0 - smoothstep(lerp(0.85, 0.62, soft),
+			lerp(1.25, 1.38, soft), length(ip));
+		float ao_k = u_tune4.w > 0.0 ? clamp(u_tune4.w, 0.0, 2.0) : 1.0;
+		float a = clamp(clamp(outer * lerp(0.30, 0.55, soft) +
+			inner * lerp(0.92, 0.78, soft), 0.0, 0.96) *
+			u_mat_amb.x * ao_k, 0.0, 0.97);
 		return float4(u_mat_emis_flags.xyz, a);
 	}
 	if ((flags & 2048) != 0) { // dashboard UI panel (alpha 1.0.2)
@@ -193,8 +195,12 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		if (glass_pass && glass < 0.5) discard;
 		if (!glass_pass && glass > 0.5) discard;
 		if (glass_pass) {
-			albedo = lerp(albedo, float3(0.100, 0.120, 0.140), 0.75);
-			out_a = 0.60;
+			// alpha2 glass: fresnel alpha (GLSL twin).
+			albedo = lerp(albedo, float3(0.100, 0.120, 0.140), 0.68);
+			float3 gn = normalize(i.normal);
+			float3 gv = normalize(u_cam_pos.xyz - i.world);
+			float gf = pow(1.0 - max(dot(gn, gv), 0.0), 3.0);
+			out_a = lerp(0.44, 0.74, gf);
 		}
 	}
 	if (lit && grade_amt > 0.0) {
@@ -209,6 +215,9 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float stain = vnoise(i.world.xy * 0.055) * 0.65 +
 				vnoise(i.world.xy * 0.35) * 0.35;
 			albedo *= lerp(1.0, 0.74 + 0.30 * stain, grade_amt);
+			float rub = smoothstep(0.52, 0.88,
+				vnoise(i.world.xy * 0.045));
+			albedo *= lerp(1.0, 0.82, rub * grade_amt);
 		}
 		if ((flags & 128) != 0) {
 			float3 dark = albedo * float3(0.40, 0.43, 0.46) *
@@ -239,25 +248,49 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			albedo *= lerp(1.0, 0.90 + 0.20 * det, fade);
 		}
 		float3 l = normalize(u_sun_dir.xyz);
-		float ndl = max(dot(n, l), 0.0);
+		// alpha2 directional sun: sharpened NdotL + narrow wrap,
+		// sun_strength in env.w (GLSL twin).
+		float ndl_raw = dot(n, l);
+		float ndl = max(ndl_raw, 0.0);
+		float wrap = pow(clamp(ndl_raw * 0.5 + 0.5, 0.0, 1.0), 2.0);
+		float sun_k = u_env_params.w > 0.0 ? u_env_params.w : 1.0;
+		float ao_k = u_tune4.w > 0.0 ? clamp(u_tune4.w, 0.0, 2.0) : 1.0;
+		if (grade_amt > 0.0) {
+			if ((flags & 32) != 0)
+				albedo *= lerp(1.0, lerp(0.80, 1.06, clamp(n.z, 0.0, 1.0)) *
+					(0.92 + 0.16 * ndl), grade_amt);
+			if ((flags & 128) != 0)
+				albedo *= lerp(1.0, 0.82 + 0.34 * max(n.z, 0.0), grade_amt);
+			if ((flags & 512) != 0)
+				albedo *= lerp(1.0, 0.78 + 0.30 * clamp(n.z, 0.0, 1.0), grade_amt);
+		}
 		float vis = shadow_factor(i.world, n);
 		float shadow = lerp(1.0 - u_sun_color.w, 1.0, vis);
 		float amb_occ = lerp(1.0 - 0.62 * u_sun_color.w, 1.0, vis);
 		float3 diffuse_rgb = use_tex ? i.color : float3(1, 1, 1);
 		float3 amb_light = u_ambient.xyz;
-		if (is_car) amb_light *= lerp(0.55, 1.15, n.z * 0.5 + 0.5);
+		float hemi = is_car ? lerp(0.42, 1.08, n.z * 0.5 + 0.5)
+			: lerp(0.58, 1.02, n.z * 0.5 + 0.5);
+		amb_light *= 1.0 - (1.0 - hemi) * min(ao_k, 1.5);
 		// alpha 1.0.8 scene IBL diffuse ambient (GLSL twin).
 		if (u_tune4.x > 0.0) {
 			float3 ground = u_sky_horizon.xyz *
-				float3(0.55, 0.50, 0.42);
+				float3(0.42, 0.40, 0.34);
 			float3 ibl = n.z >= 0.0 ?
-				lerp(u_sky_horizon.xyz, u_sky_zenith.xyz, n.z) :
+				lerp(u_sky_horizon.xyz, u_sky_zenith.xyz * 1.15, n.z) :
 				lerp(u_sky_horizon.xyz, ground, -n.z);
-			amb_light += ibl * (u_tune4.x * 0.45);
+			amb_light += ibl * (u_tune4.x * 0.32);
 		}
+		float diff_term = pow(ndl, 1.30) + 0.08 * wrap;
 		c = albedo * (u_mat_emis_flags.xyz +
 				u_mat_amb.xyz * amb_light * amb_occ)
-		  + albedo * diffuse_rgb * u_sun_color.xyz * (ndl * shadow);
+		  + albedo * diffuse_rgb * u_sun_color.xyz *
+				(diff_term * sun_k * shadow);
+		if (is_car && glass < 0.5) {
+			float lz = i.world.z - u_model_pos_yaw.z;
+			float ao_car = lerp(0.52, 1.0, smoothstep(0.02, 0.60, lz));
+			c *= 1.0 - (1.0 - ao_car) * min(ao_k, 1.5) * 0.85;
+		}
 		float3 v = normalize(u_cam_pos.xyz - i.world);
 		if (ndl > 0.0) {
 			float3 h = normalize(l + v);
@@ -282,12 +315,14 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 				}
 				spec *= glass_pass ? 0.45 : 1.0 + glass * 1.6;
 			}
+			if ((flags & 64) != 0)
+				spec += pow(ndh, 42.0) * 0.22 * u_tune4.y;
 			if ((flags & 128) != 0) {
 				float fres_g = pow(1.0 - max(dot(n, v), 0.0), 3.0);
 				spec += fres_g * 0.55 * u_tune4.z;
 			}
 			if (!is_car) spec *= u_tune4.z;
-			c += u_mat_spec.xyz * u_sun_color.xyz * spec * shadow;
+			c += u_mat_spec.xyz * u_sun_color.xyz * spec * shadow * lerp(1.0, sun_k, 0.5);
 		}
 		if (taillight > 0.5) {
 			float2 fwd = float2(cos(u_model_pos_yaw.w),
@@ -314,14 +349,20 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 				(is_car ? u_tune3.z : 0.0);
 			float3 env = u_env.SampleLevel(u_env_samp, euv,
 				max(lod, 0.0)).rgb;
+			env *= lerp(0.68, 1.14, rdir.z * 0.5 + 0.5);
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-			float f = lerp(fres, 1.0, refl * (is_car ? u_tune.y :
-				is_road ? 0.65 : 0.38));
+			float f = is_road ? 0.22 + 0.78 * fres
+				: lerp(fres, 1.0, refl * (is_car ? u_tune.y : 0.38));
 			float3 tint = lerp(float3(1, 1, 1), albedo * 1.6,
 				clamp(refl * (is_car ? 0.20 * u_tune3.w : 0.35),
 					0.0, 1.0));
 			c += env * tint * (u_env_params.x * refl * f *
 				(is_car ? u_tune.x : 1.0) * lerp(0.32, 1.0, vis));
+			if (is_car && glass < 0.5) {
+				// alpha2 clearcoat shell (GLSL twin).
+				c += env * (fres * u_frontend.y * 0.38 *
+					u_env_params.x * lerp(0.35, 1.0, vis));
+			}
 		}
 	} else {
 		c = albedo;

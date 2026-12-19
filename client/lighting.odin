@@ -73,6 +73,11 @@ Lighting :: struct {
 	cloud_opacity:  f32, // cloud alpha scale (0.92; 0 = off)
 	cloud_scale:    f32, // puff frequency scale (1)
 	cloud_softness: f32, // edge softness (0.34)
+	// alpha2 Phase1+2 lighting (graphics.cfg):
+	sun_strength:    f32, // direct sun diffuse weight (1.35; env.w)
+	ambient_floor:   f32, // track ambient lower bound (0.08, CPU)
+	ao_strength:     f32, // contact AO scale (1; tune4.w)
+	coat_strength:   f32, // clearcoat fresnel shell (1; frontend.y)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -128,6 +133,10 @@ lighting_defaults :: proc() -> Lighting {
 		cloud_opacity = 0.92,
 		cloud_scale = 1,
 		cloud_softness = 0.34,
+		sun_strength = 1.35,
+		ambient_floor = 0.08,
+		ao_strength = 1,
+		coat_strength = 1,
 	}
 }
 
@@ -141,11 +150,13 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 	env := tr.env
 	l.sun_color = to_f32_3(env.diffuse)
 	amb := to_f32_3(env.ambient)
-	// Ambient floor (Phase 17: 0.18 -> 0.12, the old floor washed
-	// shadows out; shadow term also occludes ambient in shader).
-	// Some tracks encode 0.05-0.10, which with the raw
-	// ACC coefficients renders far darker than upstream output.
-	l.ambient = {max(amb.x, 0.12), max(amb.y, 0.12), max(amb.z, 0.12)}
+	// Ambient floor (alpha2: cfg ambient_floor, default 0.08;
+	// Phase 17 was 0.12). Lower floor + stronger sun (sun_strength)
+	// is what lets the directional light actually read: lit vs
+	// backlit faces separate instead of ambient washing both flat.
+	// Shadow term also occludes ambient in shader.
+	af := clamp(l.ambient_floor, 0, 0.5)
+	l.ambient = {max(amb.x, af), max(amb.y, af), max(amb.z, af)}
 	// Background colour is the upstream horizon/fog tint; zenith is a
 	// deepened version of it for the gradient fallback.
 	l.fog_color = to_f32_3(env.background)
@@ -173,14 +184,14 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 	case "noon":
 		l.sun_dir = norm3({0.25, -0.35, 1})
 		l.sun_color = {1, 0.98, 0.94}
-		l.ambient = {0.32, 0.34, 0.38}
+		l.ambient = {0.24, 0.26, 0.30}
 		l.fog_color = {0.62, 0.72, 0.85}
 		l.sky_horizon = l.fog_color
 		l.sky_zenith = {0.20, 0.42, 0.85}
 	case "morning":
 		l.sun_dir = norm3({0.85, -0.25, 0.38})
 		l.sun_color = {1, 0.82, 0.62}
-		l.ambient = {0.26, 0.27, 0.32}
+		l.ambient = {0.20, 0.21, 0.26}
 		l.fog_color = {0.78, 0.72, 0.66}
 		l.sky_horizon = {0.95, 0.78, 0.60}
 		l.sky_zenith = {0.30, 0.48, 0.80}
@@ -343,8 +354,9 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	far_texel := far_size > 0 ? 1.0 / f32(far_size) : 0
 	fu.cascade = {SHADOW_SPLIT, SHADOW_BLEND, far_texel,
 		l.enabled ? l.bloom * (l.weather == "overcast" ? 0.2 : 1) : 0}
+	// env.w = alpha2 sun_strength (was unused slot; layout unchanged).
 	fu.env = {l.enabled ? l.reflections : 0, ENV_MAX_LOD,
-		l.enabled ? l.sky_saturation : 1, 0}
+		l.enabled ? l.sky_saturation : 1, l.sun_strength}
 	blob_strength: f32 = 0
 	if l.enabled && l.blob_shadow {
 		blob_strength = l.weather == "overcast" ? 0.55 : 1
@@ -357,12 +369,14 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	if l.weather == "overcast" { soft_eff = 1 }
 	fu.tune2 = {l.blob_scale, l.blob_alpha, l.blob_offset, soft_eff}
 	fu.tune3 = {l.paint_flake, l.clearcoat, l.env_sharpness, l.env_tint}
+	// tune4.w = alpha2 ao_strength (was unused slot).
 	fu.tune4 = {l.enabled ? l.env_ibl : 0, l.road_reflection,
-		l.scene_specular, 0}
+		l.scene_specular, l.ao_strength}
 	fu.sky_cloud = {l.cloud_cover,
 		l.enabled ? l.cloud_opacity : 0, l.cloud_scale,
 		l.cloud_softness}
-	fu.frontend = {l.enabled ? l.material_grade : 0, 1,
+	// frontend.y = alpha2 coat_strength (was constant 1 car boost).
+	fu.frontend = {l.enabled ? l.material_grade : 0, l.coat_strength,
 		l.weather == "overcast" ? 1 : 0, blob_strength}
 	return fu
 }
