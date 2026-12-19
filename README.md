@@ -46,7 +46,6 @@
 ![默认尾追](docs/shots/paint021-hd-default.jpg)
 ![车辆选择](docs/shots/menu-alpha-cars.jpg)
 ![Boxer](docs/shots/cars-sc-boxer-96.jpg)
-![36GP](docs/shots/cars-36gp-silber-w25b.jpg)
 
 ## 快速开始
 
