@@ -29,6 +29,20 @@ Gl_State :: struct {
 	// per draw is measurable on software GL).
 	loc_cache: [16]struct { prog: u32, locs: [9]i32 },
 	loc_cache_n: int,
+	// Phase 11 state cache: avoid redundant GL calls per draw.
+	uloc_cache: [64]struct { prog: u32, name: cstring, loc: i32 },
+	uloc_n: int,
+	cur_prog: u32,
+	cur_tex0: u32,
+	cur_tex1: u32,
+	cur_vao: u32,
+	state_valid: bool,
+	cur_depth_test, cur_depth_lequal, cur_depth_mask: bool,
+	cur_no_color, cur_blend, cur_cull: bool,
+	cur_bias: f32,
+	// VAO cache keyed by (vbuf, ibuf); attribs are uniform across the
+	// client pipelines (same layout), stride stored for safety.
+	vao_cache: [dynamic]struct { vbuf, ibuf, vao: u32, stride: int },
 }
 
 init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
@@ -75,7 +89,34 @@ gl_state :: proc(dev: ^Device) -> ^Gl_State {
 }
 
 @(private)
+gl_use_program :: proc(st: ^Gl_State, prog: u32) {
+	if st.cur_prog != prog {
+		gl.UseProgram(prog)
+		st.cur_prog = prog
+	}
+}
+
+@(private)
+gl_uniform_loc :: proc(st: ^Gl_State, prog: u32, name: cstring) -> i32 {
+	for i in 0 ..< st.uloc_n {
+		if st.uloc_cache[i].prog == prog && st.uloc_cache[i].name == name {
+			return st.uloc_cache[i].loc
+		}
+	}
+	loc := gl.GetUniformLocation(prog, name)
+	if st.uloc_n < len(st.uloc_cache) {
+		st.uloc_cache[st.uloc_n] = {prog, name, loc}
+		st.uloc_n += 1
+	}
+	return loc
+}
+
+@(private)
 gl_create_buffer :: proc(dev: ^Device, kind: Buffer_Kind, data: []byte, elem_size: int) -> Buffer {
+	// Unbind VAO first: binding ELEMENT_ARRAY_BUFFER would otherwise
+	// overwrite the bound VAO's captured index buffer.
+	st := gl_state(dev)
+	if st.cur_vao != 0 { gl.BindVertexArray(0); st.cur_vao = 0 }
 	id: u32
 	gl.GenBuffers(1, &id)
 	target: u32 = kind == .Vertex ? gl.ARRAY_BUFFER : gl.ELEMENT_ARRAY_BUFFER
@@ -88,6 +129,17 @@ gl_create_buffer :: proc(dev: ^Device, kind: Buffer_Kind, data: []byte, elem_siz
 @(private)
 gl_destroy_buffer :: proc(dev: ^Device, buf: ^Buffer) {
 	if buf.id != 0 {
+		st := gl_state(dev)
+		// Drop VAOs referencing this buffer (ids may be reused).
+		for i := len(st.vao_cache) - 1; i >= 0; i -= 1 {
+			e := st.vao_cache[i]
+			if e.vbuf == buf.id || e.ibuf == buf.id {
+				vao := e.vao
+				gl.DeleteVertexArrays(1, &vao)
+				if st.cur_vao == vao { st.cur_vao = 0 }
+				ordered_remove(&st.vao_cache, i)
+			}
+		}
 		gl.DeleteBuffers(1, &buf.id)
 		buf.id = 0
 	}
@@ -105,6 +157,7 @@ gl_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, i32(w), i32(h), 0, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(pixels))
 	gl.GenerateMipmap(gl.TEXTURE_2D)
 	gl.BindTexture(gl.TEXTURE_2D, 0)
+	gl_state(dev).cur_tex0 = 0 // creation bound unit 0
 	return Texture{id = id, width = w, height = h}
 }
 
@@ -125,12 +178,17 @@ gl_create_shadow_map :: proc(dev: ^Device, size: int) -> Texture {
 	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT32F, i32(size), i32(size),
 		0, gl.DEPTH_COMPONENT, gl.FLOAT, nil)
 	gl.BindTexture(gl.TEXTURE_2D, 0)
+	gl_state(dev).cur_tex0 = 0
 	return Texture{id = id, width = size, height = size}
 }
 
 @(private)
 gl_destroy_texture :: proc(dev: ^Device, tex: ^Texture) {
 	if tex.id != 0 {
+		st := gl_state(dev)
+		if st.cur_tex0 == tex.id { st.cur_tex0 = 0 }
+		if st.cur_tex1 == tex.id { st.cur_tex1 = 0 }
+		if st.shadow_tex_id == tex.id { st.shadow_tex_id = 0 }
 		gl.DeleteTextures(1, &tex.id)
 		tex.id = 0
 	}
@@ -180,6 +238,7 @@ gl_create_program :: proc(dev: ^Device, vertex_src, fragment_src: string) -> (Pr
 	}
 	// Sampler units are fixed: u_tex = 0, u_shadow = 1.
 	gl.UseProgram(prog)
+	gl_state(dev).cur_prog = prog
 	if loc := gl.GetUniformLocation(prog, "u_tex"); loc >= 0 { gl.Uniform1i(loc, 0) }
 	if loc := gl.GetUniformLocation(prog, "u_shadow"); loc >= 0 { gl.Uniform1i(loc, 1) }
 	return Program{id = prog}, true
@@ -198,6 +257,20 @@ gl_create_program_kind :: proc(dev: ^Device, kind: Program_Kind) -> (Program, bo
 @(private)
 gl_destroy_program :: proc(dev: ^Device, prog: ^Program) {
 	if prog.id != 0 {
+		st := gl_state(dev)
+		if st.cur_prog == prog.id { st.cur_prog = 0 }
+		for i := st.uloc_n - 1; i >= 0; i -= 1 {
+			if st.uloc_cache[i].prog == prog.id {
+				st.uloc_n -= 1
+				st.uloc_cache[i] = st.uloc_cache[st.uloc_n]
+			}
+		}
+		for i := st.loc_cache_n - 1; i >= 0; i -= 1 {
+			if st.loc_cache[i].prog == prog.id {
+				st.loc_cache_n -= 1
+				st.loc_cache[i] = st.loc_cache[st.loc_cache_n]
+			}
+		}
 		gl.DeleteProgram(prog.id)
 		prog.id = 0
 	}
@@ -248,6 +321,8 @@ gl_end_frame :: proc(dev: ^Device) {
 gl_shutdown :: proc(dev: ^Device) {
 	st := gl_state(dev)
 	if st != nil {
+		for e in st.vao_cache { vao := e.vao; gl.DeleteVertexArrays(1, &vao) }
+		delete(st.vao_cache)
 		if st.shadow_fbo != 0 { gl.DeleteFramebuffers(1, &st.shadow_fbo) }
 		free(st)
 		dev.impl = nil
@@ -324,93 +399,134 @@ gl_apply_frame_uniforms :: proc(st: ^Gl_State, prog: u32) {
 @(private)
 gl_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, index_count: int, tex: ^Texture) {
 	st := gl_state(dev)
-	if pipe.vao == 0 {
-		gl.GenVertexArrays(1, &pipe.vao)
+	// VAO cache: attribs+element buffer captured once per buffer pair.
+	vao: u32 = 0
+	for e in st.vao_cache {
+		if e.vbuf == vbuf.id && e.ibuf == ibuf.id && e.stride == pipe.stride {
+			vao = e.vao
+			break
+		}
 	}
-	gl.BindVertexArray(pipe.vao)
-	gl.UseProgram(pipe.program.id)
+	if vao == 0 {
+		gl.GenVertexArrays(1, &vao)
+		gl.BindVertexArray(vao)
+		gl.BindBuffer(gl.ARRAY_BUFFER, vbuf.id)
+		for attr in pipe.attrs {
+			gl.EnableVertexAttribArray(u32(attr.location))
+			gl.VertexAttribPointer(u32(attr.location), i32(attr.components), gl.FLOAT, false, i32(pipe.stride), uintptr(attr.offset))
+		}
+		if ibuf.id != 0 { gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibuf.id) }
+		append(&st.vao_cache, struct { vbuf, ibuf, vao: u32, stride: int }{vbuf.id, ibuf.id, vao, pipe.stride})
+		st.cur_vao = vao
+	} else if st.cur_vao != vao {
+		gl.BindVertexArray(vao)
+		st.cur_vao = vao
+	}
+	gl_use_program(st, pipe.program.id)
 	gl_apply_frame_uniforms(st, pipe.program.id)
-	if pipe.depth_test {
-		gl.Enable(gl.DEPTH_TEST)
-		gl.DepthFunc(pipe.depth_lequal ? gl.LEQUAL : gl.LESS)
-	} else {
-		gl.Disable(gl.DEPTH_TEST)
+	depth_mask := !pipe.depth_write_disable
+	if !st.state_valid || st.cur_depth_test != pipe.depth_test ||
+		st.cur_depth_lequal != pipe.depth_lequal {
+		if pipe.depth_test {
+			gl.Enable(gl.DEPTH_TEST)
+			gl.DepthFunc(pipe.depth_lequal ? gl.LEQUAL : gl.LESS)
+		} else {
+			gl.Disable(gl.DEPTH_TEST)
+		}
+		st.cur_depth_test = pipe.depth_test
+		st.cur_depth_lequal = pipe.depth_lequal
 	}
-	gl.DepthMask(!pipe.depth_write_disable)
-	gl.ColorMask(!pipe.no_color_write, !pipe.no_color_write,
-		!pipe.no_color_write, !pipe.no_color_write)
-	if pipe.depth_bias != 0 {
-		gl.Enable(gl.POLYGON_OFFSET_FILL)
-		gl.PolygonOffset(pipe.depth_bias, pipe.depth_bias * 4)
-	} else {
-		gl.Disable(gl.POLYGON_OFFSET_FILL)
+	if !st.state_valid || st.cur_depth_mask != depth_mask {
+		gl.DepthMask(depth_mask)
+		st.cur_depth_mask = depth_mask
 	}
-	if pipe.blend {
-		gl.Enable(gl.BLEND)
-		gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-	} else {
-		gl.Disable(gl.BLEND)
+	if !st.state_valid || st.cur_no_color != pipe.no_color_write {
+		gl.ColorMask(!pipe.no_color_write, !pipe.no_color_write,
+			!pipe.no_color_write, !pipe.no_color_write)
+		st.cur_no_color = pipe.no_color_write
 	}
-	if pipe.cull_back {
-		gl.Enable(gl.CULL_FACE)
-		gl.CullFace(gl.BACK)
-	} else {
-		gl.Disable(gl.CULL_FACE)
+	if !st.state_valid || st.cur_bias != pipe.depth_bias {
+		if pipe.depth_bias != 0 {
+			gl.Enable(gl.POLYGON_OFFSET_FILL)
+			gl.PolygonOffset(pipe.depth_bias, pipe.depth_bias * 4)
+		} else {
+			gl.Disable(gl.POLYGON_OFFSET_FILL)
+		}
+		st.cur_bias = pipe.depth_bias
 	}
-	gl.BindBuffer(gl.ARRAY_BUFFER, vbuf.id)
-	for attr in pipe.attrs {
-		gl.EnableVertexAttribArray(u32(attr.location))
-		gl.VertexAttribPointer(u32(attr.location), i32(attr.components), gl.FLOAT, false, i32(pipe.stride), uintptr(attr.offset))
+	if !st.state_valid || st.cur_blend != pipe.blend {
+		if pipe.blend {
+			gl.Enable(gl.BLEND)
+			gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+		} else {
+			gl.Disable(gl.BLEND)
+		}
+		st.cur_blend = pipe.blend
 	}
-	if tex != nil && tex.id != 0 {
+	if !st.state_valid || st.cur_cull != pipe.cull_back {
+		if pipe.cull_back {
+			gl.Enable(gl.CULL_FACE)
+			gl.CullFace(gl.BACK)
+		} else {
+			gl.Disable(gl.CULL_FACE)
+		}
+		st.cur_cull = pipe.cull_back
+	}
+	st.state_valid = true
+	if tex != nil && tex.id != 0 && st.cur_tex0 != tex.id {
 		gl.ActiveTexture(gl.TEXTURE0)
 		gl.BindTexture(gl.TEXTURE_2D, tex.id)
+		st.cur_tex0 = tex.id
 	}
-	if st.shadow_tex_id != 0 && !st.in_shadow_pass {
+	if st.shadow_tex_id != 0 && !st.in_shadow_pass && st.cur_tex1 != st.shadow_tex_id {
 		gl.ActiveTexture(gl.TEXTURE1)
 		gl.BindTexture(gl.TEXTURE_2D, st.shadow_tex_id)
 		gl.ActiveTexture(gl.TEXTURE0)
+		st.cur_tex1 = st.shadow_tex_id
 	}
 	if ibuf.id != 0 {
-		gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibuf.id)
 		gl.DrawElements(gl.TRIANGLES, i32(index_count), gl.UNSIGNED_INT, nil)
 	} else {
 		gl.DrawArrays(gl.TRIANGLES, 0, i32(index_count))
 	}
-	gl.BindVertexArray(0)
 }
 
 @(private)
 gl_uniform_mat4 :: proc(dev: ^Device, prog: Program, name: cstring, m: ^[16]f32) {
-	gl.UseProgram(prog.id)
-	loc := gl.GetUniformLocation(prog.id, name)
+	st := gl_state(dev)
+	gl_use_program(st, prog.id)
+	loc := gl_uniform_loc(st, prog.id, name)
 	if loc >= 0 { gl.UniformMatrix4fv(loc, 1, false, &m[0]) }
 }
 
 @(private)
 gl_uniform_vec4 :: proc(dev: ^Device, prog: Program, name: cstring, v: [4]f32) {
-	gl.UseProgram(prog.id)
-	loc := gl.GetUniformLocation(prog.id, name)
+	st := gl_state(dev)
+	gl_use_program(st, prog.id)
+	loc := gl_uniform_loc(st, prog.id, name)
 	if loc >= 0 { gl.Uniform4f(loc, v.x, v.y, v.z, v.w) }
 }
 
 @(private)
 gl_uniform_vec3 :: proc(dev: ^Device, prog: Program, name: cstring, v: [3]f32) {
-	gl.UseProgram(prog.id)
-	loc := gl.GetUniformLocation(prog.id, name)
+	st := gl_state(dev)
+	gl_use_program(st, prog.id)
+	loc := gl_uniform_loc(st, prog.id, name)
 	if loc >= 0 { gl.Uniform3f(loc, v.x, v.y, v.z) }
 }
 
 @(private)
 gl_uniform_f32 :: proc(dev: ^Device, prog: Program, name: cstring, v: f32) {
-	gl.UseProgram(prog.id)
-	loc := gl.GetUniformLocation(prog.id, name)
+	st := gl_state(dev)
+	gl_use_program(st, prog.id)
+	loc := gl_uniform_loc(st, prog.id, name)
 	if loc >= 0 { gl.Uniform1f(loc, v) }
 }
 
 @(private)
 gl_uniform_i32 :: proc(dev: ^Device, prog: Program, name: cstring, v: i32) {
-	gl.UseProgram(prog.id)
-	loc := gl.GetUniformLocation(prog.id, name)
+	st := gl_state(dev)
+	gl_use_program(st, prog.id)
+	loc := gl_uniform_loc(st, prog.id, name)
 	if loc >= 0 { gl.Uniform1i(loc, v) }
 }
