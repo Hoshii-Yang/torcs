@@ -3,9 +3,11 @@
 | 文件 | 说明 |
 |---|---|
 | [BACKEND_REPORT.md](BACKEND_REPORT.md) | Phase 8 报告：Vulkan 接进主循环 + 三后端切换 |
+| [BUILD_TIMING.md](BUILD_TIMING.md) | 构建速度实测（Phase 13） |
 | [CONTENT_PLAN.md](CONTENT_PLAN.md) | 本轮计划：完整内容包 + 菜单真选择（2026-12-19） |
 | [CONTENT_REPORT.md](CONTENT_REPORT.md) | 内容报告 — 完整数据包 + 菜单真选择（2026-12-19） |
 | [DESIGN.md](DESIGN.md) | TORCS Odin 重构 — 设计草案 |
+| [GRAPHICS_BACKEND_REPORT.md](GRAPHICS_BACKEND_REPORT.md) | Phase 13 报告：画面管线后端（shader 急救包） |
 | [IMPLEMENT_PLAN.md](IMPLEMENT_PLAN.md) | Implement Plan — TORCS / Speed Dreams Odin 重写 |
 | [LIGHTING_REPORT.md](LIGHTING_REPORT.md) | Phase 9 报告：光照 / 天空 / 阴影 |
 | [MORNING_REPORT.md](MORNING_REPORT.md) | 晨报 — TORCS-Odin 通宵推进（2026-12-18 夜） |
@@ -17,6 +19,7 @@
 | [PHASE8_PLAN.md](PHASE8_PLAN.md) | Phase 8 计划：Vulkan 接进主循环 + 三后端切换 |
 | [PHASE9_PLAN.md](PHASE9_PLAN.md) | Phase 9 计划：光照 / 天空盒 / 阴影 |
 | [PROGRESS.md](PROGRESS.md) | Progress |
+| [REPO_OPTIMIZATION_REPORT.md](REPO_OPTIMIZATION_REPORT.md) | Phase 13 报告：仓库全面优化 |
 | [SCENE_REPORT.md](SCENE_REPORT.md) | 场景报告 — 赛道 ACC 场景加载（2026-12-19，Phase 7） |
 | [TELEMETRY_PLAN.md](TELEMETRY_PLAN.md) | Phase 10 计划：与原版 Speed Dreams 遥测对账 |
 | [TELEMETRY_REPORT.md](TELEMETRY_REPORT.md) | Phase 10 报告：与原版 Speed Dreams 遥测对账 |
