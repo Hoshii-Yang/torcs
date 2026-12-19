@@ -1,6 +1,6 @@
 # T-Odin-RCS
 
-**当前版本：alpha 1.0.8**
+**当前版本：alpha2.0.0_91**
 
 **The Odin Racing Car Simulator（TORCS，风格化写法 T-Odin-RCS）**：用 Odin 重写 TORCS / Speed Dreams。保留原版功能与数据兼容，换编译快、支持热重载的语言重构实现。AI 全砍，单人计时。GPLv2-or-later，移植代码保留原作者署名。
 
@@ -22,7 +22,7 @@
 - 自研 RHI 三后端：OpenGL 4.6 / Vulkan / D3D11 同数学，GL↔Vulkan 运行时 B 键切换
 - 烘焙环境反射（静态 env map + Fresnel + 金属漆片 + 清漆高光带），非实时反射
 - 双级联 CSM 阴影 + Blob 柔影（随太阳仰角联动，正午偏深、黄昏柔灰）
-- 天空全景/渐变 + 太阳辉光 + 高度雾，时段（正午/清晨/黄昏）与阴天预设
+- 天空全景/渐变 + 太阳辉光 + 高度雾，场景档：时段（白天/清晨/黄昏/黑夜）× 天气（晴/阴/雾），菜单与 `--time day|dusk|night --weather clear|overcast|fog` 可调、settings.cfg 持久化（黑夜车头锥光待 shader，尾灯辉光已增强）
 - ACES 色调映射、MSAA 4x、各向异性 8x、程序化路面细节、烘焙 AO
 - 车窗浅黑半透明、尾灯自发光、材质分级（草地橄榄绿/护栏高光条/路肩提鲜）
 - 近景尾追默认机位，分辨率/全屏 F11
@@ -37,7 +37,9 @@
 ### 平台
 - Linux / Windows（VS Build Tools + SDL3），目标硬件 i7-4702MQ / GTX 950M 2GB / 8GB
 - 推荐：1080p + GL + shadows low + MSAA4 + aniso8
-- 手机版理论可行（Android+Vulkan），分辨率缩放待做
+- 低配预设 `--preset low`（720p + render_scale 0.5 + MSAA/反射/bloom/AO 关，目标一体机核显 30 帧）；`--preset medium|high|ultra` 同菜单 QUALITY bundle
+- 动态分辨率 `--dynamic-res on --dyn-target-ms 33`：帧时 EMA 自动步降 render_scale（下限 0.5），UI 原生分辨率；low 预设默认开
+- 手机版理论可行（Android+Vulkan）
 
 
 ## 截图
@@ -49,6 +51,10 @@
 ![默认尾追](docs/shots/paint021-hd-default.jpg)
 ![车辆选择](docs/shots/menu-alpha-cars.jpg)
 ![Boxer](docs/shots/cars-sc-boxer-96.jpg)
+![白天](docs/shots/alpha2-scene-day.jpg)
+![黄昏](docs/shots/alpha2-scene-dusk.jpg)
+![黑夜](docs/shots/alpha2-scene-night.jpg)
+![雾](docs/shots/alpha2-scene-fog.jpg)
 
 ## 快速开始
 
@@ -57,6 +63,8 @@
 ./build/torcs-odin --menu
 ./build/torcs-odin --res 1920x1080 --backend gl --shadows low --msaa 4 --aniso 8
 ./build/torcs-odin --track corkscrew --car 36gp-milano-12c36
+./build/torcs-odin --time night --weather fog
+./build/torcs-odin --preset low
 ```
 
 Windows：VS Build Tools（C++ 桌面）+ Odin dev-2026-12-nightly + SDL3 3.2.28 + Python 3：
