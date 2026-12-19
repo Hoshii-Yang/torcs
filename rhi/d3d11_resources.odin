@@ -218,6 +218,12 @@ float4 ps_sky(SkyOut i) : SV_Target {
 	float3 c;
 	if ((flags & 1) != 0) {
 		c = u_tex.Sample(u_samp, i.uv).rgb;
+		float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+		c = clamp(lerp(float3(luma, luma, luma), c,
+			max(u_env_params.z, 0.0)), 0.0, 1.0);
+		float k = clamp(u_env_params.z - 1.0, 0.0, 1.0);
+		c = clamp(c * float3(1.0 - 0.32 * k, 1.0 - 0.12 * k,
+			1.0 + 0.28 * k) * (1.0 - 0.22 * k), 0.0, 1.0);
 	} else {
 		float h = clamp(normalize(i.dir).z, 0.0, 1.0);
 		float t = pow(h, 0.55);

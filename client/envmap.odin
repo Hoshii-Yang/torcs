@@ -94,7 +94,10 @@ build_env_map :: proc(dev: ^rhi.Device, l: ^Lighting,
 			dir := [3]f32{sin_p * math.cos(az), sin_p * math.sin(az), cos_p}
 			c: [3]f32
 			if use_pano {
-				c = env_sample_pano(sky, dir)
+				// Same saturation as the sky shader so paint
+				// reflections match the visible sky.
+				c = sky_pano_calibrate(env_sample_pano(sky, dir),
+					l.sky_saturation)
 				// Blend the lower hemisphere to ground colour: the
 				// panorama bottom is scenery at eye level, not the
 				// surface under the car.

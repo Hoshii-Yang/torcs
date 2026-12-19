@@ -32,6 +32,7 @@ Lighting :: struct {
 	bloom:        f32, // Phase 14 sun glow intensity (0 = off)
 	cascades:     bool, // Phase 14 dual-cascade CSM
 	reflections:  f32, // Phase 15 baked env reflection strength (0 = off)
+	sky_saturation: f32, // Phase 16 sky colour saturation (1 = raw)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -55,6 +56,7 @@ lighting_defaults :: proc() -> Lighting {
 		bloom = 0.55,
 		cascades = true,
 		reflections = 0.7,
+		sky_saturation = 2.0,
 	}
 }
 
@@ -128,6 +130,63 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 		l.sun_dir.z = 0.05
 		l.sun_dir = norm3(l.sun_dir)
 	}
+	// Sky/fog calibration (Phase 16). Gradient colours are baked
+	// here; panorama texels get the same saturation in the sky
+	// shader (env.z), so do not double-apply to the horizon when a
+	// panorama is in use -- fog still needs the blue push because
+	// the raw XML background is near-grey and distance fog blended
+	// to grey against the sky.
+	grad_sat := min(l.sky_saturation, 1.45)
+	if l.preset == "" {
+		// Push near-grey backgrounds toward clear-sky blue.
+		blue := [3]f32{0.62, 0.74, 0.88}
+		mixb := proc(a, b: [3]f32, t: f32) -> [3]f32 {
+			return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+				a.z + (b.z - a.z) * t}
+		}
+		l.fog_color = sky_saturate(mixb(l.fog_color, blue, 0.65),
+			grad_sat)
+		l.sky_horizon = l.fog_color
+		l.sky_zenith = sky_saturate(l.sky_zenith, grad_sat)
+	} else {
+		l.fog_color = sky_saturate(l.fog_color, grad_sat)
+		l.sky_horizon = sky_saturate(l.sky_horizon, grad_sat)
+		l.sky_zenith = sky_saturate(l.sky_zenith, grad_sat)
+	}
+}
+
+
+// Phase 16 sky calibration: upstream panoramas and XML background
+// colours are pale/grey (Jarama pano zenith ~(.52,.66,.85), horizon
+// ~(.79,.83,.79), background (.5,.5,.55)) and ACES + warm temperature
+// desaturates further, so the sky read grey. Saturate around luma
+// (GT4-style clear blue / vivid dusk); the same function runs in the
+// sky shader for panorama texels and in env-map baking, so visible
+// sky, fog and car-paint reflections agree.
+sky_saturate :: proc(c: [3]f32, sat: f32) -> [3]f32 {
+	luma := 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z
+	return {
+		clamp(luma + (c.x - luma) * sat, 0, 1),
+		clamp(luma + (c.y - luma) * sat, 0, 1),
+		clamp(luma + (c.z - luma) * sat, 0, 1),
+	}
+}
+
+// Panorama-only extra: saturation alone cannot fix near-grey
+// horizon texels (clouds/haze), so also push blue and pull red --
+// the GT4 clear-day look. Mirrored in sky shaders; preset gradient
+// skies (dusk/morning) skip the blue push to stay warm.
+sky_pano_calibrate :: proc(c: [3]f32, sat: f32) -> [3]f32 {
+	k := clamp(sat - 1, 0, 1)
+	v := sky_saturate(c, sat)
+	// Brightness pull-down too: ACES lifts pale texels back to
+	// near-white, GT4 skies sit deeper.
+	b := 1 - 0.22 * k
+	return {
+		clamp(v.x * (1 - 0.32 * k) * b, 0, 1),
+		clamp(v.y * (1 - 0.12 * k) * b, 0, 1),
+		clamp(v.z * (1 + 0.28 * k) * b, 0, 1),
+	}
 }
 
 SHADOW_RADIUS :: f32(36) // near cascade ortho half-extent (m)
@@ -189,7 +248,8 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	far_texel := far_size > 0 ? 1.0 / f32(far_size) : 0
 	fu.cascade = {SHADOW_SPLIT, SHADOW_BLEND, far_texel,
 		l.enabled ? l.bloom : 0}
-	fu.env = {l.enabled ? l.reflections : 0, ENV_MAX_LOD, 0, 0}
+	fu.env = {l.enabled ? l.reflections : 0, ENV_MAX_LOD,
+		l.enabled ? l.sky_saturation : 1, 0}
 	return fu
 }
 

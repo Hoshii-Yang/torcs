@@ -107,7 +107,7 @@ Frame_Uniforms :: struct {
 	light_vp_far: [16]f32,
 	cascade:      [4]f32,
 	// Phase 15 GT-style baked reflections: env = (strength 0 = off,
-	// max env mip lod, unused, unused). The static equirect env map
+	// max env mip lod, sky saturation, unused). The static equirect env map
 	// itself is bound with set_env_texture.
 	env:          [4]f32,
 }

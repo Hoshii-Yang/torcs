@@ -12,12 +12,20 @@ uniform vec4 u_grade;
 uniform vec4 u_sun_dir;
 uniform vec4 u_sun_color;
 uniform vec4 u_cascade; // w = bloom (sun glow) intensity
+uniform vec4 u_env_params; // z = sky saturation (Phase 16)
 out vec4 frag;
 void main() {
 	int flags = int(u_mat_emis_flags.w + 0.5);
 	vec3 c;
 	if ((flags & 1) != 0) {
 		c = texture(u_tex, v_uv).rgb;
+		// Panorama art is pale and ACES desaturates further:
+		// saturate around luma for GT4-style clear sky. Gradient
+		// colours are pre-calibrated on CPU, pano texels here.
+		float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+		c = clamp(mix(vec3(luma), c, max(u_env_params.z, 0.0)), 0.0, 1.0);
+		float k = clamp(u_env_params.z - 1.0, 0.0, 1.0);
+		c = clamp(c * vec3(1.0 - 0.32 * k, 1.0 - 0.12 * k, 1.0 + 0.28 * k) * (1.0 - 0.22 * k), 0.0, 1.0);
 	} else {
 		float h = normalize(v_dir).z;
 		float t = pow(clamp(h, 0.0, 1.0), 0.55);

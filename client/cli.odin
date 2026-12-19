@@ -232,6 +232,8 @@ parse_args :: proc(args: []string) -> Client_Config {
 				if args[i+1] == "off" { cfg.lighting.reflections = 0 } else if args[i+1] == "on" { cfg.lighting.reflections = 0.7 } else { cfg.lighting.reflections, _ = strconv.parse_f32(args[i+1]) }
 				i += 1
 			}
+		case "--sky-saturation":
+			if i + 1 < len(args) { cfg.lighting.sky_saturation, _ = strconv.parse_f32(args[i+1]); i += 1 }
 		case "--time":
 			if i + 1 < len(args) { cfg.lighting.preset = args[i+1]; i += 1 }
 		case "--scene":

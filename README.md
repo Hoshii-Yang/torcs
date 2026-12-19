@@ -191,6 +191,7 @@ python3 tools/telemetry/analyze.py
 | `--cascades on\|off` | 双级联 CSM 阴影（近 36m + 远 170m） | on |
 | `--bloom on\|off\|<强度>` | 太阳辉光（解析式 bloom 替代） | 0.55 |
 | `--reflections on\|off\|<强度>` | GT 式烘焙环境反射（静态等距柱状环境图+Fresnel，非实时） | 0.7 |
+| `--sky-saturation <值>` | 天空饱和度校准（1=原始全景/背景色，GT4 式通透蓝） | 2.0 |
 | `--scene on\|off\|both`（T 键） | ACC 场景 / ribbon | on |
 | `--autopilot --frames N --screenshot <png>` | 无头确定性驾驶+截图 | — |
 | `--bench` | 性能基准（帧时间/draws/三角/CPU 分段） | — |

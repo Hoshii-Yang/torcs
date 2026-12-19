@@ -16,6 +16,7 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 u_grade;
 	mat4 u_light_vp_far;
 	vec4 u_cascade;
+	vec4 u_env_params; // z = sky saturation (Phase 16)
 } frame;
 layout(set = 1, binding = 1) uniform sampler2D u_shadow;
 layout(set = 1, binding = 2) uniform sampler2D u_shadow_far;
@@ -32,6 +33,10 @@ void main() {
 	vec3 c;
 	if ((flags & 1) != 0) {
 		c = texture(u_tex, v_uv).rgb;
+		float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+		c = clamp(mix(vec3(luma), c, max(frame.u_env_params.z, 0.0)), 0.0, 1.0);
+		float k = clamp(frame.u_env_params.z - 1.0, 0.0, 1.0);
+		c = clamp(c * vec3(1.0 - 0.32 * k, 1.0 - 0.12 * k, 1.0 + 0.28 * k) * (1.0 - 0.22 * k), 0.0, 1.0);
 	} else {
 		float h = normalize(v_dir).z;
 		float t = pow(clamp(h, 0.0, 1.0), 0.55);
