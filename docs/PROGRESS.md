@@ -13,3 +13,4 @@
 - 2026-12-18 15:30 Phase 4.3-4.4 菜单(--menu 选赛道/车+操作说明，截图验证)+miniaudio 引擎声(官方360.wav 循环 pitch 随转速，本机无声卡走 null 设备)+SDL3 手柄轴映射(无实机验证)
 - 2026-12-18 15:31 Phase 5.4 发布构建 build.sh release（-o:speed 单二进制）+README，Xvfb 运行验证
 - 2026-12-18 15:39 Phase 5.1-5.2 Vulkan 后端(1166行,SwiftShader 软件验证)+D3D11 后端(windows_amd64 check 通过,未实机);5.3 SimuV4 六开关(ABS/TCL/ESP/单轮制动/胎温胎损/空气刹车)27测试全绿,黄金 hash 不变
+- 2026-12-19 Phase 6 内容包+真菜单：官方 assets.json 拉完整内容 74 赛道+92 车（3.44GB 下载/sha256 全过/解压 5.1GB 进 gitignore data/），加 base 共 75 赛道+93 车；content/ 目录扫描、sim.from_vehicle 车辆 XML 转物理参数（与硬编码 cavallo 对账）、tools/sweep 全量扫测 75/75 赛道+93/93 车可加载（2 赛道闭合误差 3m 警告、4 车无 ACC 模型走占位盒）；菜单双列分类真选择（Tab/方向键/PgUp/PgDn/Enter 加载）、--track/--car/--list；autopilot 截图验证 Corkscrew/Nordschleife/dirt-2/Jarama × LS-GT2/36GP/Supercars/Stock；46 测试全绿、黄金 hash 433eadd9 不变。报告 docs/CONTENT_REPORT.md

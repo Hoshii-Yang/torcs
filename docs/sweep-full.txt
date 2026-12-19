@@ -1,0 +1,171 @@
+catalog: 75 tracks, 93 cars
+TRACK ok   aalborg                      circuit      48 seg    2587.5 m closure 0.0015 m 
+TRACK ok   ardennen-spa                 circuit      66 seg    7036.7 m closure 0.0563 m 
+TRACK ok   braga                        circuit      48 seg    2871.3 m closure 0.1754 m 
+TRACK ok   brondehach                   circuit      91 seg    3997.2 m closure 0.0043 m 
+TRACK ok   bueno                        circuit      69 seg    4999.4 m closure 0.0010 m 
+TRACK ok   chemisay                     circuit      31 seg    3185.8 m closure 0.0505 m 
+TRACK ok   corkscrew                    circuit      66 seg    3649.9 m closure 0.0130 m 
+TRACK ok   dijon                        circuit      32 seg    3823.3 m closure 0.0010 m 
+TRACK ok   espie                        circuit      53 seg    4441.3 m closure 0.0003 m 
+TRACK ok   hidden-valley                circuit      60 seg    7569.0 m closure 0.0079 m 
+TRACK ok   Imula                        circuit      70 seg    4443.2 m closure 3.0485 m WARN closure>1m
+TRACK ok   jarama                       circuit      64 seg    3857.3 m closure 0.0008 m 
+TRACK ok   karwada                      circuit      59 seg    6337.9 m closure 0.2624 m 
+TRACK ok   kurpfalzring                 circuit      67 seg    6923.1 m closure 0.0053 m 
+TRACK ok   migrants                     circuit      51 seg    5186.8 m closure 0.0032 m 
+TRACK ok   ruudskogen                   circuit      51 seg    3325.0 m closure 0.0828 m 
+TRACK ok   sao-paulo                    circuit      65 seg    4386.4 m closure 0.0031 m 
+TRACK ok   tuna                         circuit     139 seg    3354.2 m closure 0.0005 m 
+TRACK ok   brno                         circuit      83 seg    5366.2 m closure 0.0027 m 
+TRACK ok   melbourne                    circuit      54 seg    5353.2 m closure 0.0022 m 
+TRACK ok   racepark                     circuit      49 seg    4633.9 m closure 0.6848 m 
+TRACK ok   racepark3                    circuit      75 seg    7240.2 m closure 0.0464 m 
+TRACK ok   garage                       development    8 seg     514.2 m closure 0.0000 m 
+TRACK ok   Derby1                       dirt         42 seg    2519.0 m closure 0.1925 m 
+TRACK ok   dirt-1                       dirt         25 seg    1072.9 m closure 0.0001 m 
+TRACK ok   dirt-2                       dirt         53 seg    1005.6 m closure 0.0000 m 
+TRACK ok   dirt-4                       dirt         40 seg    3260.4 m closure 0.0004 m 
+TRACK ok   dirt-6                       dirt         42 seg    3147.5 m closure 0.0000 m 
+TRACK ok   dirt-5                       dirt         72 seg    6892.8 m closure 0.0318 m 
+TRACK ok   garguree                     dirt         38 seg    2253.5 m closure 0.0355 m 
+TRACK ok   mixed-1                      dirt         32 seg    1014.2 m closure 0.0002 m 
+TRACK ok   mixed-2                      dirt         38 seg    1412.9 m closure 0.0002 m 
+TRACK ok   sandpit                      dirt         45 seg    2560.5 m closure 3.6432 m WARN closure>1m
+TRACK ok   Snow-Olsen                   dirt         53 seg    2913.2 m closure 0.1375 m 
+TRACK ok   trackfest                    dirt         76 seg    6698.3 m closure 0.9779 m 
+TRACK ok   woodenrally                  dirt         78 seg    4993.4 m closure 0.9803 m 
+TRACK ok   petit                        gprix        82 seg    4132.4 m closure 0.0027 m 
+TRACK ok   bathfish                     karting      39 seg    1483.3 m closure 0.3551 m 
+TRACK ok   racearena                    karting      38 seg    1625.6 m closure 0.0566 m 
+TRACK ok   alicante                     road         65 seg    4444.6 m closure 0.0033 m 
+TRACK ok   allondaz                     road         82 seg    6804.9 m closure 0.0050 m 
+TRACK ok   lombaro                      road         33 seg    3243.6 m closure 0.0000 m 
+TRACK ok   charmey                      road         39 seg    2843.1 m closure 0.0086 m 
+TRACK ok   e-track-4                    road         55 seg    7041.7 m closure 0.0015 m 
+TRACK ok   inuksuk                      road         38 seg    3773.6 m closure 0.0713 m 
+TRACK ok   longjour                     road        142 seg   13721.6 m closure 0.0417 m 
+TRACK ok   ole-road-1                   road         71 seg    6282.8 m closure 0.0044 m 
+TRACK ok   peters                       road         55 seg    2923.6 m closure 0.0073 m 
+TRACK ok   pinabashi                    road         24 seg    2057.6 m closure 0.0011 m 
+TRACK ok   prenzlau                     road         43 seg    3260.4 m closure 0.0004 m 
+TRACK ok   salty                        road         55 seg    4280.4 m closure 0.0050 m 
+TRACK ok   spring                       road        227 seg   22716.8 m closure 0.0328 m 
+TRACK ok   street-1                     road         36 seg    3852.6 m closure 0.0674 m 
+TRACK ok   Summer-Olsen                 road         53 seg    2913.2 m closure 0.1375 m 
+TRACK ok   torino                       road         99 seg    5460.4 m closure 0.0022 m 
+TRACK ok   atlanta                      road         59 seg    4503.1 m closure 0.0034 m 
+TRACK ok   auriac                       road         70 seg    4208.4 m closure 0.0020 m 
+TRACK ok   nordschleife                 road        212 seg   22457.7 m closure 0.0120 m 
+TRACK ok   a-speedway                   speedway     12 seg    1908.3 m closure 0.0000 m 
+TRACK ok   arizona                      speedway     18 seg    1613.4 m closure 0.0025 m 
+TRACK ok   b-speedway                   speedway     17 seg    3999.1 m closure 0.0000 m 
+TRACK ok   c-speedway                   speedway     12 seg    3294.4 m closure 0.0000 m 
+TRACK ok   caddo                        speedway     17 seg    2417.8 m closure 0.0099 m 
+TRACK ok   d-speedway                   speedway     11 seg    3427.4 m closure 0.0000 m 
+TRACK ok   e-speedway                   speedway     20 seg    4103.8 m closure 0.0000 m 
+TRACK ok   e-track-5                    speedway     15 seg    1621.7 m closure 0.0000 m 
+TRACK ok   f-speedway                   speedway     20 seg    3703.8 m closure 0.0000 m 
+TRACK ok   longpond                     speedway     18 seg    4025.8 m closure 0.0115 m 
+TRACK ok   manton                       speedway     11 seg    2311.8 m closure 0.0069 m 
+TRACK ok   mile                         speedway     17 seg    1660.8 m closure 0.0000 m 
+TRACK ok   milky-five                   speedway     28 seg    4023.3 m closure 0.0009 m 
+TRACK ok   newton                       speedway     11 seg    2977.6 m closure 0.0018 m 
+TRACK ok   sunshine                     speedway     19 seg    4027.5 m closure 0.0046 m 
+TRACK ok   tennessee                    speedway     12 seg     857.8 m closure 0.0003 m 
+TRACK ok   alamo                        speedway     16 seg    2440.3 m closure 0.1509 m 
+tracks: 75 ok, 2 warn, 0 fail
+CAR ok   22mp1-sector-mcl36           22MP1             768 kg 7 gears peak   679 Nm @ 15000 rpm []
+CAR ok   23mp1-archer-amr23           23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   23mp1-cavallo-sc23           23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   23mp1-conner-mcl37           23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   23mp1-gammachevre-gc04       23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   23mp1-konijn-vf23            23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   23mp1-milano-c43             23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   23mp1-scarletgoat-sg19       23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   23mp1-silber-w14             23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   23mp1-vosges-v523            23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   23mp1-wilton-fw45            23MP1             768 kg 8 gears peak   686 Nm @ 15600 rpm []
+CAR ok   36gp-ettore-t59              36GP              710 kg 4 gears peak   385 Nm @ 7500 rpm []
+CAR ok   36gp-milano-12c36            36GP              755 kg 4 gears peak   533 Nm @ 7500 rpm []
+CAR ok   36gp-motorunion-typec        36GP              804 kg 5 gears peak   853 Nm @ 7000 rpm []
+CAR ok   36gp-silber-w25b             36GP              803 kg 4 gears peak   565 Nm @ 8500 rpm []
+CAR ok   36gp-tridenti-6c34           36GP              680 kg 4 gears peak   310 Nm @ 8500 rpm []
+CAR ok   36gp-tridenti-v8ri           36GP              750 kg 4 gears peak   465 Nm @ 7500 rpm []
+CAR ok   67gp-cavallo-123             67GP              628 kg 5 gears peak   257 Nm @ 10000 rpm []
+CAR ok   67gp-guthrie-eagle           67GP              620 kg 5 gears peak   390 Nm @ 9500 rpm []
+CAR ok   67gp-kuiper-t81              67GP              690 kg 5 gears peak   308 Nm @ 10000 rpm []
+CAR ok   67gp-mango-ms7               67GP              590 kg 5 gears peak   177 Nm @ 10000 rpm []
+CAR ok   67gp-murasama-37a            67GP              690 kg 5 gears peak   314 Nm @ 10000 rpm []
+CAR ok   67gp-upping-ut19             67GP              640 kg 5 gears peak   348 Nm @ 9000 rpm []
+CAR ok   fun-racer                    Fun-Racer         715 kg 5 gears peak   183 Nm @ 7450 rpm []
+CAR ok   ls1-archer-r9                LS-GT1           1225 kg 6 gears peak   745 Nm @ 10000 rpm []
+CAR ok   ls1-newcastle-fury           LS-GT1           1215 kg 6 gears peak   850 Nm @ 8100 rpm []
+CAR ok   ls1-taipan-ltsr              LS-GT1           1215 kg 6 gears peak   815 Nm @ 8000 rpm []
+CAR ok   ls1-vulture-v5r              LS-GT1           1180 kg 6 gears peak   770 Nm @ 7500 rpm []
+CAR ok   ls2-boxer-96rsr              LS-GT2           1170 kg 6 gears peak   405 Nm @ 9250 rpm []
+CAR ok   ls2-cavallo-360r             LS-GT2           1180 kg 6 gears peak   410 Nm @ 11000 rpm []
+CAR ok   ls2-morley-r900              LS-GT2           1220 kg 6 gears peak   637 Nm @ 9000 rpm []
+CAR ok   ls2-vortex-gt                LS-GT2           1070 kg 6 gears peak   485 Nm @ 10000 rpm []
+CAR ok   mp1-vicente                  MP1               605 kg 7 gears peak   410 Nm @ 20000 rpm []
+CAR ok   mp10-tuxkart                 MP10              250 kg 7 gears peak    92 Nm @ 20000 rpm []
+CAR ok   mp5-fmc                      MP5               495 kg 4 gears peak   188 Nm @ 6175 rpm []
+CAR ok   mp5-fmc-drift                MP5               495 kg 4 gears peak   188 Nm @ 6175 rpm ["no-acc-model"]
+CAR ok   mp5-fmc-speedy               MP5               495 kg 4 gears peak   188 Nm @ 6175 rpm ["no-acc-model"]
+CAR ok   mpa11-murasama               MPA11             796 kg 6 gears peak   484 Nm @ 10500 rpm []
+CAR ok   mpa11-murasama-v41           MPA11             796 kg 6 gears peak   484 Nm @ 10500 rpm []
+CAR ok   mpa12-deckard                MPA12             717 kg 6 gears peak   483 Nm @ 13000 rpm []
+CAR ok   mpa12-murasama               MPA12             717 kg 6 gears peak   483 Nm @ 13000 rpm []
+CAR ok   mpa12-spirit                 MPA12             717 kg 6 gears peak   478 Nm @ 13000 rpm []
+CAR ok   MPE-Arc                      MPE               840 kg 1 gears peak   900 Nm @ 20000 rpm []
+CAR ok   preview-milano-155           Preview          1115 kg 6 gears peak   314 Nm @ 13000 rpm []
+CAR ok   preview-murasama-coffee      Preview           735 kg 5 gears peak   159 Nm @ 8000 rpm ["no-acc-model"]
+CAR ok   rs1-fmc-centre04             RS               1230 kg 6 gears peak   550 Nm @ 10000 rpm []
+CAR ok   rs1-kafka-color              RS               1230 kg 6 gears peak   550 Nm @ 10000 rpm []
+CAR ok   rs2-saxxon-hatcho            RS               1205 kg 5 gears peak   353 Nm @ 10000 rpm []
+CAR ok   ref-boxer-gt3-rs-2010        References       1470 kg 6 gears peak  2000 Nm @ 9000 rpm ["no-acc-model"]
+CAR ok   sgtp-archer-gbr9             SD-GTP           1080 kg 6 gears peak   747 Nm @ 8200 rpm []
+CAR ok   sgtp-boxer-gt98              SD-GTP           1080 kg 6 gears peak   747 Nm @ 8200 rpm []
+CAR ok   sgtp-newcastle-fury          SD-GTP           1080 kg 6 gears peak   747 Nm @ 8200 rpm []
+CAR ok   sgtp-satriani-razzogr        SD-GTP           1080 kg 6 gears peak   747 Nm @ 8200 rpm []
+CAR ok   sgtp-spirit-roselt           SD-GTP           1080 kg 6 gears peak   747 Nm @ 8200 rpm []
+CAR ok   sgtp-taipan-gtsp             SD-GTP           1080 kg 6 gears peak   747 Nm @ 8200 rpm []
+CAR ok   sgtp-vulture-v5r             SD-GTP           1080 kg 6 gears peak   747 Nm @ 8200 rpm []
+CAR ok   srw-boxer-ts                 SRW              1527 kg 7 gears peak   750 Nm @ 7500 rpm []
+CAR ok   srw-kanagawa-gtr             SRW              1782 kg 6 gears peak   632 Nm @ 8000 rpm []
+CAR ok   srw-kongei-kk8s              SRW              1250 kg 6 gears peak   750 Nm @ 8000 rpm []
+CAR ok   srw-sector-p4                SRW              1476 kg 7 gears peak   600 Nm @ 10000 rpm []
+CAR ok   stock-fmc-71tortilla         Stock            1180 kg 4 gears peak   572 Nm @ 8190 rpm []
+CAR ok   stock-mercurial-71coldfront  Stock            1180 kg 4 gears peak   572 Nm @ 8190 rpm []
+CAR ok   stock-plethora-71rumrunner   Stock            1180 kg 4 gears peak   572 Nm @ 8190 rpm []
+CAR ok   stock-taipan-71chaparral     Stock            1180 kg 4 gears peak   572 Nm @ 8190 rpm []
+CAR ok   stock-deckard-72montecristo  Stock            1180 kg 4 gears peak   572 Nm @ 8190 rpm []
+CAR ok   stock-patriot-72bullfighter  Stock            1180 kg 4 gears peak   572 Nm @ 8190 rpm []
+CAR ok   sc-boxer-96                  Supercars        1265 kg 6 gears peak  2000 Nm @ 10000 rpm []
+CAR ok   sc-carson-96                 Supercars        1265 kg 6 gears peak  2000 Nm @ 10000 rpm []
+CAR ok   sc-boxer-96-2                Supercars        1265 kg 6 gears peak  2000 Nm @ 10000 rpm []
+CAR ok   sc-cavallo-360               Supercars        1360 kg 6 gears peak   373 Nm @ 9000 rpm []
+CAR ok   sc-deckard-conejo            Supercars        1700 kg 6 gears peak   567 Nm @ 6930 rpm []
+CAR ok   sc-kanagawa-z35gts           Supercars        1277 kg 6 gears peak   425 Nm @ 8000 rpm []
+CAR ok   sc-kongei-kk8s               Supercars        1348 kg 6 gears peak   750 Nm @ 8000 rpm []
+CAR ok   sc-lynx-220                  Supercars        1470 kg 5 gears peak   644 Nm @ 8500 rpm []
+CAR ok   sc-murasama-nsx              Supercars        1113 kg 5 gears peak   400 Nm @ 9000 rpm []
+CAR ok   sc-spirit-300                Supercars        1440 kg 6 gears peak  2000 Nm @ 10000 rpm []
+CAR ok   ta50-deckard-conejo67        TA50             1200 kg 4 gears peak   575 Nm @ 7875 rpm []
+CAR ok   ta50-fmc-brumby67            TA50             1200 kg 4 gears peak   440 Nm @ 7875 rpm []
+CAR ok   ta50-mercurial-meerkat67     TA50             1200 kg 4 gears peak   440 Nm @ 7875 rpm []
+CAR ok   ta50-ponton-firefly68        TA50             1200 kg 4 gears peak   448 Nm @ 7875 rpm []
+CAR ok   ta50-fmc-brumby69            TA50             1200 kg 4 gears peak   473 Nm @ 7875 rpm []
+CAR ok   ta50-fmc-brumby70            TA50             1200 kg 4 gears peak   473 Nm @ 7875 rpm []
+CAR ok   ta50-plethora-tarpon70       TA50             1200 kg 4 gears peak   464 Nm @ 7875 rpm []
+CAR ok   ta50-taipan-ch70             TA50             1200 kg 4 gears peak   464 Nm @ 7875 rpm []
+CAR ok   ta50-patriot-javelina72      TA50             1180 kg 4 gears peak   492 Nm @ 7875 rpm []
+CAR ok   trb1-boxer-trbrs             TRB1             1150 kg 6 gears peak   971 Nm @ 9500 rpm []
+CAR ok   trb1-cavallo-360rb           TRB1             1150 kg 6 gears peak   971 Nm @ 10000 rpm []
+CAR ok   trb1-sector-rb1              TRB1             1150 kg 6 gears peak   523 Nm @ 10000 rpm []
+CAR ok   trb1-silber-rblk             TRB1             1150 kg 6 gears peak   560 Nm @ 10000 rpm []
+CAR ok   trb1-spirit-rb1lt            TRB1             1150 kg 6 gears peak   971 Nm @ 10000 rpm []
+CAR ok   trb1-taipan-rb1              TRB1             1150 kg 6 gears peak   515 Nm @ 10000 rpm []
+CAR ok   trb1-vieringe-5rb            TRB1             1150 kg 6 gears peak   560 Nm @ 10000 rpm []
+CAR ok   trb1-zaxxon-rb               TRB1             1150 kg 6 gears peak   517 Nm @ 10000 rpm []
+cars: 93 ok, 4 warn, 0 fail

@@ -12,34 +12,60 @@
 ```sh
 ./build.sh release   # 发布版单二进制 build/torcs-odin
 ./build.sh client    # 开发版客户端 build/client
-./build.sh test      # 全部单元测试
+./build.sh test      # 全部单元测试（46 个）
 ./build.sh golden    # 无头黄金圈回归 build/golden
 ./build.sh           # 热重载 host + game.so + client
 ```
 
-数据：`reference/speed-dreams-data/`（speed-dreams-data 仓库克隆，
-base assets：Jarama 赛道 + sc-cavallo-360）。
+## 内容（75 条赛道 + 93 台车）
+
+Speed Dreams 2.4 起内容拆仓：`speed-dreams-data` 只是 base assets
+（Jarama + sc-cavallo-360，在 `reference/`），其余赛道/车辆由官方资产库
+索引。拉完整内容（约 3.4GB 下载、解压约 5.1GB，进 gitignore 的 `data/`）：
+
+```sh
+python3 tools/fetch_content.py   # 74 赛道 + 92 车，sha256 逐项校验
+```
+
+内容许可证以 `data/assets.json` 每项标注为准（绝大多数 Free Art
+License，少数 CC-BY/GPL），作者署名也在该文件里。盘点见
+`data/MANIFEST.txt`，兼容性扫测：
+
+```sh
+~/workspace/tools/odin/odin build tools/sweep -out:build/sweep && ./build/sweep
+```
 
 ## 运行
 
 ```sh
-./build/torcs-odin --menu        # 菜单
-./build/torcs-odin               # 直接开跑
+./build/torcs-odin --menu                          # 菜单真选择
+./build/torcs-odin --track corkscrew --car 36gp-milano-12c36
+./build/torcs-odin --list                          # 列出全部内容
+./build/torcs-odin                                 # Jarama + Cavallo 360
 ./build/torcs-odin --autopilot --frames 900 --screenshot out.ppm
 ```
 
-操作：WASD/方向键驾驶，Q/E 换挡，空格手刹，R 重置，P 暂停，Esc 退出。
+菜单：Tab/←→ 切列（赛道/车辆），↑↓ 选择，PgUp/PgDn 翻页，
+Enter 加载所选进入驾驶，M 回菜单，Esc 退出。
+驾驶：WASD/方向键，Q/E 换挡，空格手刹，R 重置，P 暂停。
 手柄：左摇杆转向，RT 油门，LT 刹车。
+
+赛道分类：circuit 22（含 Jarama）/ road 19 / speedway 17 / dirt 13 /
+karting 2 / gprix 1 / development 1。
+车辆分类：23MP1、36GP、67GP、Supercars、SRW、LS-GT1/GT2、SD-GTP、
+TRB1、TA50、Stock、RS、MP5、MPA11/12 等 22 类。
 
 ## 结构
 
 - `params/` Speed Dreams 参数 XML 解析（SI 单位转换）
 - `track/` 赛道分段几何与空间查询
 - `vehicle/` 车辆参数映射
-- `sim/` SimuV2.1 物理移植（500 Hz）
+- `content/` 内容目录扫描（data/ + base assets）
+- `sim/` SimuV2.1 物理移植（500 Hz）+ vehicle XML 转物理参数
 - `race/` 物理-赛道桥接、测试车手、圈速、回放
 - `rhi/` 渲染硬件接口 + GL46/Vulkan/D3D11 后端
 - `client/` SDL3 客户端（驾驶/HUD/菜单/声音）
 - `assets/` ACC 模型加载
+- `tools/fetch_content.py` 拉完整内容包；`tools/sweep` 兼容性扫测
 - `host/` + `game/` 热重载模板
-- `docs/` 设计、implement plan、进度、晨报
+- `docs/` 设计、implement plan、进度、晨报、内容报告

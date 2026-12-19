@@ -124,8 +124,8 @@ driver_control :: proc(d: ^Test_Driver, tr: ^track.Track, car: ^sim.Car) -> sim.
 	// actual gear count; for the Cavallo this is bit-identical to the
 	// original constants, so the golden lap hash is unchanged.
 	limiter_rpm := car.params.engine.revs_limiter / RPM
-	up_rpm := limiter_rpm >= 8500 ? 8300.0 : limiter_rpm * 0.97
-	down_rpm := limiter_rpm >= 8500 ? 3800.0 : limiter_rpm * 0.45
+	up_rpm := limiter_rpm == 8500 ? 8300.0 : limiter_rpm * (8300.0 / 8500.0)
+	down_rpm := limiter_rpm == 8500 ? 3800.0 : limiter_rpm * (3800.0 / 8500.0)
 	gear_cap := min(6, car.st.trans.gear_max)
 	if car.st.engine.rads > up_rpm * RPM && d.gear < gear_cap && car.st.trans.gear == d.gear {
 		d.gear += 1

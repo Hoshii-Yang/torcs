@@ -164,7 +164,7 @@ draw_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
 			color := is_sel ? yellow : (active ? white : grey)
 			prefix := is_sel ? "> " : "  "
 			text := labels[idx]
-			if len(text) > 27 { text = text[:27] }
+			if len(text) > 21 { text = text[:21] }
 			hud_text(verts, indices, strings.concatenate({prefix, text}, context.temp_allocator),
 				x, y, 0.052, color)
 		}
