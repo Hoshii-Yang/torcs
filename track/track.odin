@@ -113,9 +113,33 @@ Piece :: struct {
 	arc_length: f64, // geometric length of the piece (radius*sweep or straight length)
 }
 
+// Environment is the track XML "Graphic" section lighting setup
+// (upstream grtrack): background/ambient/diffuse/specular colours and
+// the sun light position. Defaults match a generic clear day when the
+// section or a field is absent. light_pos is a direction source in
+// world coordinates (x east, y north, z up); only its direction is
+// used by the client.
+Environment :: struct {
+	background: [3]f64,
+	ambient:    [3]f64,
+	diffuse:    [3]f64,
+	specular:   [3]f64,
+	light_pos:  [3]f64,
+	has_light:  bool, // Graphic/light position present in the file
+}
+
+DEFAULT_ENVIRONMENT :: Environment {
+	background = {0.45, 0.65, 0.85},
+	ambient    = {0.25, 0.25, 0.25},
+	diffuse    = {1, 1, 1},
+	specular   = {0.3, 0.3, 0.3},
+	light_pos  = {0.5, -0.5, 1},
+}
+
 Track :: struct {
 	name:         string, // Header/name, owned
 	category:     string, // owned
+	env:          Environment,
 	width:        f64, // Main Track width, m
 	surface_name: string, // Main Track surface, owned
 	profil_steps_length: f64, // Main Track default sub-step length, m
@@ -177,6 +201,7 @@ load :: proc(root: ^params.Node, allocator := context.allocator) -> (^Track, Err
 
 	tr.name = strings.clone(params.get_str(root, "Header/name", root.name), allocator)
 	tr.category = strings.clone(params.get_str(root, "Header/category", ""), allocator)
+	tr.env = read_environment(root)
 	tr.width = params.get_num(main, "width", 10)
 	tr.surface_name = strings.clone(params.get_str(main, "surface", "asphalt"), allocator)
 	tr.profil_steps_length = params.get_num(main, "profil steps length", 0)
@@ -266,6 +291,34 @@ load :: proc(root: ^params.Node, allocator := context.allocator) -> (^Track, Err
 }
 
 @(private)
+// read_environment parses the Graphic section; every field falls back
+// to DEFAULT_ENVIRONMENT independently.
+read_environment :: proc(root: ^params.Node) -> Environment {
+	env := DEFAULT_ENVIRONMENT
+	g := params.get_section(root, "Graphic")
+	if g == nil { return env }
+	rgb :: proc(g: ^params.Node, prefix: string, def: [3]f64) -> [3]f64 {
+		return {
+			params.get_num(g, strings.concatenate({prefix, " R"}, context.temp_allocator), def.x),
+			params.get_num(g, strings.concatenate({prefix, " G"}, context.temp_allocator), def.y),
+			params.get_num(g, strings.concatenate({prefix, " B"}, context.temp_allocator), def.z),
+		}
+	}
+	env.background = rgb(g, "background color", env.background)
+	env.ambient = rgb(g, "ambient color", env.ambient)
+	env.diffuse = rgb(g, "diffuse color", env.diffuse)
+	env.specular = rgb(g, "specular color", env.specular)
+	if params.has(g, "light position x") || params.has(g, "light position z") {
+		env.light_pos = {
+			params.get_num(g, "light position x", 0),
+			params.get_num(g, "light position y", 0),
+			params.get_num(g, "light position z", 0),
+		}
+		env.has_light = env.light_pos != {0, 0, 0}
+	}
+	return env
+}
+
 read_strip :: proc(parent: ^params.Node, name: string, allocator: runtime.Allocator) -> Side_Strip {
 	node := params.get_section(parent, name)
 	if node == nil {

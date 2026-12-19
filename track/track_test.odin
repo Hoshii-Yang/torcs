@@ -269,3 +269,36 @@ test_legacy_segments_section :: proc(t: ^testing.T) {
 		testing.expect(t, tr.closure_error < 0.01, "oval closes")
 	}
 }
+
+// 9.0: Graphic section environment (sun/ambient/diffuse/background).
+@(test)
+test_environment_parse :: proc(t: ^testing.T) {
+	tr := load_jarama(t)
+	defer destroy(tr)
+	// Jarama.xml Graphic: bg 0.5/0.5/0.55, amb 0.2, diffuse 1,
+	// specular 0.1, light position 4400/-9000/3000.
+	expect_approx(t, tr.env.background.z, 0.55, 1e-12, "bg B")
+	expect_approx(t, tr.env.ambient.x, 0.2, 1e-12, "ambient R")
+	expect_approx(t, tr.env.diffuse.y, 1, 1e-12, "diffuse G")
+	expect_approx(t, tr.env.specular.x, 0.1, 1e-12, "specular R")
+	testing.expect(t, tr.env.has_light, "jarama has light position")
+	expect_approx(t, tr.env.light_pos.x, 4400, 1e-9, "light x")
+	expect_approx(t, tr.env.light_pos.y, -9000, 1e-9, "light y")
+	expect_approx(t, tr.env.light_pos.z, 3000, 1e-9, "light z")
+
+	// No Graphic section: defaults, no light.
+	xml := `<params name="bare"><section name="Main Track">` +
+		`<section name="Track Segments">` +
+		`<section name="s1"><attstr name="type" val="str"/><attnum name="lg" val="100"/></section>` +
+		`<section name="t1"><attstr name="type" val="lft"/><attnum name="arc" val="180" unit="deg"/><attnum name="radius" val="50"/></section>` +
+		`<section name="s2"><attstr name="type" val="str"/><attnum name="lg" val="100"/></section>` +
+		`<section name="t2"><attstr name="type" val="lft"/><attnum name="arc" val="180" unit="deg"/><attnum name="radius" val="50"/></section>` +
+		`</section></section></params>`
+	root := must_parse(t, xml)
+	defer destroy_params(root)
+	tr2, err := load(root)
+	testing.expect_value(t, err, Error.None)
+	defer destroy(tr2)
+	testing.expect(t, !tr2.env.has_light, "bare track has no light")
+	expect_approx(t, tr2.env.ambient.x, DEFAULT_ENVIRONMENT.ambient.x, 1e-12, "default ambient")
+}
