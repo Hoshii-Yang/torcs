@@ -206,6 +206,9 @@ init_vulkan :: proc(dev: ^Device) -> bool {
 	dev.create_program = vk_create_program
 	dev.destroy_program = vk_destroy_program
 	dev.begin_frame = vk_begin_frame
+	dev.end_frame = vk_flush_frame
+	dev.shutdown = vk_shutdown
+	dev.capture = vk_readback
 	dev.set_viewport = vk_set_viewport
 	dev.draw = vk_draw
 	dev.set_uniform_mat4 = vk_uniform_mat4

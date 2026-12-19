@@ -211,6 +211,9 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 	dev.create_program = d3d_create_program
 	dev.destroy_program = d3d_destroy_program
 	dev.begin_frame = d3d_begin_frame
+	dev.end_frame = d3d_end_frame
+	dev.shutdown = d3d11_shutdown
+	dev.capture = d3d11_readback
 	dev.set_viewport = d3d_set_viewport
 	dev.draw = d3d_draw
 	dev.set_uniform_mat4 = d3d_uniform_mat4
@@ -624,6 +627,11 @@ d3d_uniform_vec4 :: proc(dev: ^Device, prog: Program, name: cstring, v: [4]f32) 
 d3d_uniform_vec3 :: proc(dev: ^Device, prog: Program, name: cstring, v: [3]f32) {}
 @(private)
 d3d_uniform_f32 :: proc(dev: ^Device, prog: Program, name: cstring, v: f32) {}
+
+// Offscreen target: nothing to present yet (swapchain is a later
+// iteration); end_frame exists so the client loop is backend-agnostic.
+@(private)
+d3d_end_frame :: proc(dev: ^Device) {}
 
 // -------------------------------------------------------------- readback ----
 

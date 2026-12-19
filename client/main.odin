@@ -15,7 +15,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import sdl "vendor:sdl3"
-import gl "vendor:OpenGL"
 import stbi "vendor:stb/image"
 import "../assets"
 import "../content"
@@ -454,7 +453,9 @@ main :: proc() {
 	dev: rhi.Device
 	rhi.init_gl46(&dev, proc(p: rawptr, name: cstring) {
 		(^rawptr)(p)^ = rawptr(sdl.GL_GetProcAddress(name))
-	})
+	}, proc(user: rawptr) {
+		sdl.GL_SwapWindow((^sdl.Window)(user))
+	}, rawptr(window))
 	fmt.printf("[client] GL version: %s\n", rhi.gl_version_string())
 
 	_ = sdl.InitSubSystem(sdl.INIT_GAMEPAD)
@@ -637,12 +638,12 @@ main :: proc() {
 		}
 
 		if screenshot != "" && frame == frames_limit - 1 {
-			save_ppm(screenshot, W, H)
+			save_ppm(&dev, screenshot)
 			q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y, sess.binding.last_s)
 			fmt.printf("[client] screenshot saved: %s (speed %.0f km/h, pos %.1f,%.1f, s %.1f, lateral %.2f)\n",
 				screenshot, speed_kmh, sess.car.st.pos.x, sess.car.st.pos.y, q.s, q.lateral)
 		}
-		sdl.GL_SwapWindow(window)
+		dev.end_frame(&dev)
 		frame += 1
 		if frames_limit >= 0 && frame >= frames_limit { running = false }
 	}
@@ -673,17 +674,26 @@ menu_move :: proc(sel_track, sel_car: ^int, col, delta: int, cat: ^content.Catal
 	}
 }
 
-save_ppm :: proc(path: string, w, h: int) {
-	pixels := make([]u8, w * h * 3)
+// Screenshot via the RHI capture contract (RGBA8, row 0 = top), written
+// as binary PPM. Backend-agnostic: GL ReadPixels / Vulkan readback.
+save_ppm :: proc(dev: ^rhi.Device, path: string) {
+	pixels, w, h, ok := dev.capture(dev)
+	if !ok {
+		fmt.eprintf("[client] capture failed, no screenshot\n")
+		return
+	}
 	defer delete(pixels)
-	gl.ReadPixels(0, 0, i32(w), i32(h), gl.RGB, gl.UNSIGNED_BYTE, raw_data(pixels))
 	f, err := os.open(path, os.O_WRONLY | os.O_CREATE | os.O_TRUNC)
 	if err != nil { return }
 	defer os.close(f)
 	fmt.fprintf(f, "P6\n%d %d\n255\n", w, h)
-	row := w * 3
-	for y := h - 1; y >= 0; y -= 1 {
-		os.write(f, pixels[y * row:(y + 1) * row])
+	rgb := make([]u8, w * 3)
+	defer delete(rgb)
+	for y in 0 ..< h {
+		for x in 0 ..< w {
+			copy(rgb[x * 3:][:3], pixels[(y * w + x) * 4:][:3])
+		}
+		os.write(f, rgb)
 	}
 }
 

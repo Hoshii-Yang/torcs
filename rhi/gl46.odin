@@ -6,9 +6,21 @@ import gl "vendor:OpenGL"
 import "core:fmt"
 import "core:strings"
 
-init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type) -> bool {
+@(private)
+Gl_State :: struct {
+	swap_proc: Swap_Proc,
+	swap_user: rawptr,
+	width, height: int, // last set_viewport, for capture
+}
+
+init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
+	swap_proc: Swap_Proc = nil, swap_user: rawptr = nil) -> bool {
 	gl.load_up_to(4, 6, set_proc_address)
 	dev.backend = .OpenGL46
+	st := new(Gl_State)
+	st.swap_proc = swap_proc
+	st.swap_user = swap_user
+	dev.impl = st
 	dev.create_buffer = gl_create_buffer
 	dev.destroy_buffer = gl_destroy_buffer
 	dev.create_texture_rgba = gl_create_texture
@@ -16,6 +28,9 @@ init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type) -> b
 	dev.create_program = gl_create_program
 	dev.destroy_program = gl_destroy_program
 	dev.begin_frame = gl_begin_frame
+	dev.end_frame = gl_end_frame
+	dev.shutdown = gl_shutdown
+	dev.capture = gl_capture
 	dev.set_viewport = gl_set_viewport
 	dev.draw = gl_draw
 	dev.set_uniform_mat4 = gl_uniform_mat4
@@ -132,7 +147,42 @@ gl_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
 }
 
 @(private)
+gl_end_frame :: proc(dev: ^Device) {
+	st := (^Gl_State)(dev.impl)
+	if st != nil && st.swap_proc != nil { st.swap_proc(st.swap_user) }
+}
+
+@(private)
+gl_shutdown :: proc(dev: ^Device) {
+	if dev.impl != nil {
+		free((^Gl_State)(dev.impl))
+		dev.impl = nil
+	}
+}
+
+// ReadPixels returns bottom row first; flip to the capture contract
+// (row 0 = top). Must be called before end_frame (back buffer).
+@(private)
+gl_capture :: proc(dev: ^Device) -> (pixels: []u8, w, h: int, ok: bool) {
+	st := (^Gl_State)(dev.impl)
+	if st == nil || st.width <= 0 || st.height <= 0 { return nil, 0, 0, false }
+	w, h = st.width, st.height
+	raw := make([]u8, w * h * 4)
+	gl.ReadPixels(0, 0, i32(w), i32(h), gl.RGBA, gl.UNSIGNED_BYTE, raw_data(raw))
+	pixels = make([]u8, w * h * 4)
+	row := w * 4
+	for y in 0 ..< h {
+		copy(pixels[y * row:(y + 1) * row], raw[(h - 1 - y) * row:(h - y) * row])
+	}
+	delete(raw)
+	return pixels, w, h, true
+}
+
+@(private)
 gl_set_viewport :: proc(dev: ^Device, w, h: int) {
+	if st := (^Gl_State)(dev.impl); st != nil {
+		st.width, st.height = w, h
+	}
 	gl.Viewport(0, 0, i32(w), i32(h))
 }
 
