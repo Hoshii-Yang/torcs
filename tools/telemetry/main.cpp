@@ -233,6 +233,8 @@ static void dump_config() {
                w->susp.damper.rebound.C1);
         printf("wheel %d brake coeff %.10g radius %.10g I %.10g\n",
                i, w->brake.coeff, w->brake.radius, w->brake.I);
+        printf("wheel %d pacejka mfC %.10g mfB %.10g mfE %.10g lfK %.10g opLoad %.10g\n",
+               i, w->mfC, w->mfB, w->mfE, w->lfK, w->opLoad);
     }
     tDifferential *d = &c->transmission.differential[TRANS_REAR_DIFF];
     printf("reardiff type %d ratio %.10g eff %.10g bias %.10g dTqMin %.10g "
