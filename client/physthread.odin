@@ -1,0 +1,151 @@
+package main
+
+// Phase 11: physics on its own thread. The main thread posts an exact
+// number of 500 Hz steps per frame (from its accumulator) plus the
+// current manual control template; the physics thread executes them
+// (autopilot driver included) and publishes a Car_State snapshot.
+// Rendering reads the snapshot, never the live car. Step sequence is
+// identical to the single-thread path, so determinism/golden hash are
+// unaffected; bench mode waits for the snapshot to catch up.
+
+import "core:sync"
+import "core:thread"
+import "../race"
+import "../sim"
+import "../track"
+
+Phys_Snapshot :: struct {
+	st:       sim.Car_State,
+	lt:       race.Lap_Timer,
+	gear:     int,
+	steps:    i64, // total steps executed
+	last_s:   f64,
+}
+
+Phys_Thread :: struct {
+	sess:      ^Session,
+	th:        ^thread.Thread,
+	mu:        sync.Mutex,
+	cond:      sync.Cond,      // work available / snapshot updated
+	pending:   int,            // steps owed
+	posted:    i64,            // total steps posted
+	autopilot: bool,
+	ctrl:      sim.Control,    // manual template (gear overridden)
+	gear_delta: int,
+	reset_req: bool,
+	stop:      bool,
+	snap:      Phys_Snapshot,
+}
+
+phys_thread_start :: proc(pt: ^Phys_Thread, sess: ^Session) {
+	pt.sess = sess
+	pt.stop = false
+	pt.pending = 0
+	pt.posted = 0
+	pt.snap = Phys_Snapshot{st = sess.car.st, lt = sess.lt, gear = sess.gear,
+		last_s = sess.binding.last_s}
+	pt.th = thread.create_and_start_with_data(pt, proc(data: rawptr) {
+		phys_thread_loop((^Phys_Thread)(data))
+	})
+}
+
+phys_thread_stop :: proc(pt: ^Phys_Thread) {
+	if pt.th == nil { return }
+	sync.mutex_lock(&pt.mu)
+	pt.stop = true
+	sync.cond_signal(&pt.cond)
+	sync.mutex_unlock(&pt.mu)
+	thread.join(pt.th)
+	thread.destroy(pt.th)
+	pt.th = nil
+}
+
+// Post n steps with the current input template. Returns total posted.
+phys_thread_post :: proc(pt: ^Phys_Thread, n: int, autopilot: bool,
+	ctrl: sim.Control) -> i64 {
+	sync.mutex_lock(&pt.mu)
+	pt.pending += n
+	pt.posted += i64(n)
+	pt.autopilot = autopilot
+	pt.ctrl = ctrl
+	total := pt.posted
+	sync.cond_signal(&pt.cond)
+	sync.mutex_unlock(&pt.mu)
+	return total
+}
+
+phys_thread_snapshot :: proc(pt: ^Phys_Thread, wait_steps: i64 = -1) -> Phys_Snapshot {
+	sync.mutex_lock(&pt.mu)
+	for wait_steps >= 0 && pt.snap.steps < wait_steps && !pt.stop {
+		sync.cond_wait(&pt.cond, &pt.mu)
+	}
+	snap := pt.snap
+	sync.mutex_unlock(&pt.mu)
+	return snap
+}
+
+phys_thread_request :: proc(pt: ^Phys_Thread, gear_delta: int, reset: bool) {
+	sync.mutex_lock(&pt.mu)
+	pt.gear_delta += gear_delta
+	if reset { pt.reset_req = true }
+	sync.cond_signal(&pt.cond)
+	sync.mutex_unlock(&pt.mu)
+}
+
+phys_thread_loop :: proc(pt: ^Phys_Thread) {
+	sess := pt.sess
+	for {
+		sync.mutex_lock(&pt.mu)
+		for pt.pending == 0 && !pt.reset_req && pt.gear_delta == 0 && !pt.stop {
+			sync.cond_wait(&pt.cond, &pt.mu)
+		}
+		if pt.stop {
+			sync.mutex_unlock(&pt.mu)
+			return
+		}
+		n := pt.pending
+		pt.pending = 0
+		autopilot := pt.autopilot
+		ctrl_tmpl := pt.ctrl
+		if pt.gear_delta != 0 {
+			sess.gear = clamp(sess.gear + pt.gear_delta, -1, sess.gear_max)
+			pt.gear_delta = 0
+		}
+		reset := pt.reset_req
+		pt.reset_req = false
+		sync.mutex_unlock(&pt.mu)
+
+		if reset {
+			session_reset(sess)
+		}
+		for _ in 0 ..< n {
+			ctrl: sim.Control
+			if autopilot {
+				ctrl = race.driver_control(&sess.driver, sess.tr, &sess.car)
+			} else {
+				ctrl = ctrl_tmpl
+				ctrl.gear = sess.gear
+			}
+			if sess.launch < 100 { ctrl.throttle = 0; ctrl.clutch = 1 }
+			else if sess.launch < 600 { ctrl.clutch = 1 - f64(sess.launch - 100) / 500 }
+			sess.launch += 1
+			sim.step(&sess.car, ctrl, sim.DT_500HZ)
+		}
+		if n > 0 || reset {
+			q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y,
+				sess.binding.last_s)
+			if n > 0 {
+				race.lap_update(&sess.lt, q.s, sess.tr.total_length,
+					sess.car.st.time)
+			}
+			sync.mutex_lock(&pt.mu)
+			pt.snap.st = sess.car.st
+			pt.snap.lt = sess.lt
+			pt.snap.gear = sess.gear
+			pt.snap.steps += i64(n)
+			pt.snap.last_s = sess.binding.last_s
+			sync.cond_signal(&pt.cond)
+			sync.mutex_unlock(&pt.mu)
+		}
+	}
+}

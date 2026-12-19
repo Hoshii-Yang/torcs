@@ -11,6 +11,7 @@
 //               [--sun az,el] [--time noon|morning|dusk]  (L toggles lighting)
 //               [--backend-test]  scripted switch+resize verification
 //               [--bench]  autopilot benchmark: per-phase frame stats
+//               [--physics-thread on|off]  500Hz physics thread (default on)
 //               [--list]   (print catalog and exit)
 package main
 
@@ -463,6 +464,7 @@ main :: proc() {
 	backend := rhi.Backend.OpenGL46
 	backend_test := false
 	bench := false
+	physics_thread := true
 	lighting := lighting_defaults()
 	args := os.args
 	for i := 1; i < len(args); i += 1 {
@@ -492,6 +494,8 @@ main :: proc() {
 			}
 		case "--backend-test": backend_test = true
 		case "--bench": bench = true
+		case "--physics-thread":
+			if i + 1 < len(args) { physics_thread = args[i+1] != "off"; i += 1 }
 		case "--lighting":
 			if i + 1 < len(args) { lighting.enabled = args[i+1] != "off"; i += 1 }
 		case "--shadows":
@@ -587,6 +591,9 @@ main :: proc() {
 	}
 
 	perf.load_ms = sdl.GetTicks() - load_t0
+	pt: Phys_Thread
+	if physics_thread { phys_thread_start(&pt, &sess) }
+	defer phys_thread_stop(&pt)
 	paused := show_menu
 	menu_col := 0 // 0 = tracks, 1 = cars
 	frame_ms_total := 0.0
@@ -612,11 +619,14 @@ main :: proc() {
 				case sdl.K_END: menu_move(&sel_track, &sel_car, menu_col, 100000, cat)
 				case sdl.K_B:
 					target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
-					if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting) {
-						running = false
-					}
+					phys_thread_stop(&pt)
+					sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting)
+					if physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
+					if !sw_ok { running = false }
 				case sdl.K_RETURN, sdl.K_KP_ENTER:
+					phys_thread_stop(&pt)
 					if session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car], &lighting) {
+						if physics_thread { phys_thread_start(&pt, &sess) }
 						show_menu = false
 						paused = false
 						accum = 0
@@ -631,12 +641,16 @@ main :: proc() {
 				case sdl.K_L: lighting.enabled = !lighting.enabled
 				case sdl.K_B:
 					target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
-					if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting) {
-						running = false
-					}
-				case sdl.K_R: session_reset(&sess)
-				case sdl.K_E: sess.gear = min(sess.gear + 1, sess.gear_max)
-				case sdl.K_Q: sess.gear = max(sess.gear - 1, -1)
+					phys_thread_stop(&pt)
+					sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting)
+					if physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
+					if !sw_ok { running = false }
+				case sdl.K_R:
+					if physics_thread { phys_thread_request(&pt, 0, true) } else { session_reset(&sess) }
+				case sdl.K_E:
+					if physics_thread { phys_thread_request(&pt, 1, false) } else { sess.gear = min(sess.gear + 1, sess.gear_max) }
+				case sdl.K_Q:
+					if physics_thread { phys_thread_request(&pt, -1, false) } else { sess.gear = max(sess.gear - 1, -1) }
 				}
 			}
 		}
@@ -650,9 +664,10 @@ main :: proc() {
 				target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
 				fmt.printf("[client] backend-test: switch at frame 60 (pos %.1f,%.1f time %.2f)\n",
 					sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
-				if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting) {
-					running = false
-				}
+				phys_thread_stop(&pt)
+				sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting)
+				if physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
+				if !sw_ok { running = false }
 			case 90:
 				sdl.SetWindowSize(rend.window, 960, 540)
 				fmt.println("[client] backend-test: resize 960x540")
@@ -660,9 +675,10 @@ main :: proc() {
 				target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
 				fmt.printf("[client] backend-test: switch back at frame 120 (pos %.1f,%.1f time %.2f)\n",
 					sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
-				if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting) {
-					running = false
-				}
+				phys_thread_stop(&pt)
+				sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting)
+				if physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
+				if !sw_ok { running = false }
 			}
 		}
 		{
@@ -679,37 +695,68 @@ main :: proc() {
 		last_ticks = now
 		if autopilot { dt_frame = 1.0 / 30 }
 		if dt_frame > 0.1 { dt_frame = 0.1 }
+		// Physics: exact step count from the accumulator, executed on
+		// the physics thread (or inline with --physics-thread off).
+		// Rendering reads the snapshot rst, never the live car.
+		rst: sim.Car_State
+		rlt: race.Lap_Timer
 		if !paused {
 			accum += dt_frame
-			keys := sdl.GetKeyboardState(nil)
-			for accum >= sim.DT_500HZ {
-				accum -= sim.DT_500HZ
-				ctrl: sim.Control
-				if autopilot {
-					ctrl = race.driver_control(&sess.driver, sess.tr, &sess.car)
-				} else {
-					if keys[sdl.Scancode.W] || keys[sdl.Scancode.UP] { ctrl.throttle = 1 }
-					if keys[sdl.Scancode.S] || keys[sdl.Scancode.DOWN] { ctrl.brake = 1 }
-					if keys[sdl.Scancode.A] || keys[sdl.Scancode.LEFT] { ctrl.steer = 1 }
-					if keys[sdl.Scancode.D] || keys[sdl.Scancode.RIGHT] { ctrl.steer = -1 }
-					if keys[sdl.Scancode.SPACE] { ctrl.ebrake = 1 }
-					ctrl.gear = sess.gear
-					if gamepad != nil {
-						ax := f64(sdl.GetGamepadAxis(gamepad, .LEFTX)) / 32768
-						if abs(ax) > 0.08 { ctrl.steer = -ax }
-						rt := f64(sdl.GetGamepadAxis(gamepad, .RIGHT_TRIGGER)) / 32768
-						lt2 := f64(sdl.GetGamepadAxis(gamepad, .LEFT_TRIGGER)) / 32768
-						if rt > 0.02 { ctrl.throttle = rt }
-						if lt2 > 0.02 { ctrl.brake = lt2 }
-					}
+			n_steps := int(accum / sim.DT_500HZ)
+			accum -= f64(n_steps) * sim.DT_500HZ
+			ctrl_tmpl: sim.Control
+			if !autopilot {
+				keys := sdl.GetKeyboardState(nil)
+				if keys[sdl.Scancode.W] || keys[sdl.Scancode.UP] { ctrl_tmpl.throttle = 1 }
+				if keys[sdl.Scancode.S] || keys[sdl.Scancode.DOWN] { ctrl_tmpl.brake = 1 }
+				if keys[sdl.Scancode.A] || keys[sdl.Scancode.LEFT] { ctrl_tmpl.steer = 1 }
+				if keys[sdl.Scancode.D] || keys[sdl.Scancode.RIGHT] { ctrl_tmpl.steer = -1 }
+				if keys[sdl.Scancode.SPACE] { ctrl_tmpl.ebrake = 1 }
+				if gamepad != nil {
+					ax := f64(sdl.GetGamepadAxis(gamepad, .LEFTX)) / 32768
+					if abs(ax) > 0.08 { ctrl_tmpl.steer = -ax }
+					rt := f64(sdl.GetGamepadAxis(gamepad, .RIGHT_TRIGGER)) / 32768
+					lt2 := f64(sdl.GetGamepadAxis(gamepad, .LEFT_TRIGGER)) / 32768
+					if rt > 0.02 { ctrl_tmpl.throttle = rt }
+					if lt2 > 0.02 { ctrl_tmpl.brake = lt2 }
 				}
-				if sess.launch < 100 { ctrl.throttle = 0; ctrl.clutch = 1 }
-				else if sess.launch < 600 { ctrl.clutch = 1 - f64(sess.launch - 100) / 500 }
-				sess.launch += 1
-				sim.step(&sess.car, ctrl, sim.DT_500HZ)
 			}
-			q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y, sess.binding.last_s)
-			race.lap_update(&sess.lt, q.s, sess.tr.total_length, sess.car.st.time)
+			if physics_thread {
+				posted := phys_thread_post(&pt, n_steps, autopilot, ctrl_tmpl)
+				// Bench/autopilot: wait for exact catch-up so the
+				// rendered frame sequence is deterministic. Live
+				// driving reads the latest snapshot (<=1 frame lag).
+				snap := phys_thread_snapshot(&pt, autopilot ? posted : -1)
+				rst = snap.st
+				rlt = snap.lt
+			} else {
+				for _ in 0 ..< n_steps {
+					ctrl: sim.Control
+					if autopilot {
+						ctrl = race.driver_control(&sess.driver, sess.tr, &sess.car)
+					} else {
+						ctrl = ctrl_tmpl
+						ctrl.gear = sess.gear
+					}
+					if sess.launch < 100 { ctrl.throttle = 0; ctrl.clutch = 1 }
+					else if sess.launch < 600 { ctrl.clutch = 1 - f64(sess.launch - 100) / 500 }
+					sess.launch += 1
+					sim.step(&sess.car, ctrl, sim.DT_500HZ)
+				}
+				if n_steps > 0 {
+					q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y, sess.binding.last_s)
+					race.lap_update(&sess.lt, q.s, sess.tr.total_length, sess.car.st.time)
+				}
+				rst = sess.car.st
+				rlt = sess.lt
+			}
+		} else if physics_thread {
+			snap := phys_thread_snapshot(&pt)
+			rst = snap.st
+			rlt = snap.lt
+		} else {
+			rst = sess.car.st
+			rlt = sess.lt
 		}
 		t_phys1 := perf_now()
 		dev := &rend.dev
@@ -724,17 +771,17 @@ main :: proc() {
 			eye = {sess.bounds_cx, sess.bounds_cy, sess.bounds_span * 0.75}
 			view = mat_look_at(eye, {sess.bounds_cx, sess.bounds_cy, 0}, {0, 1, 0})
 		} else {
-			h := f32(sess.car.st.yaw)
-			eye = {f32(sess.car.st.pos.x) - math.cos(h)*13, f32(sess.car.st.pos.y) - math.sin(h)*13, f32(sess.car.st.pos.z) + 5.5}
-			tgt := [3]f32{f32(sess.car.st.pos.x) + math.cos(h)*18, f32(sess.car.st.pos.y) + math.sin(h)*18, f32(sess.car.st.pos.z) + 1}
+			h := f32(rst.yaw)
+			eye = {f32(rst.pos.x) - math.cos(h)*13, f32(rst.pos.y) - math.sin(h)*13, f32(rst.pos.z) + 5.5}
+			tgt := [3]f32{f32(rst.pos.x) + math.cos(h)*18, f32(rst.pos.y) + math.sin(h)*18, f32(rst.pos.z) + 1}
 			view = mat_look_at(eye, tgt, {0, 0, 1})
 		}
 		vp := mat_mul(proj, view)
 		draw_scene := use_scene && sess.scene_ok
 		lit := lighting.enabled
 		shadows_on := lit && sess.shadow_tex.id != 0
-		car_pos := [3]f32{f32(sess.car.st.pos.x), f32(sess.car.st.pos.y), f32(sess.car.st.pos.z)}
-		light_vp := shadow_light_vp(&lighting, car_pos, f32(sess.car.st.yaw))
+		car_pos := [3]f32{f32(rst.pos.x), f32(rst.pos.y), f32(rst.pos.z)}
+		light_vp := shadow_light_vp(&lighting, car_pos, f32(rst.yaw))
 		fu := lighting_frame_uniforms(&lighting, light_vp, eye, shadows_on)
 		dev.set_frame_uniforms(dev, &fu)
 		if shadows_on {
@@ -745,7 +792,7 @@ main :: proc() {
 		sess.stat_draws = 0
 		sess.stat_tris = 0
 		sess.stat_shadow_draws = 0
-		model := mat_translate_rotz(car_pos.x, car_pos.y, car_pos.z, f32(sess.car.st.yaw))
+		model := mat_translate_rotz(car_pos.x, car_pos.y, car_pos.z, f32(rst.yaw))
 
 		if shadows_on {
 			// Shadow pass: casters into the depth map (alpha-test
@@ -827,7 +874,7 @@ main :: proc() {
 		mvp := mat_mul(vp, model)
 		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &mvp)
 		dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw",
-			{car_pos.x, car_pos.y, car_pos.z, f32(sess.car.st.yaw)})
+			{car_pos.x, car_pos.y, car_pos.z, f32(rst.yaw)})
 		set_material(dev, rend.prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
 			DEFAULT_MAT_SPEC, 60,
 			rhi.draw_flags(sess.car_tex.id != 0, false, lit))
@@ -854,20 +901,20 @@ main :: proc() {
 		}
 
 		t_main1 := perf_now()
-		speed_kmh := math.sqrt(sess.car.st.vel_local.x*sess.car.st.vel_local.x + sess.car.st.vel_local.y*sess.car.st.vel_local.y) * 3.6
-		cur_lap := sess.lt.started ? sess.car.st.time - sess.lt.lap_start : 0
-		draw_hud(dev, &rend.pipe, rend.prog, speed_kmh, sess.car.st.engine.rads / race.RPM,
-			sess.car.st.trans.gear, cur_lap, sess.lt.best_lap, paused && !show_menu)
-		audio_update(&sess.audio, sess.car.st.engine.rads / race.RPM, autopilot ? 0.8 : 0.3)
+		speed_kmh := math.sqrt(rst.vel_local.x*rst.vel_local.x + rst.vel_local.y*rst.vel_local.y) * 3.6
+		cur_lap := rlt.started ? rst.time - rlt.lap_start : 0
+		draw_hud(dev, &rend.pipe, rend.prog, speed_kmh, rst.engine.rads / race.RPM,
+			rst.trans.gear, cur_lap, rlt.best_lap, paused && !show_menu)
+		audio_update(&sess.audio, rst.engine.rads / race.RPM, autopilot ? 0.8 : 0.3)
 		if show_menu {
 			draw_menu(dev, &rend.pipe, rend.prog, cat, sel_track, sel_car, menu_col, rhi.backend_name(rend.backend))
 		}
 
 		if screenshot != "" && frame == frames_limit - 1 {
 			save_ppm(dev, screenshot)
-			q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y, sess.binding.last_s)
+			q := track.query(sess.tr, rst.pos.x, rst.pos.y, sess.binding.last_s)
 			fmt.printf("[client] screenshot saved: %s (speed %.0f km/h, pos %.1f,%.1f, s %.1f, lateral %.2f)\n",
-				screenshot, speed_kmh, sess.car.st.pos.x, sess.car.st.pos.y, q.s, q.lateral)
+				screenshot, speed_kmh, rst.pos.x, rst.pos.y, q.s, q.lateral)
 		}
 		t_hud1 := perf_now()
 		dev.end_frame(dev)
