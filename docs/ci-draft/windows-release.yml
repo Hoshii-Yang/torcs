@@ -1,0 +1,19 @@
+# Draft: Windows release build. Enable by copying to .github/workflows/
+# (needs workflow scope on the pushing token / repo admin approval).
+name: windows-release
+on: { workflow_dispatch: {} }
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Odin (pinned nightly dev-2026-12)
+        shell: pwsh
+        run: |
+          # TODO: pin exact nightly zip URL once verified; extract to C:\odin
+          echo "See BUILD_WINDOWS.txt in the release buildkit"
+      - name: Build
+        shell: cmd
+        run: build.bat release
+      - uses: actions/upload-artifact@v4
+        with: { name: t-odin-rcs-windows-x86_64, path: build/*.exe }

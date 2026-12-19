@@ -35,12 +35,13 @@ Track_Info :: struct {
 }
 
 Car_Info :: struct {
-	id:       string, // directory name, e.g. "sc-cavallo-360"; owned
-	name:     string, // display name; owned
-	category: string, // Supercars/36GP/...; owned
-	dir:      string, // owned
-	xml_path: string, // owned
-	acc_path: string, // "" if no .acc model; owned
+	id:        string, // directory name, e.g. "sc-cavallo-360"; owned
+	name:      string, // display name; owned
+	category:  string, // Supercars/36GP/...; owned
+	dir:       string, // owned
+	xml_path:  string, // owned
+	acc_path:  string, // model (.acc, else .ac, else template's); "" if none; owned
+	skin_path: string, // <dir>/<id>.png body skin if present, else ""; owned
 }
 
 Catalog :: struct {
@@ -84,6 +85,7 @@ destroy :: proc(cat: ^Catalog) {
 	for c in cat.cars {
 		delete(c.id, a); delete(c.name, a); delete(c.category, a)
 		delete(c.dir, a); delete(c.xml_path, a); delete(c.acc_path, a)
+		delete(c.skin_path, a)
 	}
 	delete(cat.tracks)
 	delete(cat.cars)
@@ -249,6 +251,31 @@ scan_tracks :: proc(cat: ^Catalog, root: string) {
 	}
 }
 
+// pick_car_model resolves a car's body model (fix3):
+//   1. own directory: <id>.acc preferred, any .acc, then .ac
+//      (preview-murasama-coffee / ref-boxer-gt3-rs-2010 ship .ac only)
+//   2. template cars with no own model (mp5-fmc-drift/speedy): the
+//      XML Graphic Objects/template names a sibling directory and
+//      Graphic Objects/Ranges/1/car the model file inside it.
+@(private)
+pick_car_model :: proc(models_root, dir, id, template, range_car: string,
+	allocator: runtime.Allocator) -> string {
+	if p := pick_file(dir, id, ".acc", allocator); p != "" { return p }
+	if p := pick_file(dir, id, ".ac", allocator); p != "" { return p }
+	if template == "" || strings.contains(template, "/") ||
+	   strings.contains(template, "\\") || strings.contains(template, "..") {
+		return ""
+	}
+	sibling := strings.concatenate({models_root, "/", template}, context.temp_allocator)
+	if range_car != "" && !strings.contains(range_car, "..") {
+		candidate := strings.concatenate({sibling, "/", range_car}, allocator)
+		if os.exists(candidate) { return candidate }
+		delete(candidate, allocator)
+	}
+	if p := pick_file(sibling, template, ".acc", allocator); p != "" { return p }
+	return pick_file(sibling, template, ".ac", allocator)
+}
+
 @(private)
 scan_cars :: proc(cat: ^Catalog, root: string) {
 	a := cat.allocator
@@ -267,6 +294,8 @@ scan_cars :: proc(cat: ^Catalog, root: string) {
 		}
 		name := strings.clone(id, a)
 		category := strings.clone("misc", a)
+		template := ""
+		range_car := ""
 		if node, err := params.parse_file(xml, a); err == .None {
 			if node.name != "" {
 				delete(name, a)
@@ -276,7 +305,23 @@ scan_cars :: proc(cat: ^Catalog, root: string) {
 				delete(category, a)
 				category = strings.clone(c, a)
 			}
+			// Template-car model mapping (fix3); temp copies, the
+			// params tree is destroyed below.
+			template = strings.clone(
+				params.get_str(node, "Graphic Objects/template", ""),
+				context.temp_allocator)
+			range_car = strings.clone(
+				params.get_str(node, "Graphic Objects/Ranges/1/car", ""),
+				context.temp_allocator)
 			params.destroy(node, a)
+		}
+		// Body skin in the car's own directory (fix3): template
+		// cars borrow the template's model but wear their own
+		// <id>.png; .ac cars name a generic first texture.
+		skin_path := strings.concatenate({dir, "/", id, ".png"}, a)
+		if !os.exists(skin_path) {
+			delete(skin_path, a)
+			skin_path = ""
 		}
 		append(&cat.cars, Car_Info{
 			id = strings.clone(id, a),
@@ -284,7 +329,9 @@ scan_cars :: proc(cat: ^Catalog, root: string) {
 			category = category,
 			dir = dir,
 			xml_path = xml,
-			acc_path = pick_file(dir, id, ".acc", a),
+			acc_path = pick_car_model(models_root, dir, id,
+				template, range_car, a),
+			skin_path = skin_path,
 		})
 	}
 }

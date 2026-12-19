@@ -352,7 +352,7 @@ vk_create_shadow_map :: proc(dev: ^Device, size: int) -> Texture {
 		vk.FreeMemory(st.device, mem, nil)
 		return {}
 	}
-	append(&st.textures, Vk_Texture{img = img, mem = mem, view = view, is_shadow = true})
+	append(&st.textures, Vk_Texture{img = img, mem = mem, view = view})
 	return Texture{id = u32(len(st.textures) - 1), width = size, height = size}
 }
 

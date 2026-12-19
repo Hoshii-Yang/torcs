@@ -26,6 +26,7 @@ fi
 if [ -d data ] && [ -n "$(ls data 2>/dev/null)" ]; then
   step build-sweep ./build.sh sweep
   step sweep ./build/sweep
+  step sweep-scenes ./build/sweep --scenes
 else
   skip sweep "data/ not fetched"
 fi

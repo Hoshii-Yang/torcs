@@ -40,7 +40,6 @@ D3D_Texture :: struct {
 	tex:       ^d3d11.ITexture2D,
 	srv:       ^d3d11.IShaderResourceView,
 	dsv:       ^d3d11.IDepthStencilView, // shadow maps only
-	is_shadow: bool,
 }
 
 @(private)

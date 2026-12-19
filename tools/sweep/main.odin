@@ -95,34 +95,94 @@ main :: proc() {
 
 SHARED_TEX_DIR :: "reference/speed-dreams-data/data/data/textures"
 
+// Recursive listing (fix3, mirrors client/session.odin): keys are
+// lower-case basenames and paths relative to `dir`, so subdir
+// references like longjour's LowPolyCars/*.png resolve.
 dir_listing :: proc(dir: string) -> map[string]bool {
 	listing := make(map[string]bool, context.temp_allocator)
-	entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
-	if err != nil { return listing }
-	for e in entries {
-		if e.type == .Regular {
-			listing[strings.to_lower(e.name, context.temp_allocator)] = true
+	Queue_Item :: struct { path, rel: string, depth: int }
+	queue: [dynamic]Queue_Item
+	defer delete(queue)
+	append(&queue, Queue_Item{dir, "", 0})
+	for len(queue) > 0 {
+		item := queue[0]
+		ordered_remove(&queue, 0)
+		entries, err := os.read_all_directory_by_path(item.path, context.temp_allocator)
+		if err != nil { continue }
+		for e in entries {
+			rel := e.name
+			if item.rel != "" {
+				rel = strings.concatenate({item.rel, "/", e.name}, context.temp_allocator)
+			}
+			#partial switch e.type {
+			case .Regular:
+				listing[strings.to_lower(rel, context.temp_allocator)] = true
+				listing[strings.to_lower(e.name, context.temp_allocator)] = true
+			case .Directory:
+				if item.depth < 4 {
+					full := strings.concatenate({item.path, "/", e.name},
+						context.temp_allocator)
+					append(&queue, Queue_Item{full, rel, item.depth + 1})
+				}
+			}
 		}
 	}
 	return listing
 }
 
-texture_resolves :: proc(name: string, track_listing, shared_listing: map[string]bool) -> bool {
-	base := name
-	if idx := strings.last_index(name, "/"); idx >= 0 { base = name[idx+1:] }
-	if idx := strings.last_index(base, "\\"); idx >= 0 { base = base[idx+1:] }
+// Curated donor textures (fix3): keep in sync with
+// client/session.odin DONOR_TEXTURES. Donor path is relative to
+// the tracks root (<root>/tracks).
+Donor_Texture :: struct { track, texture, donor: string }
+DONOR_TEXTURES := [?]Donor_Texture{
+	{"Summer-Olsen", "dt4-tree02_n.png", "dirt/Snow-Olsen/dt4-tree02_n.png"},
+	{"Summer-Olsen", "snowroadside.png", "dirt/Snow-Olsen/snowroadside.png"},
+	{"trackfest", "pdkka13.png", "circuit/Imula/PDKKA13.png"},
+	{"atlanta", "gspatree.png", "circuit/espie/GSPAtree.png"},
+}
+
+donor_texture_exists :: proc(track_id, track_dir, base_lower: string) -> bool {
+	for d in DONOR_TEXTURES {
+		if d.track != track_id || d.texture != base_lower { continue }
+		slash1 := strings.last_index(track_dir, "/")
+		if slash1 <= 0 { return false }
+		slash2 := strings.last_index(track_dir[:slash1], "/")
+		if slash2 < 0 { return false }
+		path := strings.concatenate({track_dir[:slash2], "/", d.donor},
+			context.temp_allocator)
+		return os.exists(path)
+	}
+	return false
+}
+
+texture_resolves :: proc(name, track_id, track_dir: string,
+	track_listing, shared_listing: map[string]bool) -> bool {
+	rel, _ := strings.replace_all(name, "\\", "/", context.temp_allocator)
+	for strings.has_prefix(rel, "./") { rel = rel[2:] }
+	base := rel
+	if idx := strings.last_index(rel, "/"); idx >= 0 { base = rel[idx+1:] }
 	candidates: [dynamic]string
-	append(&candidates, base)
-	if dot := strings.last_index(base, "."); dot > 0 {
+	defer delete(candidates)
+	append(&candidates, rel)
+	if dot := strings.last_index(rel, "."); dot > 0 {
 		for ext in ([?]string{".png", ".jpg", ".rgb", ".jpeg"}) {
-			append(&candidates, strings.concatenate({base[:dot], ext}, context.temp_allocator))
+			append(&candidates, strings.concatenate({rel[:dot], ext}, context.temp_allocator))
+		}
+	}
+	if base != rel {
+		append(&candidates, base)
+		if dot := strings.last_index(base, "."); dot > 0 {
+			for ext in ([?]string{".png", ".jpg", ".rgb", ".jpeg"}) {
+				append(&candidates, strings.concatenate({base[:dot], ext}, context.temp_allocator))
+			}
 		}
 	}
 	for cand in candidates {
 		lower := strings.to_lower(cand, context.temp_allocator)
 		if track_listing[lower] || shared_listing[lower] { return true }
 	}
-	return false
+	return donor_texture_exists(track_id, track_dir,
+		strings.to_lower(base, context.temp_allocator))
 }
 
 // sweep_scenes parses every track's ACC/AC scene headlessly: triangle /
@@ -159,7 +219,7 @@ sweep_scenes :: proc(cat: ^content.Catalog) -> int {
 		for batch in scene.batches {
 			if batch.texture == "" || tex_seen[batch.texture] { continue }
 			tex_seen[batch.texture] = true
-			if !texture_resolves(batch.texture, track_listing, shared_listing) {
+			if !texture_resolves(batch.texture, t.id, t.dir, track_listing, shared_listing) {
 				missing += 1
 			}
 		}
@@ -170,10 +230,13 @@ sweep_scenes :: proc(cat: ^content.Catalog) -> int {
 		ms := time.duration_milliseconds(time.tick_since(t0))
 		note := ""
 		if missing > 0 { note = "WARN missing-tex"; warn += 1 }
-		if inlier_frac < 0.5 && delta < 1 { note = "WARN align?"; warn += 1 }
-		fmt.printf("SCENE ok   %-28s %-10s %7d tris %4d batches %3d tex %2d missing align %.2f delta %5.1f m %6.0f ms %s\n",
+		// inlier_frac < 0 means align n/a (no road-feature vertices,
+		// analytic offset accepted); not a warning.
+		if inlier_frac >= 0 && inlier_frac < 0.5 && delta < 1 { note = "WARN align?"; warn += 1 }
+		align_str := inlier_frac < 0 ? " n/a" : fmt.tprintf("%.2f", inlier_frac)
+		fmt.printf("SCENE ok   %-28s %-10s %7d tris %4d batches %3d tex %2d missing align %s delta %5.1f m %6.0f ms %s\n",
 			t.id, t.category, scene.triangles, len(scene.batches), len(tex_seen),
-			missing, inlier_frac, delta, ms, note)
+			missing, align_str, delta, ms, note)
 		total_tris += scene.triangles
 		assets.destroy_scene(&scene)
 		track.destroy(tr)

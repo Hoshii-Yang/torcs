@@ -54,7 +54,6 @@ Vk_Texture :: struct {
 	mem:  vk.DeviceMemory,
 	view: vk.ImageView,
 	set:  vk.DescriptorSet, // bound once at creation (sampler + view)
-	is_shadow: bool, // depth map: no set0 descriptor, sampled via set1
 }
 
 @(private)

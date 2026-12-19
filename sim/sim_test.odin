@@ -33,6 +33,15 @@ test_config_geometry :: proc(t: ^testing.T) {
 	car := make_car()
 	// axle xpos 1.22 / -1.40, fr rep 0.44: statGC.x = 1.22*.44-1.40*.56
 	approx(t, car.st.stat_gc.x, -0.2472, 1e-9, "stat_gc.x")
+	// rel_pos x/y stay in model coords (axle xpos/ypos), NOT shifted
+	// by statGC: renderer places the model at pos.z-statGC.z and
+	// hangs the wheels at rel_pos. static_pos is the GC-relative one.
+	approx(t, car.st.wheels[FRNT_RGT].rel_pos.x, 1.22, 1e-12, "front rel_pos.x (model)")
+	approx(t, car.st.wheels[FRNT_LFT].rel_pos.x, 1.22, 1e-12, "front-left rel_pos.x (model)")
+	approx(t, car.st.wheels[REAR_RGT].rel_pos.x, -1.40, 1e-12, "rear rel_pos.x (model)")
+	approx(t, car.st.wheels[REAR_LFT].rel_pos.x, -1.40, 1e-12, "rear-left rel_pos.x (model)")
+	approx(t, car.st.wheels[FRNT_RGT].static_pos.x, 1.22 - (-0.2472), 1e-9,
+		"front static_pos.x (GC-relative)")
 	approx(t, car.st.wheelbase, 2.62, 1e-9, "wheelbase")
 	approx(t, car.st.wheels[FRNT_RGT].radius, 0.2413 + 0.225 * 0.35, 1e-9, "front radius")
 	approx(t, car.st.wheels[REAR_RGT].radius, 0.2413 + 0.285 * 0.35, 1e-9, "rear radius")

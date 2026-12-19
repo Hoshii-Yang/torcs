@@ -59,6 +59,12 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	lit := lighting.enabled
 	shadows_on := lit && sess.shadow_tex.id != 0
 	car_pos := [3]f32{f32(rst.pos.x), f32(rst.pos.y), f32(rst.pos.z)}
+	// Body/wheel model origin: sim pos is the GC, but the ACC model
+	// and wheel rel_pos live in model coords whose origin sits
+	// stat_gc.z below the GC (original TORCS/SD placement). Drawing
+	// the model at car_pos lifted the body by stat_gc.z and pushed
+	// the wheels off the suspension; model_pos restores alignment.
+	model_pos := [3]f32{car_pos.x, car_pos.y, car_pos.z - f32(rst.stat_gc.z)}
 	light_vp := shadow_light_vp(lighting, car_pos, f32(rst.yaw))
 	far_on := shadows_on && sess.shadow_far_tex.id != 0
 	light_vp_far := shadow_far_light_vp(lighting, car_pos, f32(rst.yaw))
@@ -80,7 +86,7 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	sess.stat_draws = 0
 	sess.stat_tris = 0
 	sess.stat_shadow_draws = 0
-	model := mat_translate_rotz(car_pos.x, car_pos.y, car_pos.z, f32(rst.yaw))
+	model := mat_translate_rotz(model_pos.x, model_pos.y, model_pos.z, f32(rst.yaw))
 
 	if shadows_on {
 		draw_shadow_cascade(rend, sess, light_vp, &sess.shadow_tex,
@@ -144,12 +150,12 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	// stretched metres past the body); like GT4 the car shadow is
 	// this dark block tight under the body, all times of day.
 	if lit && lighting.blob_shadow {
-		draw_blob_shadow(rend, sess, lighting, vp, car_pos, f32(rst.yaw))
+		draw_blob_shadow(rend, sess, lighting, vp, model_pos, f32(rst.yaw))
 	}
 	mvp := mat_mul(vp, model)
 	dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &mvp)
 	dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw",
-		{car_pos.x, car_pos.y, car_pos.z, f32(rst.yaw)})
+		{model_pos.x, model_pos.y, model_pos.z, f32(rst.yaw)})
 	set_material(dev, rend.prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
 		DEFAULT_MAT_SPEC, 60,
 		rhi.draw_flags(sess.car_tex.id != 0, false, lit) + rhi.FLAG_CAR,
@@ -158,6 +164,12 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	if sess.has_wheels {
 		// 0.2.3_81 separate 3D wheels: position/steer/spin from
 		// sim wheel state, unit model scaled to diameter x width.
+		// Original transform order: local = T(rel_pos) *
+		// RotZ(rel_yaw) * RotX(camber), then RotY(rel_pitch) spin,
+		// right-side RotZ(pi) flip (hubcap outward), unit scale.
+		// rel_pos is in model coords, so it hangs off `model`
+		// (origin model_pos), not off the GC.
+		cy, sy := math.cos(f32(rst.yaw)), math.sin(f32(rst.yaw))
 		for w, i in rst.wheels {
 			front := i < 2
 			mi := front ? 0 : 1
@@ -165,30 +177,46 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			tw := f32(sess.params.wheels[i].tire_width)
 			scale := mat_identity()
 			scale[0] = d; scale[5] = tw; scale[10] = d
-			spin := mat_identity()
+			spin := mat_identity() // RotY(rel_pitch)
 			cs, sn := math.cos(f32(w.rel_pitch)), math.sin(f32(w.rel_pitch))
 			spin[0] = cs; spin[2] = -sn; spin[8] = sn; spin[10] = cs
 			flip := mat_identity()
 			if i == sim.FRNT_RGT || i == sim.REAR_RGT {
-				flip[0] = -1; flip[5] = -1 // hubcap faces outward
+				flip[0] = -1; flip[5] = -1 // RotZ(pi): hubcap outward
 			}
-			local := mat_translate_rotz(f32(w.rel_pos.x), f32(w.rel_pos.y),
-				f32(w.rel_pos.z), f32(w.rel_yaw))
+			camber := mat_identity() // RotX(w.camber), column-major
+			cc, sc := math.cos(f32(w.camber)), math.sin(f32(w.camber))
+			camber[5] = cc; camber[6] = sc; camber[9] = -sc; camber[10] = cc
+			local := mat_mul(
+				mat_translate_rotz(f32(w.rel_pos.x), f32(w.rel_pos.y),
+					f32(w.rel_pos.z), f32(w.rel_yaw)),
+				camber)
 			wm := mat_mul(model, mat_mul(local,
-				mat_mul(flip, mat_mul(spin, scale))))
+				mat_mul(spin, mat_mul(flip, scale))))
 			wt := &sess.wheel_tex[mi]
 			set_material(dev, rend.prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
 				DEFAULT_MAT_SPEC, 30,
 				rhi.draw_flags(wt.id != 0, false, lit), 0.15)
 			wmvp := mat_mul(vp, wm)
 			dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &wmvp)
+			// World-pos reconstruction in the shader only knows
+			// rotz(yaw)*local+offset: pass the wheel centre in
+			// world coords (approximation; spin/camber/scale of
+			// the unit model are not represented there).
+			wcx := model_pos.x + cy * f32(w.rel_pos.x) - sy * f32(w.rel_pos.y)
+			wcy := model_pos.y + sy * f32(w.rel_pos.x) + cy * f32(w.rel_pos.y)
+			dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw",
+				{wcx, wcy, model_pos.z + f32(w.rel_pos.z),
+					f32(rst.yaw + w.rel_yaw)})
 			dev.draw(dev, &rend.pipe, sess.wheel_mesh[mi].vbuf,
 				sess.wheel_mesh[mi].ibuf,
 				sess.wheel_mesh[mi].index_count,
 				wt.id != 0 ? wt : nil)
 		}
-		// restore car mvp for the glass pass below
+		// restore car mvp/uniform for the glass pass below
 		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &mvp)
+		dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw",
+			{model_pos.x, model_pos.y, model_pos.z, f32(rst.yaw)})
 	}
 	if lit {
 		// 0.1.1 glass blend pass: same mesh, shader discards
@@ -201,7 +229,7 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			0.9)
 		dev.draw(dev, &rend.pipe_blob, sess.car_mesh.vbuf,
 			sess.car_mesh.ibuf, sess.car_mesh.index_count, &sess.car_tex)
-		draw_taillight_glow(rend, sess, lighting, vp, car_pos, f32(rst.yaw))
+		draw_taillight_glow(rend, sess, lighting, vp, model_pos, f32(rst.yaw))
 	}
 	if draw_scene {
 		// Translucent scene batches last (glass, water).

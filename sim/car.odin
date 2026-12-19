@@ -9,8 +9,11 @@
 // (at your option) any later version.
 //
 // Differences: dashboard/pit setup items and fuel-consumption display
-// averaging are not ported; wheel rel_pos is kept relative to the GC
-// (the original leaves x/y unshifted, a rendering-only quirk).
+// averaging are not ported. Wheel rel_pos x/y stay in model coords
+// (axle xpos/ypos, unshifted by statGC) exactly as the original;
+// only static_pos is shifted to the GC for physics. The renderer
+// therefore places the body model at pos.z-statGC.z (see
+// client/render_frame.odin) so rel_pos lands on the wheel centres.
 package sim
 
 import "core:math"
@@ -66,10 +69,11 @@ car_init :: proc(car: ^Car, params: Car_Params, x, y, yaw: f64) {
 	st.stat_gc.x = st.wheels[FRNT_RGT].static_pos.x * p.fr_weight_rep +
 		st.wheels[REAR_RGT].static_pos.x * (1 - p.fr_weight_rep)
 	for i in 0 ..< 4 {
+		// static_pos becomes GC-relative (physics); rel_pos x/y are
+		// NOT overwritten: original semantics keep them in model
+		// coords (axle xpos/ypos) for the renderer.
 		st.wheels[i].static_pos.x -= st.stat_gc.x
 		st.wheels[i].static_pos.y -= st.stat_gc.y
-		st.wheels[i].rel_pos.x = st.wheels[i].static_pos.x
-		st.wheels[i].rel_pos.y = st.wheels[i].static_pos.y
 	}
 	st.wheelbase = (st.wheels[FRNT_RGT].static_pos.x + st.wheels[FRNT_LFT].static_pos.x -
 		st.wheels[REAR_RGT].static_pos.x - st.wheels[REAR_LFT].static_pos.x) / 2.0

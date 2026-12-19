@@ -321,7 +321,7 @@ Wheel_State :: struct {
 	prespin_vel: f64,
 	state:      int, // SUSP_* | WH_SPINNING | WH_LOCKED
 	axle_fz:    f64, // anti-roll bar force
-	rel_pos:    Vec3, // relative to GC (z updated per step)
+	rel_pos:    Vec3, // model coords x/y (axle xpos/ypos, NOT GC-shifted); z updated per step
 	rel_yaw:    f64, // relPos.az (steer + toe)
 	rel_pitch:  f64, // relPos.ay (spin angle, visual)
 	steer:      f64,

@@ -141,33 +141,104 @@ has_transparency :: proc(pixels: []u8) -> bool {
 }
 
 // Directory listing as lower-case name -> full path (temp allocator).
+// Recursive (fix3): some tracks keep textures in subdirectories and
+// reference them by relative path (longjour: LowPolyCars/*.png, 14
+// textures). Keys are both the basename and the path relative to
+// `dir`; shallower files win the basename key (breadth-first), so a
+// top-level texture is never shadowed by a same-named subdir file.
 dir_listing :: proc(dir: string) -> map[string]string {
 	listing := make(map[string]string, context.temp_allocator)
-	entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
-	if err != nil { return listing }
-	for e in entries {
-		if e.type == .Regular {
-			listing[strings.to_lower(e.name, context.temp_allocator)] =
-				strings.concatenate({dir, "/", e.name}, context.temp_allocator)
+	// BFS queue of (full dir, relative prefix, depth).
+	Queue_Item :: struct { path, rel: string, depth: int }
+	queue: [dynamic]Queue_Item
+	defer delete(queue)
+	append(&queue, Queue_Item{dir, "", 0})
+	for len(queue) > 0 {
+		item := queue[0]
+		ordered_remove(&queue, 0)
+		entries, err := os.read_all_directory_by_path(item.path, context.temp_allocator)
+		if err != nil { continue }
+		for e in entries {
+			full := strings.concatenate({item.path, "/", e.name}, context.temp_allocator)
+			rel := e.name
+			if item.rel != "" {
+				rel = strings.concatenate({item.rel, "/", e.name}, context.temp_allocator)
+			}
+			#partial switch e.type {
+			case .Regular:
+				rel_key := strings.to_lower(rel, context.temp_allocator)
+				listing[rel_key] = full
+				base_key := strings.to_lower(e.name, context.temp_allocator)
+				if _, found := listing[base_key]; !found {
+					listing[base_key] = full
+				}
+			case .Directory:
+				if item.depth < 4 {
+					append(&queue, Queue_Item{full, rel, item.depth + 1})
+				}
+			}
 		}
 	}
 	return listing
 }
 
-// Resolve a scene texture reference: track dir first, then the shared
-// texture dir; basename fallback for subdir references; extension
-// swaps (.rgb <-> .png/.jpg) for legacy names. "" when unresolved.
-resolve_texture :: proc(name: string, track_listing, shared_listing: map[string]string) -> string {
-	base := name
-	if idx := strings.last_index(name, "/"); idx >= 0 { base = name[idx+1:] }
-	if idx := strings.last_index(base, "\\"); idx >= 0 { base = base[idx+1:] }
+// Curated donor textures (fix3): a few tracks reference textures that
+// only ship with a sibling track. Keyed by track id + lower-case
+// texture basename; value is the donor path relative to the tracks
+// root (<root>/tracks), so it works under both content roots.
+// Keep in sync with tools/sweep/main.odin.
+Donor_Texture :: struct { track, texture, donor: string }
+DONOR_TEXTURES := [?]Donor_Texture{
+	{"Summer-Olsen", "dt4-tree02_n.png", "dirt/Snow-Olsen/dt4-tree02_n.png"},
+	{"Summer-Olsen", "snowroadside.png", "dirt/Snow-Olsen/snowroadside.png"},
+	{"trackfest", "pdkka13.png", "circuit/Imula/PDKKA13.png"},
+	{"atlanta", "gspatree.png", "circuit/espie/GSPAtree.png"},
+}
+
+// Donor fallback path for a texture missing from the track itself:
+// strip <category>/<id> off the track dir to get the tracks root.
+donor_texture_path :: proc(track_id, track_dir, base_lower: string) -> string {
+	for d in DONOR_TEXTURES {
+		if d.track != track_id || d.texture != base_lower { continue }
+		// track_dir = <tracks_root>/<category>/<id>
+		slash1 := strings.last_index(track_dir, "/")
+		if slash1 <= 0 { return "" }
+		slash2 := strings.last_index(track_dir[:slash1], "/")
+		if slash2 < 0 { return "" }
+		path := strings.concatenate({track_dir[:slash2], "/", d.donor},
+			context.temp_allocator)
+		if os.exists(path) { return path }
+		return ""
+	}
+	return ""
+}
+
+// Resolve a scene texture reference: relative path as referenced
+// (subdir textures) first, then basename, track dir before the
+// shared texture dir; extension swaps (.rgb <-> .png/.jpg) for
+// legacy names; curated donor track last. "" when unresolved.
+resolve_texture :: proc(name, track_id, track_dir: string,
+	track_listing, shared_listing: map[string]string) -> string {
+	rel, _ := strings.replace_all(name, "\\", "/", context.temp_allocator)
+	for strings.has_prefix(rel, "./") { rel = rel[2:] }
+	base := rel
+	if idx := strings.last_index(rel, "/"); idx >= 0 { base = rel[idx+1:] }
 	candidates: [dynamic]string
 	defer delete(candidates)
-	append(&candidates, base)
-	if dot := strings.last_index(base, "."); dot > 0 {
-		stem := base[:dot]
+	append(&candidates, rel)
+	if dot := strings.last_index(rel, "."); dot > 0 {
+		stem := rel[:dot]
 		for ext in ([?]string{".png", ".jpg", ".rgb", ".jpeg"}) {
 			append(&candidates, strings.concatenate({stem, ext}, context.temp_allocator))
+		}
+	}
+	if base != rel {
+		append(&candidates, base)
+		if dot := strings.last_index(base, "."); dot > 0 {
+			stem := base[:dot]
+			for ext in ([?]string{".png", ".jpg", ".rgb", ".jpeg"}) {
+				append(&candidates, strings.concatenate({stem, ext}, context.temp_allocator))
+			}
 		}
 	}
 	for cand in candidates {
@@ -178,7 +249,8 @@ resolve_texture :: proc(name: string, track_listing, shared_listing: map[string]
 		lower := strings.to_lower(cand, context.temp_allocator)
 		if path, found := shared_listing[lower]; found { return path }
 	}
-	return ""
+	return donor_texture_path(track_id, track_dir,
+		strings.to_lower(base, context.temp_allocator))
 }
 
 // Parse the track's official ACC/AC scene and upload chunked batches.
@@ -214,7 +286,7 @@ session_load_scene :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Inf
 			batch_uniq[bi] = idx
 			continue
 		}
-		path := resolve_texture(batch.texture, track_listing, shared_listing)
+		path := resolve_texture(batch.texture, ti.id, ti.dir, track_listing, shared_listing)
 		if path == "" {
 			name_to_uniq[batch.texture] = -1
 			missing += 1
@@ -462,10 +534,30 @@ build_car :: proc(dev: ^rhi.Device, ci: ^content.Car_Info, veh: ^vehicle.Vehicle
 			defer delete(indices)
 			for i in 0..<len(indices) { indices[i] = u32(i) }
 			mesh := upload_mesh(dev, verts, indices)
-			fmt.printf("[client] ACC car %s: %d verts, texture %s\n", ci.id, len(verts), acc.texture)
+			// Texture (fix3): own <id>.png skin first (template
+			// cars borrow the model but not the paint; .ac cars
+			// name a generic first texture), else the model's
+			// texture next to the model file (template sibling
+			// dir), else in the car's own directory.
+			tex_path := ""
+			if ci.skin_path != "" {
+				tex_path = strings.clone(ci.skin_path)
+			} else if acc.texture != "" {
+				model_dir := ci.dir
+				if slash := strings.last_index(ci.acc_path, "/"); slash > 0 {
+					model_dir = ci.acc_path[:slash]
+				}
+				tex_path = strings.concatenate({model_dir, "/", acc.texture})
+				if !os.exists(tex_path) && model_dir != ci.dir {
+					delete(tex_path)
+					tex_path = strings.concatenate({ci.dir, "/", acc.texture})
+				}
+			}
+			fmt.printf("[client] ACC car %s: %d verts, model %s, texture %s\n",
+				ci.id, len(verts), ci.acc_path, tex_path)
 			tex: rhi.Texture
-			if acc.texture != "" {
-				tex = load_texture(dev, strings.concatenate({ci.dir, "/", acc.texture}))
+			if tex_path != "" {
+				tex = load_texture(dev, tex_path) // takes ownership
 			}
 			return mesh, tex
 		}
@@ -480,8 +572,12 @@ build_car :: proc(dev: ^rhi.Device, ci: ^content.Car_Info, veh: ^vehicle.Vehicle
 // Separate 3D wheel models (0.2.3_81): 44 cars ship wheel0.acc
 // (front) / wheelr0.acc (rear) and their body model excludes the
 // wheels; we never loaded them, so those cars drove wheel-less.
-// Unit model: circle radius 0.5 in file x/y, axle file z; scaled
-// per wheel at render (diameter x tire width), upstream-style.
+// Near-unit model: circle radius 0.5 in file x/y, axle file z;
+// scaled per wheel at render (diameter x tire width),
+// upstream-style. The file-z (axle) extent is NOT conventional
+// unit size and not centred (e.g. 36gp-silber-w25b wheel0:
+// z -0.557..0.614, span 1.17): keep it as authored, do not
+// normalise it to 1 or recentre it, or hub offset/width break.
 build_wheels :: proc(dev: ^rhi.Device, ci: ^content.Car_Info) -> ([2]Mesh, [2]rhi.Texture, bool) {
 	mesh: [2]Mesh
 	tex: [2]rhi.Texture
@@ -554,6 +650,7 @@ load_sky_texture :: proc(dev: ^rhi.Device, path: string) -> (rhi.Texture, f32, S
 		v_top = v_top}
 }
 
+// Ownership: takes ownership of `path` (deleted here); callers pass a clone.
 load_texture :: proc(dev: ^rhi.Device, path: string) -> rhi.Texture {
 	defer delete(path)
 	cpath := strings.clone_to_cstring(path)

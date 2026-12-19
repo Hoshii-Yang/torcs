@@ -25,3 +25,58 @@ test_load_cavallo :: proc(t: ^testing.T) {
 	testing.expect(t, ext.y > 0.5 && ext.y < 2, "height extent")
 	testing.expect(t, ext.z > 1 && ext.z < 2.5, "width extent")
 }
+
+// fix3: plain .ac vertices have no normals (3 fields); zero normals
+// must be replaced by the face normal, authored normals kept.
+@(test)
+test_parse_ac_zero_normals :: proc(t: ^testing.T) {
+	text := "AC3Db\n" +
+		"OBJECT poly\n" +
+		"texture \"generic.png\"\n" +
+		"numvert 3\n" +
+		"0 0 0\n" +
+		"1 0 0\n" +
+		"0 1 0\n" +
+		"numsurf 1\n" +
+		"SURF 0X0\n" +
+		"mat 0\n" +
+		"refs 3\n" +
+		"0 0 0\n" +
+		"1 1 0\n" +
+		"2 0 1\n"
+	mesh, ok := parse_acc(text)
+	defer destroy_acc(&mesh)
+	testing.expect(t, ok, "ac parse failed")
+	testing.expect_value(t, len(mesh.vertices), 3)
+	for v in mesh.vertices {
+		testing.expect_value(t, v.normal, [3]f32{0, 0, 1})
+	}
+	testing.expect_value(t, mesh.texture, "generic.png")
+}
+
+@(test)
+test_parse_acc_authored_normals_kept :: proc(t: ^testing.T) {
+	// Mixed: vertex 0 authored (0,0,-1), 1/2 zero -> face normal.
+	// Strip winding (flags low nibble 4) with 3 refs = one tri.
+	text := "AC3Db\n" +
+		"OBJECT poly\n" +
+		"numvert 3\n" +
+		"0 0 0 0 0 -1\n" +
+		"0 1 0 0 0 0\n" +
+		"1 0 0 0 0 0\n" +
+		"numsurf 1\n" +
+		"SURF 0x24\n" +
+		"mat 0\n" +
+		"refs 3\n" +
+		"0 0 0\n" +
+		"1 0 1\n" +
+		"2 1 0\n"
+	mesh, ok := parse_acc(text)
+	defer destroy_acc(&mesh)
+	testing.expect(t, ok, "acc parse failed")
+	testing.expect_value(t, len(mesh.vertices), 3)
+	testing.expect_value(t, mesh.vertices[0].normal, [3]f32{0, 0, -1})
+	// face (0,0,0)->(0,1,0)->(1,0,0): cross = (0,0,-1)
+	testing.expect_value(t, mesh.vertices[1].normal, [3]f32{0, 0, -1})
+	testing.expect_value(t, mesh.vertices[2].normal, [3]f32{0, 0, -1})
+}

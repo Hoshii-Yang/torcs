@@ -509,7 +509,7 @@ d3d_create_shadow_map :: proc(dev: ^Device, size: int) -> Texture {
 		cast(^d3d11.IResource)tex, &srv_desc, &srv), "CreateShaderResourceView(shadow)") {
 		d3d_release(dsv); d3d_release(tex); return {}
 	}
-	append(&st.textures, D3D_Texture{tex = tex, srv = srv, dsv = dsv, is_shadow = true})
+	append(&st.textures, D3D_Texture{tex = tex, srv = srv, dsv = dsv})
 	return Texture{id = u32(len(st.textures) - 1), width = size, height = size}
 }
 

@@ -6,6 +6,7 @@
 // authored; caller transforms to world (x east, y north, z up).
 package assets
 
+import "core:math"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -104,21 +105,49 @@ parse_acc :: proc(text: string, allocator := context.allocator) -> (mesh: Acc_Me
 			if is_strip {
 				for k in 2..<len(refs) {
 					if k % 2 == 0 {
-						append(&mesh.vertices, refs[k-2], refs[k-1], refs[k])
+						append_tri(&mesh, refs[k-2], refs[k-1], refs[k])
 					} else {
-						append(&mesh.vertices, refs[k-1], refs[k-2], refs[k])
+						append_tri(&mesh, refs[k-1], refs[k-2], refs[k])
 					}
 				}
 			} else {
 				// polygon fan
 				for k in 2..<len(refs) {
-					append(&mesh.vertices, refs[0], refs[k-1], refs[k])
+					append_tri(&mesh, refs[0], refs[k-1], refs[k])
 				}
 			}
 		}
 	}
 	return mesh, len(mesh.vertices) > 0
 }
+
+// append_tri appends one expanded triangle. Plain .ac files carry
+// no per-vertex normals (numvert lines have 3 fields, not 6), which
+// left zero normals and flat-black lighting (fix3: the two .ac-only
+// cars); zero-normal vertices get the face normal instead. Authored
+// .acc normals are kept untouched.
+@(private)
+append_tri :: proc(mesh: ^Acc_Mesh, a, b, c: Acc_Vertex) {
+	a, b, c := a, b, c
+	zero :: proc(n: [3]f32) -> bool { return n.x == 0 && n.y == 0 && n.z == 0 }
+	if zero(a.normal) || zero(b.normal) || zero(c.normal) {
+		u := [3]f32{b.pos.x - a.pos.x, b.pos.y - a.pos.y, b.pos.z - a.pos.z}
+		v := [3]f32{c.pos.x - a.pos.x, c.pos.y - a.pos.y, c.pos.z - a.pos.z}
+		n := [3]f32{u.y * v.z - u.z * v.y,
+		             u.z * v.x - u.x * v.z,
+		             u.x * v.y - u.y * v.x}
+		len2 := n.x * n.x + n.y * n.y + n.z * n.z
+		if len2 > 0 {
+			inv := 1 / math.sqrt(len2)
+			n = {n.x * inv, n.y * inv, n.z * inv}
+			if zero(a.normal) { a.normal = n }
+			if zero(b.normal) { b.normal = n }
+			if zero(c.normal) { c.normal = n }
+		}
+	}
+	append(&mesh.vertices, a, b, c)
+}
+
 
 fields :: proc(line: string) -> []string {
 	return strings.fields(line)
