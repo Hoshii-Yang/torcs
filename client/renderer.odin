@@ -31,11 +31,15 @@ Renderer :: struct {
 // Renderer value copies, hence a package-level array (never mutated).
 RENDERER_ATTRS := [4]rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}, {3, 3, 32}}
 
-// Create window + device for the backend. On failure returns ok=false and
-// leaves nothing allocated (caller may fall back to GL).
-create_renderer :: proc(backend: rhi.Backend, w, h: int) -> (rend: Renderer, ok: bool) {
+// Create window + device for the backend. w/h are the windowed size;
+// fullscreen uses SDL3 borderless fullscreen at the desktop resolution
+// (no display-mode switch), w/h are restored on leaving fullscreen.
+// On failure returns ok=false and leaves nothing allocated (caller may
+// fall back to GL).
+create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = false) -> (rend: Renderer, ok: bool) {
 	rend.backend = backend
 	flags := sdl.WINDOW_RESIZABLE
+	if fullscreen { flags += sdl.WINDOW_FULLSCREEN }
 	switch backend {
 	case .OpenGL46: flags += sdl.WINDOW_OPENGL
 	case .Vulkan: flags += sdl.WINDOW_VULKAN

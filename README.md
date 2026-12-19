@@ -54,6 +54,8 @@ License，少数 CC-BY/GPL），作者署名也在该文件里。盘点见
 ./build/torcs-odin --lighting off            # 关光照（纯纹理色）
 ./build/torcs-odin --bench --track jarama    # 性能基准（autopilot 300 帧）
 ./build/torcs-odin --physics-thread off      # 物理回主线程（默认独立线程）
+./build/torcs-odin --res 1920x1080           # 窗口分辨率（默认 960x540）
+./build/torcs-odin --fullscreen              # 启动全屏（F11 运行时切换）
 ```
 
 光照/天空/阴影：太阳方向与环境光默认取赛道 XML 的 Graphic 段
@@ -80,7 +82,7 @@ docs/PERF_REPORT.md（含 GTX 950M 2GB 目标硬件估算）。
 
 菜单：Tab/←→ 切列（赛道/车辆），↑↓ 选择，PgUp/PgDn 翻页，
 Enter 加载所选进入驾驶，M 回菜单，Esc 退出。
-驾驶：WASD/方向键，Q/E 换挡，空格手刹，R 重置，P 暂停，B 切后端，L 开关光照。
+驾驶：WASD/方向键，Q/E 换挡，空格手刹，R 重置，P 暂停，B 切后端，L 开关光照，F11 全屏切换（菜单中同样有效）。全屏为 SDL3 无边框全屏（桌面分辨率，不切显示模式），退出恢复原窗口尺寸；`--res` 决定窗口模式尺寸。HUD/菜单按宽高比校正缩放，16:9 下与原布局一致。
 手柄：左摇杆转向，RT 油门，LT 刹车。
 
 赛道分类：circuit 22（含 Jarama）/ road 19 / speedway 17 / dirt 13 /

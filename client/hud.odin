@@ -59,19 +59,36 @@ glyph :: proc(ch: rune) -> Glyph {
 	return Glyph{}
 }
 
+// UI scaling (layout/design unchanged, authored in NDC for 16:9):
+// glyph width is corrected by aspect so text keeps its proportions at
+// any resolution; narrower-than-16:9 windows shrink glyph height by the
+// same factor so fixed NDC anchors/columns never overflow sideways.
+// At 16:9 (960x540, 1280x720, 1920x1080, ...) both factors are 1 and
+// output is identical to the unscaled layout.
+hud_x_corr: f32 = 1   // multiplies glyph x extents/advance
+hud_y_shrink: f32 = 1 // multiplies glyph height
+
+hud_set_viewport :: proc(win_w, win_h: int) {
+	aspect := f32(max(win_w, 1)) / f32(max(win_h, 1))
+	hud_x_corr = (16.0 / 9.0) / aspect
+	hud_y_shrink = min(1, 1 / hud_x_corr)
+}
+
 // Append HUD text as quads in NDC. x,y = top-left, scale = glyph height in NDC.
-hud_text :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32, text: string, x, y, scale: f32, color: [3]f32) {
+hud_text :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32, text: string, x, y, scale0: f32, color: [3]f32) {
+	scale := scale0 * hud_y_shrink
+	xscale := scale0 * hud_x_corr * hud_y_shrink
 	cx := x
 	thick := scale * 0.09
 	for ch0 in text {
 		ch := ch0
 		if ch >= 'a' && ch <= 'z' { ch -= 32 }
-		if ch == ' ' { cx += scale * 0.55; continue }
+		if ch == ' ' { cx += xscale * 0.55; continue }
 		g := glyph(ch)
 		for seg in g.segs[:g.n] {
-			x1 := cx + seg[0] / 3 * scale * 0.62
+			x1 := cx + seg[0] / 3 * xscale * 0.62
 			y1 := y - (5 - seg[1]) / 5 * scale
-			x2 := cx + seg[2] / 3 * scale * 0.62
+			x2 := cx + seg[2] / 3 * xscale * 0.62
 			y2 := y - (5 - seg[3]) / 5 * scale
 			dx, dy := x2 - x1, y2 - y1
 			l := max(abs(dx), abs(dy))
@@ -85,11 +102,12 @@ hud_text :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32, text: string, 
 				Vertex{{x2-px, y2-py, 0}, color, {0,0}, {}})
 			append(indices, base, base+1, base+2, base, base+2, base+3)
 		}
-		cx += scale * 0.78
+		cx += xscale * 0.78
 	}
 }
 
-draw_hud :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program, speed_kmh, rpm: f64, gear: int, lap, best: f64, paused: bool) {
+draw_hud :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program, speed_kmh, rpm: f64, gear: int, lap, best: f64, paused: bool, win_w, win_h: int) {
+	hud_set_viewport(win_w, win_h)
 	verts: [dynamic]Vertex
 	indices: [dynamic]u32
 	defer delete(verts)
@@ -130,7 +148,9 @@ MENU_ROWS :: 14
 // Two-column content menu: tracks | cars, grouped by category (catalog
 // order), scrolling window follows the selection.
 draw_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
-	cat: ^content.Catalog, sel_track, sel_car, col: int, backend_name: string = "gl") {
+	cat: ^content.Catalog, sel_track, sel_car, col: int, backend_name: string,
+	win_w, win_h: int) {
+	hud_set_viewport(win_w, win_h)
 	verts: [dynamic]Vertex
 	indices: [dynamic]u32
 	defer delete(verts)
@@ -190,8 +210,11 @@ draw_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
 
 	sel_t := cat.tracks[sel_track]
 	sel_c := cat.cars[sel_car]
-	hud_text(&verts, &indices,
-		fmt.tprintf("%s + %s", sel_t.name, sel_c.name), -0.97, -0.56, 0.055, yellow)
+	// 45 chars at scale 0.055 from x=-0.97 stays inside NDC at 16:9;
+	// long track+car names are truncated instead of overflowing.
+	sel_line := fmt.tprintf("%s + %s", sel_t.name, sel_c.name)
+	if len(sel_line) > 45 { sel_line = sel_line[:45] }
+	hud_text(&verts, &indices, sel_line, -0.97, -0.56, 0.055, yellow)
 	hud_text(&verts, &indices, "TAB COLUMN  UP/DN SELECT  PGUP/PGDN PAGE", -0.97, -0.68, 0.045, white)
 	hud_text(&verts, &indices, "ENTER START  WASD DRIVE  QE GEAR  M MENU", -0.97, -0.79, 0.045, white)
 	hud_text(&verts, &indices,

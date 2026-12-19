@@ -9,7 +9,9 @@
 //               [--scene on|off]  official ACC scene vs procedural ribbon (T toggles)
 //               [--lighting on|off] [--shadows on|off|low|high]
 //               [--sun az,el] [--time noon|morning|dusk]  (L toggles lighting)
-//               [--backend-test]  scripted switch+resize verification
+//               [--res WxH]  windowed size (default 960x540)
+//               [--fullscreen]  start fullscreen (F11 toggles at runtime)
+//               [--backend-test]  scripted switch+resize+fullscreen check
 //               [--bench]  autopilot benchmark: per-phase frame stats
 //               [--physics-thread on|off]  500Hz physics thread (default on)
 //               [--list]   (print catalog and exit)
@@ -414,9 +416,11 @@ session_reset :: proc(s: ^Session) {
 // recreate on the target backend, reload the same track/car and restore
 // race state (car, lap timer, gear, launch, driver). Falls back to the
 // old backend if the target cannot initialise.
+// win_w/win_h are the windowed size (restored when leaving fullscreen);
+// fullscreen state is carried over to the recreated window.
 switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	sel_track, sel_car: int, target: rhi.Backend, win_w, win_h: int,
-	lighting: ^Lighting) -> bool {
+	fullscreen: bool, lighting: ^Lighting) -> bool {
 	if target == rend.backend { return true }
 	saved_car := sess.car
 	saved_lt := sess.lt
@@ -427,11 +431,11 @@ switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	old := rend.backend
 	session_destroy(&rend.dev, sess)
 	destroy_renderer(rend)
-	new_rend, ok := create_renderer(target, win_w, win_h)
+	new_rend, ok := create_renderer(target, win_w, win_h, fullscreen)
 	if !ok {
 		fmt.eprintf("[client] switch to %s failed, restoring %s\n",
 			rhi.backend_name(target), rhi.backend_name(old))
-		new_rend, ok = create_renderer(old, win_w, win_h)
+		new_rend, ok = create_renderer(old, win_w, win_h, fullscreen)
 		if !ok { return false }
 	}
 	rend^ = new_rend
@@ -450,6 +454,48 @@ switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	return true
 }
 
+// Toggle SDL3 borderless fullscreen. Entering saves the current windowed
+// size; leaving restores it explicitly. Returns the new state (unchanged
+// on SDL failure). Viewport/swapchain follow via the per-frame
+// GetWindowSizeInPixels poll, same path as a manual resize.
+toggle_fullscreen :: proc(window: ^sdl.Window, fullscreen: bool,
+	windowed_w, windowed_h: ^int) -> bool {
+	if !fullscreen {
+		w, h: c.int
+		if sdl.GetWindowSize(window, &w, &h) && w > 0 && h > 0 {
+			windowed_w^, windowed_h^ = int(w), int(h)
+		}
+		if !sdl.SetWindowFullscreen(window, true) {
+			fmt.eprintf("[client] SetWindowFullscreen(true) failed: %s\n", sdl.GetError())
+			return false
+		}
+		fmt.printf("[client] fullscreen on (windowed %dx%d saved)\n", windowed_w^, windowed_h^)
+		return true
+	}
+	if !sdl.SetWindowFullscreen(window, false) {
+		fmt.eprintf("[client] SetWindowFullscreen(false) failed: %s\n", sdl.GetError())
+		return true
+	}
+	sdl.SetWindowSize(window, c.int(windowed_w^), c.int(windowed_h^))
+	fmt.printf("[client] fullscreen off (restored %dx%d)\n", windowed_w^, windowed_h^)
+	return false
+}
+
+// Parse "--res WxH" (also accepts 'X'). ok=false for anything malformed
+// or outside 320x240..7680x4320; caller keeps the previous/default size.
+parse_res :: proc(text: string) -> (w, h: int, ok: bool) {
+	parts := strings.split(text, "x", context.temp_allocator)
+	if len(parts) != 2 {
+		parts = strings.split(text, "X", context.temp_allocator)
+	}
+	if len(parts) != 2 { return 0, 0, false }
+	pw, wok := strconv.parse_int(strings.trim_space(parts[0]))
+	ph, hok := strconv.parse_int(strings.trim_space(parts[1]))
+	if !wok || !hok { return 0, 0, false }
+	if pw < 320 || pw > 7680 || ph < 240 || ph > 4320 { return 0, 0, false }
+	return pw, ph, true
+}
+
 main :: proc() {
 	frames_limit := -1
 	screenshot := ""
@@ -463,6 +509,8 @@ main :: proc() {
 	car_key := "sc-cavallo-360"
 	backend := rhi.Backend.OpenGL46
 	backend_test := false
+	win_w, win_h := 960, 540 // windowed size; --res overrides
+	fullscreen := false
 	bench := false
 	physics_thread := true
 	lighting := lighting_defaults()
@@ -492,6 +540,19 @@ main :: proc() {
 				}
 				i += 1
 			}
+		case "--res":
+			if i + 1 < len(args) {
+				if w, h, ok := parse_res(args[i+1]); ok {
+					win_w, win_h = w, h
+				} else {
+					fmt.eprintf("[client] invalid --res %q (want WxH, 320x240..7680x4320), using %dx%d\n",
+						args[i+1], win_w, win_h)
+				}
+				i += 1
+			} else {
+				fmt.eprintf("[client] --res needs a WxH value, using %dx%d\n", win_w, win_h)
+			}
+		case "--fullscreen": fullscreen = true
 		case "--backend-test": backend_test = true
 		case "--bench": bench = true
 		case "--physics-thread":
@@ -563,13 +624,13 @@ main :: proc() {
 	}
 	defer sdl.Quit()
 
-	win_w, win_h := 960, 540
-	rend, rend_ok := create_renderer(backend, win_w, win_h)
+	windowed_w, windowed_h := win_w, win_h
+	rend, rend_ok := create_renderer(backend, win_w, win_h, fullscreen)
 	if !rend_ok && backend != .OpenGL46 {
 		fmt.eprintf("[client] backend %s unavailable, falling back to gl\n",
 			rhi.backend_name(backend))
 		backend = .OpenGL46
-		rend, rend_ok = create_renderer(backend, win_w, win_h)
+		rend, rend_ok = create_renderer(backend, win_w, win_h, fullscreen)
 	}
 	if !rend_ok { os.exit(1) }
 
@@ -607,6 +668,11 @@ main :: proc() {
 			if ev.type == .QUIT { running = false }
 			if ev.type != .KEY_DOWN { continue }
 			key := ev.key.key
+			if key == sdl.K_F11 {
+				fullscreen = toggle_fullscreen(rend.window, fullscreen,
+					&windowed_w, &windowed_h)
+				continue
+			}
 			if show_menu {
 				switch key {
 				case sdl.K_ESCAPE: running = false
@@ -620,7 +686,7 @@ main :: proc() {
 				case sdl.K_B:
 					target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
 					phys_thread_stop(&pt)
-					sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting)
+					sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, windowed_w, windowed_h, fullscreen, &lighting)
 					if physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
 					if !sw_ok { running = false }
 				case sdl.K_RETURN, sdl.K_KP_ENTER:
@@ -642,7 +708,7 @@ main :: proc() {
 				case sdl.K_B:
 					target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
 					phys_thread_stop(&pt)
-					sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting)
+					sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, windowed_w, windowed_h, fullscreen, &lighting)
 					if physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
 					if !sw_ok { running = false }
 				case sdl.K_R:
@@ -665,7 +731,7 @@ main :: proc() {
 				fmt.printf("[client] backend-test: switch at frame 60 (pos %.1f,%.1f time %.2f)\n",
 					sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
 				phys_thread_stop(&pt)
-				sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting)
+				sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, windowed_w, windowed_h, fullscreen, &lighting)
 				if physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
 				if !sw_ok { running = false }
 			case 90:
@@ -676,13 +742,27 @@ main :: proc() {
 				fmt.printf("[client] backend-test: switch back at frame 120 (pos %.1f,%.1f time %.2f)\n",
 					sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
 				phys_thread_stop(&pt)
-				sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h, &lighting)
+				sw_ok := switch_backend(&rend, &sess, cat, sel_track, sel_car, target, windowed_w, windowed_h, fullscreen, &lighting)
 				if physics_thread && sw_ok { phys_thread_start(&pt, &sess) }
 				if !sw_ok { running = false }
+			case 150:
+				fmt.println("[client] backend-test: fullscreen on")
+				fullscreen = toggle_fullscreen(rend.window, fullscreen,
+					&windowed_w, &windowed_h)
+			case 180:
+				fmt.println("[client] backend-test: fullscreen off")
+				fullscreen = toggle_fullscreen(rend.window, fullscreen,
+					&windowed_w, &windowed_h)
 			}
 		}
 		{
 			pw, ph: c.int
+			// Keep the saved windowed size in sync with manual resizes
+			// so F11/backend-switch restore what the user last had.
+			if !fullscreen && sdl.GetWindowSize(rend.window, &pw, &ph) &&
+				pw > 0 && ph > 0 {
+				windowed_w, windowed_h = int(pw), int(ph)
+			}
 			if sdl.GetWindowSizeInPixels(rend.window, &pw, &ph) && pw > 0 && ph > 0 {
 				win_w, win_h = int(pw), int(ph)
 			}
@@ -904,10 +984,10 @@ main :: proc() {
 		speed_kmh := math.sqrt(rst.vel_local.x*rst.vel_local.x + rst.vel_local.y*rst.vel_local.y) * 3.6
 		cur_lap := rlt.started ? rst.time - rlt.lap_start : 0
 		draw_hud(dev, &rend.pipe, rend.prog, speed_kmh, rst.engine.rads / race.RPM,
-			rst.trans.gear, cur_lap, rlt.best_lap, paused && !show_menu)
+			rst.trans.gear, cur_lap, rlt.best_lap, paused && !show_menu, win_w, win_h)
 		audio_update(&sess.audio, rst.engine.rads / race.RPM, autopilot ? 0.8 : 0.3)
 		if show_menu {
-			draw_menu(dev, &rend.pipe, rend.prog, cat, sel_track, sel_car, menu_col, rhi.backend_name(rend.backend))
+			draw_menu(dev, &rend.pipe, rend.prog, cat, sel_track, sel_car, menu_col, rhi.backend_name(rend.backend), win_w, win_h)
 		}
 
 		if screenshot != "" && frame == frames_limit - 1 {
