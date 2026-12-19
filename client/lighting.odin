@@ -48,7 +48,10 @@ to_f32_3 :: proc(v: [3]f64) -> [3]f32 {
 lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 	env := tr.env
 	l.sun_color = to_f32_3(env.diffuse)
-	l.ambient = to_f32_3(env.ambient)
+	amb := to_f32_3(env.ambient)
+	// Ambient floor: some tracks encode 0.05-0.10, which with the raw
+	// ACC coefficients renders far darker than upstream output.
+	l.ambient = {max(amb.x, 0.18), max(amb.y, 0.18), max(amb.z, 0.18)}
 	// Background colour is the upstream horizon/fog tint; zenith is a
 	// deepened version of it for the gradient fallback.
 	l.fog_color = to_f32_3(env.background)
@@ -60,6 +63,12 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 	}
 	if env.has_light {
 		l.sun_dir = norm3(to_f32_3(env.light_pos))
+		// Floor env-derived sun elevation at ~20 degrees (Corkscrew
+		// encodes z=0.19); presets/--sun below are not floored.
+		if l.sun_dir.z < 0.35 {
+			l.sun_dir.z = 0.35
+			l.sun_dir = norm3(l.sun_dir)
+		}
 	} else {
 		l.sun_dir = norm3({0.5, -0.5, 1})
 	}
@@ -157,7 +166,7 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 // UV v: 1 at top rim, 0 at bottom rim (image row 0 = sky top, client
 // flips v on upload convention v' = 1-v like other textures... here we
 // bake final v directly: top rim v=0 samples image top).
-build_sky_dome :: proc(dev: ^rhi.Device) -> Mesh {
+build_sky_dome :: proc(dev: ^rhi.Device, v_top: f32 = 0) -> Mesh {
 	verts: [dynamic]Vertex
 	indices: [dynamic]u32
 	defer delete(verts)
@@ -168,7 +177,7 @@ build_sky_dome :: proc(dev: ^rhi.Device) -> Mesh {
 	// stays out of the typical view; v is remapped so the image
 	// horizon (v~0.42) sits at eye level, top rim samples image top.
 	H :: f32(70)
-	V_TOP :: f32(0)
+	V_TOP := v_top // some panoramas have black rows at the top
 	V_BOT :: f32(0.84)
 	for i in 0 ..< SEG {
 		a0 := f32(i) / SEG * 2 * math.PI

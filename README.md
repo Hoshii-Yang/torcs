@@ -13,7 +13,7 @@
 ```sh
 ./build.sh release   # 发布版单二进制 build/torcs-odin
 ./build.sh client    # 开发版客户端 build/client
-./build.sh test      # 全部单元测试（52 个）
+./build.sh test      # 全部单元测试（54 个）
 ./build.sh golden    # 无头黄金圈回归 build/golden
 ./build.sh           # 热重载 host + game.so + client
 ```
@@ -48,7 +48,19 @@ License，少数 CC-BY/GPL），作者署名也在该文件里。盘点见
 ./build/torcs-odin --scene off               # 程序 ribbon 而非官方 ACC 场景
 ./build/torcs-odin --backend vulkan          # Vulkan 后端（默认 gl）
 ./build/torcs-odin --backend d3d11           # 仅 Windows 构建；Linux 回退 gl
+./build/torcs-odin --time dusk               # 时段预设 noon|morning|dusk
+./build/torcs-odin --sun 120,25              # 太阳方位/高度（度）
+./build/torcs-odin --shadows high            # 阴影 off|low(1024)|high(2048)
+./build/torcs-odin --lighting off            # 关光照（纯纹理色）
 ```
+
+光照/天空/阴影：太阳方向与环境光默认取赛道 XML 的 Graphic 段
+（light position / ambient / diffuse / background），天空优先用赛道
+自带 `background-sky.png` 全景（32 条赛道有），其余程序渐变；
+距离雾与地平线色衔接。阴影为跟随车辆的单级联 shadow map
+（正交半径 95m、3x3 PCF、alpha-test 树木正确镂空投射），默认
+1024。驾驶中 **L** 键开关光照。GL 与 Vulkan 等价实现，细节与
+性能数字见 docs/LIGHTING_REPORT.md。
 
 渲染后端：默认 `gl`（OpenGL 4.6，验证最全）；`--backend vulkan` 走
 SDL surface + swapchain 双帧同步；驾驶/菜单中按 **B** 运行时
@@ -61,7 +73,7 @@ GL ↔ Vulkan 切换（保留所选赛道/车辆与比赛进度）。窗口可�
 
 菜单：Tab/←→ 切列（赛道/车辆），↑↓ 选择，PgUp/PgDn 翻页，
 Enter 加载所选进入驾驶，M 回菜单，Esc 退出。
-驾驶：WASD/方向键，Q/E 换挡，空格手刹，R 重置，P 暂停，B 切后端。
+驾驶：WASD/方向键，Q/E 换挡，空格手刹，R 重置，P 暂停，B 切后端，L 开关光照。
 手柄：左摇杆转向，RT 油门，LT 刹车。
 
 赛道分类：circuit 22（含 Jarama）/ road 19 / speedway 17 / dirt 13 /

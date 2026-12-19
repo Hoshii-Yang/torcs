@@ -302,13 +302,14 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	s.track_tex = load_track_textures(dev, &s.track_parts, ti.dir)
 	session_load_scene(dev, s, ti)
 	s.car_mesh, s.car_tex = build_car(dev, ci, veh)
-	s.sky_mesh = build_sky_dome(dev)
+	sky_v_top: f32 = 0
 	sky_path := strings.concatenate({ti.dir, "/background-sky.png"})
 	if os.exists(sky_path) {
-		s.sky_tex = load_texture(dev, sky_path)
+		s.sky_tex, sky_v_top = load_sky_texture(dev, sky_path)
 	} else {
 		delete(sky_path)
 	}
+	s.sky_mesh = build_sky_dome(dev, sky_v_top)
 	if lighting.shadow_size > 0 && dev.create_shadow_map != nil {
 		s.shadow_tex = dev.create_shadow_map(dev, lighting.shadow_size)
 		if s.shadow_tex.id == 0 {
@@ -882,6 +883,35 @@ build_car :: proc(dev: ^rhi.Device, ci: ^content.Car_Info, veh: ^vehicle.Vehicle
 	w := f32(max(veh.body_width, 1))
 	h := f32(max(veh.body_height, 0.5))
 	return build_box(dev, l, w, h, {0.8, 0.1, 0.1}), {}
+}
+
+// Sky panorama loader: also finds the first non-black row (some
+// tracks' background-sky.png has a black band at the top, e.g.
+// nordschleife) so the dome UVs start below it.
+load_sky_texture :: proc(dev: ^rhi.Device, path: string) -> (rhi.Texture, f32) {
+	defer delete(path)
+	cpath := strings.clone_to_cstring(path)
+	defer delete(cpath)
+	w, h, comp: c.int
+	pixels := stbi.load(cpath, &w, &h, &comp, 4)
+	if pixels == nil {
+		fmt.eprintf("[client] texture load failed: %s\n", path)
+		return {}, 0
+	}
+	defer stbi.image_free(pixels)
+	v_top: f32 = 0
+	for row in 0 ..< int(h) {
+		sum := 0
+		for x in 0 ..< int(w) {
+			i := (row * int(w) + x) * 4
+			sum += int(pixels[i]) + int(pixels[i + 1]) + int(pixels[i + 2])
+		}
+		if sum / max(int(w), 1) > 36 { // mean channel > 12
+			v_top = f32(row) / f32(h)
+			break
+		}
+	}
+	return dev.create_texture_rgba(dev, int(w), int(h), pixels[:w*h*4]), v_top
 }
 
 load_texture :: proc(dev: ^rhi.Device, path: string) -> rhi.Texture {
