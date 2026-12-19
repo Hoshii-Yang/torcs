@@ -76,7 +76,7 @@ env_sample_gradient :: proc(l: ^Lighting, dir: [3]f32,
 // the sky dome choice in render_frame.
 build_env_map :: proc(dev: ^rhi.Device, l: ^Lighting,
 		sky: ^Sky_Pixels) -> rhi.Texture {
-	use_pano := sky != nil && sky.w > 0 && l.preset == ""
+	use_pano := sky != nil && sky.w > 0 && l.preset == "" && l.weather != "overcast"
 	// Ground hemisphere: fog colour darkened toward asphalt grey.
 	ground := [3]f32{
 		l.fog_color.x * 0.32 + 0.05,

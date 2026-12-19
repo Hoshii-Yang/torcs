@@ -26,6 +26,7 @@ Client_Config :: struct {
 	bench:          bool,
 	physics_thread: bool,
 	hot_reload:     bool,
+	camera_close:   bool,
 	game_lib_path:  string,
 	lighting:       Lighting,
 }
@@ -234,6 +235,22 @@ parse_args :: proc(args: []string) -> Client_Config {
 			}
 		case "--sky-saturation":
 			if i + 1 < len(args) { cfg.lighting.sky_saturation, _ = strconv.parse_f32(args[i+1]); i += 1 }
+		case "--blob-shadow":
+			if i + 1 < len(args) { cfg.lighting.blob_shadow = args[i+1] != "off"; i += 1 }
+		case "--shadow-strength":
+			if i + 1 < len(args) { cfg.lighting.shadow_strength, _ = strconv.parse_f32(args[i+1]); i += 1 }
+		case "--material-grade":
+			if i + 1 < len(args) {
+				if args[i+1] == "off" { cfg.lighting.material_grade = 0 } else if args[i+1] == "on" { cfg.lighting.material_grade = 1 } else { cfg.lighting.material_grade, _ = strconv.parse_f32(args[i+1]) }
+				i += 1
+			}
+		case "--weather":
+			if i + 1 < len(args) {
+				if args[i+1] == "overcast" || args[i+1] == "clear" { cfg.lighting.weather = args[i+1] } else { fmt.eprintf("[client] unknown --weather %q (clear|overcast)\n", args[i+1]) }
+				i += 1
+			}
+		case "--camera":
+			if i + 1 < len(args) { cfg.camera_close = args[i+1] == "close"; i += 1 }
 		case "--time":
 			if i + 1 < len(args) { cfg.lighting.preset = args[i+1]; i += 1 }
 		case "--scene":

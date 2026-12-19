@@ -36,7 +36,7 @@ void main() {
 		float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
 		c = clamp(mix(vec3(luma), c, max(frame.u_env_params.z, 0.0)), 0.0, 1.0);
 		float k = clamp(frame.u_env_params.z - 1.0, 0.0, 1.0);
-		c = clamp(c * vec3(1.0 - 0.32 * k, 1.0 - 0.12 * k, 1.0 + 0.28 * k) * (1.0 - 0.22 * k), 0.0, 1.0);
+		c = clamp(c * vec3(1.0 - 0.42 * k, 1.0 - 0.18 * k, 1.0 + 0.38 * k) * (1.0 - 0.28 * k), 0.0, 1.0);
 	} else {
 		float h = normalize(v_dir).z;
 		float t = pow(clamp(h, 0.0, 1.0), 0.55);

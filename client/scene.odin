@@ -2,6 +2,7 @@ package main
 
 import "core:math"
 import "core:mem"
+import "core:strings"
 import "../assets"
 import "../rhi"
 import "../track"
@@ -194,6 +195,7 @@ Scene_Chunk :: struct {
 	mat_emis:     [3]f32,
 	mat_spec:     [3]f32,
 	mat_shi:      f32,
+	kind_flag:    f32, // Phase 17 material kind (rhi FLAG_*)
 	bounds_min:   [3]f32,
 	bounds_max:   [3]f32,
 	center:       [3]f32,
@@ -211,13 +213,29 @@ scene_cell :: proc(triangles: int) -> f64 {
 	return triangles < 80_000 ? 200.0 : 500.0
 }
 
+// Phase 17 material-kind classification from the batch texture name
+// (1214 stage 1.2/3.3): drives the shader grade for grass (olive),
+// asphalt (darken + stains) and guardrail/metal (gradient highlight).
+material_kind_flag :: proc(tex_name: string) -> f32 {
+	n := strings.to_lower(tex_name, context.temp_allocator)
+	has :: proc(s, sub: string) -> bool { return strings.contains(s, sub) }
+	if has(n, "curb") { return 512 } // FLAG_CURB
+	if has(n, "grass") { return 32 } // FLAG_GRASS
+	if has(n, "asphalt") || has(n, "road") || has(n, "tarmac") ||
+		has(n, "raceline") { return 64 } // FLAG_ASPHALT
+	if has(n, "barrier") || has(n, "bar-") || has(n, "metal") ||
+		has(n, "steel") || has(n, "rail") { return 128 } // FLAG_GUARDRAIL
+	return 0
+}
+
 // Build merged groups + chunks from parsed scene batches.
 // batch_tex/batch_alpha are parallel to scene.batches. offset maps
 // scene coordinates into the track world frame (track.scene_offset).
 // Triangles are staged per chunk, then appended to their material
 // group in chunk order so every chunk is one contiguous index range.
 build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
-	batch_tex: []int, batch_alpha: []bool, offset: [3]f32) -> ([]Scene_Chunk, []Scene_Group) {
+	batch_tex: []int, batch_alpha: []bool, batch_kind: []f32,
+	offset: [3]f32) -> ([]Scene_Chunk, []Scene_Group) {
 	cell := scene_cell(scene.triangles)
 	GKey :: struct {
 		tex: int, alpha, dbl, blend: bool,
@@ -259,6 +277,7 @@ build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
 					mat_emis = batch.mat_emis,
 					mat_spec = batch.mat_spec,
 					mat_shi = batch.mat_shi,
+					kind_flag = batch_kind[bi],
 					bounds_min = {1e9, 1e9, 1e9},
 					bounds_max = {-1e9, -1e9, -1e9},
 				}})
@@ -267,11 +286,24 @@ build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
 			}
 			acc := &accums[ai]
 			face_n := norm3(cross3(sub3(tri[1].pos, tri[0].pos), sub3(tri[2].pos, tri[0].pos)))
+			// Phase 17 baked AO (1214 stage 2.2): vertical-ish
+			// triangles (guardrail/wall/tent/stand bases) darken
+			// toward their lowest vertex over ~1.2 m. Baked into
+			// vertex colour at load; original data untouched.
+			tri_min_z := min(tri[0].pos.z, min(tri[1].pos.z, tri[2].pos.z))
+			tri_max_z := max(tri[0].pos.z, max(tri[1].pos.z, tri[2].pos.z))
+			bake_ao := abs(face_n.z) < 0.65 && tri_max_z - tri_min_z > 0.25
 			for v in tri {
 				pos := [3]f32{v.pos.x + offset.x, v.pos.y + offset.y, v.pos.z + offset.z}
 				n := v.normal
 				if dot3(n, n) < 0.25 { n = face_n } else { n = norm3(n) }
-				append(&acc.verts, Vertex{pos, v.color, {v.uv.x, 1 - v.uv.y}, n})
+				col := v.color
+				if bake_ao {
+					t := clamp((v.pos.z - tri_min_z) / 1.2, 0, 1)
+					ao := 0.62 + 0.38 * t * t * (3 - 2 * t)
+					col = {col.x * ao, col.y * ao, col.z * ao}
+				}
+				append(&acc.verts, Vertex{pos, col, {v.uv.x, 1 - v.uv.y}, n})
 				for ax in 0..<3 {
 					acc.chunk.bounds_min[ax] = min(acc.chunk.bounds_min[ax], pos[ax])
 					acc.chunk.bounds_max[ax] = max(acc.chunk.bounds_max[ax], pos[ax])

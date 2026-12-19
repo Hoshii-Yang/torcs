@@ -25,6 +25,8 @@ Renderer :: struct {
 	pipe_sky:    rhi.Pipeline,
 	pipe_shadow: rhi.Pipeline,      // casters, double-sided
 	pipe_shadow_cull: rhi.Pipeline, // casters, back-face culled
+	pipe_blob:   rhi.Pipeline, // Phase 17 contact blob (blend, no depth write)
+	quad_mesh:   Mesh, // unit quad, uv in [-1,1] (blob + taillight glow)
 }
 
 // Pipeline.attrs is a slice; it must point at storage that outlives the
@@ -164,12 +166,29 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = fals
 	rend.pipe_shadow_cull = rhi.Pipeline{program = shadow_prog, attrs = attrs, stride = size_of(Vertex),
 		depth_test = true, no_color_write = true, shadow_pass = true, depth_bias = 1,
 		cull_back = true}
+	rend.pipe_blob = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, blend = true, depth_write_disable = true,
+		depth_lequal = true}
+	{
+		verts := [4]Vertex{
+			{{-0.5, -0.5, 0}, {1, 1, 1}, {-1, -1}, {0, 0, 1}},
+			{{0.5, -0.5, 0}, {1, 1, 1}, {1, -1}, {0, 0, 1}},
+			{{0.5, 0.5, 0}, {1, 1, 1}, {1, 1}, {0, 0, 1}},
+			{{-0.5, 0.5, 0}, {1, 1, 1}, {-1, 1}, {0, 0, 1}},
+		}
+		indices := [6]u32{0, 1, 2, 0, 2, 3}
+		rend.quad_mesh = upload_mesh(&rend.dev, verts[:], indices[:])
+	}
 	return rend, true
 }
 
 // Session GPU resources must already be destroyed against rend.dev.
 destroy_renderer :: proc(rend: ^Renderer) {
 	if rend.dev.shutdown != nil {
+		if rend.quad_mesh.vbuf.id != 0 {
+			rend.dev.destroy_buffer(&rend.dev, &rend.quad_mesh.vbuf)
+			rend.dev.destroy_buffer(&rend.dev, &rend.quad_mesh.ibuf)
+		}
 		if rend.prog.id != 0 {
 			rend.dev.destroy_program(&rend.dev, &rend.prog)
 		}

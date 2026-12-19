@@ -38,6 +38,9 @@ Session :: struct {
 	stat_draws:   int, // scene draw calls last frame
 	stat_tris:    int, // scene triangles drawn last frame
 	car_mesh:    Mesh,
+	car_len:     f32,
+	car_wid:     f32,
+	car_hgt:     f32,
 	car_tex:     rhi.Texture,
 	sky_mesh:    Mesh,
 	sky_tex:     rhi.Texture, // background-sky.png panorama, id 0 = gradient
@@ -236,6 +239,10 @@ session_load_scene :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Inf
 	}
 	batch_tex := make([]int, len(scene.batches), context.temp_allocator)
 	batch_alpha := make([]bool, len(scene.batches), context.temp_allocator)
+	batch_kind := make([]f32, len(scene.batches), context.temp_allocator)
+	for batch, bi in scene.batches {
+		batch_kind[bi] = material_kind_flag(batch.texture)
+	}
 	for _, bi in scene.batches {
 		batch_tex[bi] = -1
 		if batch_uniq[bi] >= 0 {
@@ -249,7 +256,7 @@ session_load_scene :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Inf
 	offset, residual := assets.refine_scene_offset(&scene, s.tr, {f32(odx), f32(ody), f32(odz)})
 	fmt.printf("[client] scene offset (%.2f, %.2f, %.2f) refined (%.2f, %.2f), analytic inlier frac %.2f\n",
 		odx, ody, odz, offset.x, offset.y, residual)
-	s.scene_chunks, s.scene_groups = build_scene_chunks(dev, &scene, batch_tex, batch_alpha, offset)
+	s.scene_chunks, s.scene_groups = build_scene_chunks(dev, &scene, batch_tex, batch_alpha, batch_kind, offset)
 	s.scene_tex = textures[:]
 	s.scene_ok = len(s.scene_chunks) > 0
 	s.scene_tris = scene.triangles
@@ -305,6 +312,9 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	s.track_parts = build_track_parts(dev, tr)
 	s.track_tex = load_track_textures(dev, &s.track_parts, ti.dir)
 	session_load_scene(dev, s, ti)
+	s.car_len = f32(max(veh.body_length, 2))
+	s.car_wid = f32(max(veh.body_width, 1))
+	s.car_hgt = f32(max(veh.body_height, 0.5))
 	s.car_mesh, s.car_tex = build_car(dev, ci, veh)
 	sky_v_top: f32 = 0
 	sky_pixels: Sky_Pixels

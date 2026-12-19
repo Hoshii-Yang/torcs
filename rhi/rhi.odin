@@ -83,7 +83,7 @@ Pipeline :: struct {
 	vao: u32,
 }
 
-// Per-frame lighting block, std140 layout (mat4 + vec4s, 304 bytes).
+// Per-frame lighting block, std140 layout (mat4 + vec4s, 320 bytes).
 // sun_dir.xyz points TOWARD the sun; w = shadow sampling enabled.
 // sun_color.rgb is the diffuse light colour, w = shadow strength 0..1.
 // ambient.rgb ambient light, w = fog enabled. fog_params =
@@ -110,6 +110,10 @@ Frame_Uniforms :: struct {
 	// max env mip lod, sky saturation, unused). The static equirect env map
 	// itself is bound with set_env_texture.
 	env:          [4]f32,
+	// Phase 17 frontend (1214 plan): x material-grade strength
+	// (0 = off), y car-material boost, z overcast weather factor,
+	// w blob-shadow strength.
+	frontend:     [4]f32,
 }
 
 Device :: struct {
@@ -172,7 +176,16 @@ backend_name :: proc(b: Backend) -> string {
 	return "?"
 }
 
-// Packed per-draw flags for u_mat_emis_flags.w.
+// Packed per-draw flags for u_mat_emis_flags.w. Extra material-kind
+// bits (Phase 17) are OR-ed in by the caller as f32 values.
+FLAG_BLOB :: 8
+FLAG_CAR :: 16
+FLAG_GRASS :: 32
+FLAG_ASPHALT :: 64
+FLAG_GUARDRAIL :: 128
+FLAG_GLOW :: 256
+FLAG_CURB :: 512
+
 draw_flags :: proc(use_tex, alpha_test, lit: bool) -> f32 {
 	f := 0
 	if use_tex { f |= 1 }

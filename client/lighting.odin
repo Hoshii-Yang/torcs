@@ -33,6 +33,10 @@ Lighting :: struct {
 	cascades:     bool, // Phase 14 dual-cascade CSM
 	reflections:  f32, // Phase 15 baked env reflection strength (0 = off)
 	sky_saturation: f32, // Phase 16 sky colour saturation (1 = raw)
+	// Phase 17 frontend (1214 plan, GT4 target):
+	blob_shadow:  bool, // double-layer contact blob under the car
+	material_grade: f32, // grass/asphalt/guardrail grade (0 = off)
+	weather:      string, // "" | "clear" | "overcast"
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -46,7 +50,7 @@ lighting_defaults :: proc() -> Lighting {
 		shadow_size = 1024, // --shadows high = 2048
 		fog_start = 350,
 		fog_end = 2600,
-		shadow_strength = 0.92,
+		shadow_strength = 0.97,
 		tonemap = true,
 		exposure = 0.95,
 		temperature = 0.15,
@@ -57,6 +61,8 @@ lighting_defaults :: proc() -> Lighting {
 		cascades = true,
 		reflections = 0.7,
 		sky_saturation = 2.0,
+		blob_shadow = true,
+		material_grade = 1,
 	}
 }
 
@@ -70,9 +76,11 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 	env := tr.env
 	l.sun_color = to_f32_3(env.diffuse)
 	amb := to_f32_3(env.ambient)
-	// Ambient floor: some tracks encode 0.05-0.10, which with the raw
+	// Ambient floor (Phase 17: 0.18 -> 0.12, the old floor washed
+	// shadows out; shadow term also occludes ambient in shader).
+	// Some tracks encode 0.05-0.10, which with the raw
 	// ACC coefficients renders far darker than upstream output.
-	l.ambient = {max(amb.x, 0.18), max(amb.y, 0.18), max(amb.z, 0.18)}
+	l.ambient = {max(amb.x, 0.12), max(amb.y, 0.12), max(amb.z, 0.12)}
 	// Background colour is the upstream horizon/fog tint; zenith is a
 	// deepened version of it for the gradient fallback.
 	l.fog_color = to_f32_3(env.background)
@@ -84,10 +92,13 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 	}
 	if env.has_light {
 		l.sun_dir = norm3(to_f32_3(env.light_pos))
-		// Floor env-derived sun elevation at ~20 degrees (Corkscrew
-		// encodes z=0.19); presets/--sun below are not floored.
-		if l.sun_dir.z < 0.35 {
-			l.sun_dir.z = 0.35
+		// Floor env-derived sun elevation at ~33 degrees: XML
+		// light positions encode a low sun (Jarama ~17 deg) whose
+		// shadows stretch metres and read diffuse/wrong; upstream
+		// and GT4 both use a high sun with short, tight shadows.
+		// Presets/--sun below are not floored.
+		if l.sun_dir.z < 0.55 {
+			l.sun_dir.z = 0.55
 			l.sun_dir = norm3(l.sun_dir)
 		}
 	} else {
@@ -116,6 +127,19 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 		l.sky_horizon = {0.98, 0.55, 0.30}
 		l.sky_zenith = {0.16, 0.24, 0.52}
 	}
+	if l.weather == "overcast" {
+		// 1214 stage 1.1: overcast forest mood -- bright grey-white
+		// sky, cool grey-green fog (= horizon colour), diffuse sun.
+		// Opt-in only; default stays clear blue (user: sky not grey).
+		l.sun_color = {0.55, 0.58, 0.60}
+		l.ambient = {0.34, 0.37, 0.36}
+		l.fog_color = {0.66, 0.72, 0.68}
+		l.sky_horizon = {0.84, 0.87, 0.84}
+		l.sky_zenith = {0.58, 0.66, 0.72}
+		l.fog_start = 180
+		l.fog_end = 1500
+		l.height_fog = max(l.height_fog, 0.6)
+	}
 	if l.sun_override {
 		az := math.to_radians(l.sun_az_deg)
 		el := math.to_radians(l.sun_el_deg)
@@ -137,7 +161,12 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 	// the raw XML background is near-grey and distance fog blended
 	// to grey against the sky.
 	grad_sat := min(l.sky_saturation, 1.45)
-	if l.preset == "" {
+	if l.weather == "overcast" {
+		// Keep the overcast grey-green; no clear-blue push.
+		l.fog_color = sky_saturate(l.fog_color, 1.1)
+		l.sky_horizon = l.fog_color
+		l.sky_zenith = sky_saturate(l.sky_zenith, 1.1)
+	} else if l.preset == "" {
 		// Push near-grey backgrounds toward clear-sky blue.
 		blue := [3]f32{0.62, 0.74, 0.88}
 		mixb := proc(a, b: [3]f32, t: f32) -> [3]f32 {
@@ -181,23 +210,23 @@ sky_pano_calibrate :: proc(c: [3]f32, sat: f32) -> [3]f32 {
 	v := sky_saturate(c, sat)
 	// Brightness pull-down too: ACES lifts pale texels back to
 	// near-white, GT4 skies sit deeper.
-	b := 1 - 0.22 * k
+	b := 1 - 0.28 * k
 	return {
-		clamp(v.x * (1 - 0.32 * k) * b, 0, 1),
-		clamp(v.y * (1 - 0.12 * k) * b, 0, 1),
-		clamp(v.z * (1 + 0.28 * k) * b, 0, 1),
+		clamp(v.x * (1 - 0.42 * k) * b, 0, 1),
+		clamp(v.y * (1 - 0.18 * k) * b, 0, 1),
+		clamp(v.z * (1 + 0.38 * k) * b, 0, 1),
 	}
 }
 
-SHADOW_RADIUS :: f32(36) // near cascade ortho half-extent (m)
+SHADOW_RADIUS :: f32(28) // near cascade ortho half-extent (m)
 SHADOW_FAR_RADIUS :: f32(170) // far cascade ortho half-extent (m)
 SHADOW_SPLIT :: f32(30) // cascade blend centre distance from camera (m)
-SHADOW_BLEND :: f32(14) // cascade blend width (m)
+SHADOW_BLEND :: f32(8) // cascade blend width (m)
 
 // Light view-projection for one shadow cascade: ortho box centred
 // ahead of the car, texel-snapped in light space to avoid shimmer.
 shadow_light_vp :: proc(l: ^Lighting, car_pos: [3]f32, heading: f32,
-		radius: f32 = SHADOW_RADIUS, focus_ahead: f32 = 18,
+		radius: f32 = SHADOW_RADIUS, focus_ahead: f32 = 14,
 		eye_dist: f32 = 170, near: f32 = 40, far: f32 = 340) -> Mat4 {
 	focus := [3]f32{
 		car_pos.x + math.cos(heading) * focus_ahead,
@@ -236,20 +265,27 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	fu.light_vp = light_vp
 	fu.light_vp_far = light_vp_far
 	fu.sun_dir = {l.sun_dir.x, l.sun_dir.y, l.sun_dir.z, shadows_on ? 1 : 0}
-	fu.sun_color = {l.sun_color.x, l.sun_color.y, l.sun_color.z, l.shadow_strength}
+	fu.sun_color = {l.sun_color.x, l.sun_color.y, l.sun_color.z,
+		l.weather == "overcast" ? min(l.shadow_strength, 0.62) : l.shadow_strength}
 	fu.ambient = {l.ambient.x, l.ambient.y, l.ambient.z, 1} // fog on
 	fu.fog_color = {l.fog_color.x, l.fog_color.y, l.fog_color.z, 1}
 	texel := l.shadow_size > 0 ? 1.0 / f32(l.shadow_size) : 0
-	fu.fog_params = {l.fog_start, l.fog_end, texel, 0.00025}
+	fu.fog_params = {l.fog_start, l.fog_end, texel, 0.00012}
 	fu.cam_pos = {cam_pos.x, cam_pos.y, cam_pos.z, 1}
 	fu.sky_horizon = {l.sky_horizon.x, l.sky_horizon.y, l.sky_horizon.z, 1}
 	fu.sky_zenith = {l.sky_zenith.x, l.sky_zenith.y, l.sky_zenith.z, 1}
 	fu.grade = {l.tonemap ? 1 : 0, l.exposure, l.temperature, l.height_fog}
 	far_texel := far_size > 0 ? 1.0 / f32(far_size) : 0
 	fu.cascade = {SHADOW_SPLIT, SHADOW_BLEND, far_texel,
-		l.enabled ? l.bloom : 0}
+		l.enabled ? l.bloom * (l.weather == "overcast" ? 0.2 : 1) : 0}
 	fu.env = {l.enabled ? l.reflections : 0, ENV_MAX_LOD,
 		l.enabled ? l.sky_saturation : 1, 0}
+	blob_strength: f32 = 0
+	if l.enabled && l.blob_shadow {
+		blob_strength = l.weather == "overcast" ? 0.55 : 1
+	}
+	fu.frontend = {l.enabled ? l.material_grade : 0, 1,
+		l.weather == "overcast" ? 1 : 0, blob_strength}
 	return fu
 }
 

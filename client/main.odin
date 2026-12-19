@@ -375,6 +375,7 @@ main :: proc() {
 			win_w          = win_w,
 			win_h          = win_h,
 			topdown        = cfg.topdown,
+			camera_close   = cfg.camera_close,
 			use_scene      = use_scene,
 			scene_both     = cfg.scene_both,
 			paused         = paused,

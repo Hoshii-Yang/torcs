@@ -92,7 +92,7 @@ D3D_State :: struct {
 	sampler:        ^d3d11.ISamplerState,
 	shadow_sampler: ^d3d11.ISamplerState,
 	cbuffer:        ^d3d11.IBuffer, // dynamic 128B push, VS/PS b0
-	frame_cbuffer:  ^d3d11.IBuffer, // dynamic 304B Frame_Uniforms, VS/PS b1
+	frame_cbuffer:  ^d3d11.IBuffer, // dynamic 320B Frame_Uniforms, VS/PS b1
 	frame_uniforms: Frame_Uniforms,
 	frame_dirty:    bool,
 	shadow_tex_id:  u32,
@@ -181,7 +181,7 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 		d3d_shutdown_state(st); return false
 	}
 	frame_cb_desc := d3d11.BUFFER_DESC{
-		ByteWidth = 304,
+		ByteWidth = 320,
 		Usage = .DYNAMIC,
 		BindFlags = {.CONSTANT_BUFFER},
 		CPUAccessFlags = {.WRITE},

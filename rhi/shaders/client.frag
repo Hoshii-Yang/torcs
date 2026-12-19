@@ -21,6 +21,7 @@ layout(set = 1, binding = 0) uniform Frame {
 	mat4 u_light_vp_far;
 	vec4 u_cascade;
 	vec4 u_env_params;
+	vec4 u_frontend;
 } frame;
 layout(set = 1, binding = 1) uniform sampler2D u_shadow;
 layout(set = 1, binding = 2) uniform sampler2D u_shadow_far;
@@ -37,6 +38,8 @@ layout(location = 0) out vec4 frag;
 vec3 apply_grade(vec3 c) {
 	if (frame.u_grade.x < 0.5) return c;
 	c *= max(frame.u_grade.y, 0.01);
+	float gl = dot(c, vec3(0.2126, 0.7152, 0.0722));
+	c = mix(vec3(gl), c, 1.12);
 	c *= vec3(1.0 + 0.08 * frame.u_grade.z, 1.0, 1.0 - 0.08 * frame.u_grade.z);
 	c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
 	return c;
@@ -44,7 +47,7 @@ vec3 apply_grade(vec3 c) {
 
 float shadow_cascade(mat4 vp, sampler2D map, vec3 world_pos, vec3 n,
 		float texel, float bias, out bool inside) {
-	vec4 lp = vp * vec4(world_pos + n * 0.03, 1.0);
+	vec4 lp = vp * vec4(world_pos + n * 0.015, 1.0);
 	vec3 proj = lp.xyz / lp.w;
 	vec2 suv = vec2(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
 	float depth = proj.z * 0.5 + 0.5;
@@ -57,7 +60,7 @@ float shadow_cascade(mat4 vp, sampler2D map, vec3 world_pos, vec3 n,
 			float d = texture(map, suv + vec2(dx, dy) * texel).r;
 			lit += (depth - bias <= d) ? 1.0 : 0.0;
 		}
-	return mix(1.0 - frame.u_sun_color.w, 1.0, lit / 9.0);
+	return lit / 9.0;
 }
 
 float shadow_factor(vec3 world_pos, vec3 n) {
@@ -90,11 +93,32 @@ float vnoise(vec2 p) {
 		mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), f.x), f.y);
 }
 
+vec3 saturate3(vec3 c, float amt) {
+	float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+	return clamp(mix(vec3(l), c, amt), 0.0, 1.0);
+}
+
 void main() {
 	int flags = int(push.u_mat_emis_flags.w + 0.5);
 	bool use_tex = (flags & 1) != 0;
 	bool alpha_test = (flags & 2) != 0;
 	bool lit_mode = (flags & 4) != 0;
+	if ((flags & 8) != 0) {
+		vec2 p = v_uv;
+		float outer = 1.0 - smoothstep(0.45, 1.0, length(p));
+		vec2 ip = (p - vec2(push.u_mat_amb.y, push.u_mat_amb.z)) /
+			vec2(max(push.u_mat_amb.w, 0.2) * 1.10, 0.90);
+		float inner = 1.0 - smoothstep(0.40, 1.0, length(ip));
+		float a = clamp(outer * 0.45 + inner * 0.92, 0.0, 0.96) *
+			push.u_mat_amb.x;
+		frag = vec4(push.u_mat_emis_flags.rgb, a);
+		return;
+	}
+	if ((flags & 256) != 0) {
+		float a = (1.0 - smoothstep(0.05, 1.0, length(v_uv))) * 0.55;
+		frag = vec4(push.u_mat_emis_flags.rgb * 1.7, a);
+		return;
+	}
 	vec3 albedo = v_color;
 	float a = 1.0;
 	if (use_tex) {
@@ -102,6 +126,40 @@ void main() {
 		if (alpha_test && t.a < 0.5) discard;
 		albedo = t.rgb;
 		a = t.a;
+	}
+	float grade_amt = clamp(frame.u_frontend.x, 0.0, 1.0);
+	bool is_car = (flags & 16) != 0;
+	float albedo_lum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+	float albedo_sat = max(albedo.r, max(albedo.g, albedo.b)) -
+		min(albedo.r, min(albedo.g, albedo.b));
+	float glass = (is_car && albedo.b > albedo.g && albedo.g > albedo.r &&
+		albedo_lum < 0.42) ? 1.0 : 0.0;
+	float taillight = (is_car && albedo.r > 0.32 && albedo.g < 0.20 &&
+		albedo.b < 0.28) ? 1.0 : 0.0;
+	if (lit_mode && grade_amt > 0.0) {
+		if ((flags & 32) != 0) {
+			vec3 olive = vec3(albedo.r * 0.50, albedo.g * 0.62,
+				albedo.b * 0.35);
+			albedo = mix(albedo, olive, 0.78 * grade_amt);
+			albedo *= mix(1.0, 0.90 + 0.20 *
+				vnoise(v_world_pos.xy * 0.035), grade_amt);
+		}
+		if ((flags & 64) != 0) {
+			float stain = vnoise(v_world_pos.xy * 0.055) * 0.65 +
+				vnoise(v_world_pos.xy * 0.35) * 0.35;
+			albedo *= mix(1.0, 0.74 + 0.30 * stain, grade_amt);
+		}
+		if ((flags & 128) != 0) {
+			vec3 dark = albedo * vec3(0.40, 0.43, 0.46) *
+				(0.82 + 0.36 * (0.5 + 0.5 * sin(v_uv.x * 140.0)));
+			albedo = mix(albedo, dark, grade_amt);
+		}
+		if ((flags & 512) != 0) { // curb red/white vivid (upstream)
+			albedo = saturate3(albedo * 1.10, 1.0 + 0.38 * grade_amt);
+		}
+		if (is_car && albedo_sat > 0.10 && glass < 0.5) {
+			albedo = saturate3(albedo * 1.14, 1.0 + 0.28 * grade_amt);
+		}
 	}
 	vec3 c;
 	if (!lit_mode) {
@@ -118,20 +176,42 @@ void main() {
 		}
 		vec3 diffuse_rgb = use_tex ? v_color : vec3(1.0);
 		float ndl = max(dot(n, frame.u_sun_dir.xyz), 0.0);
-		float shadow = shadow_factor(v_world_pos, n);
-		c = albedo * (push.u_mat_emis_flags.rgb + push.u_mat_amb.rgb * frame.u_ambient.rgb)
+		float vis = shadow_factor(v_world_pos, n);
+		float shadow = mix(1.0 - frame.u_sun_color.w, 1.0, vis);
+		float amb_occ = mix(1.0 - 0.62 * frame.u_sun_color.w, 1.0, vis);
+		vec3 amb_light = frame.u_ambient.rgb;
+		if (is_car) amb_light *= mix(0.55, 1.15, n.z * 0.5 + 0.5);
+		c = albedo * (push.u_mat_emis_flags.rgb +
+				push.u_mat_amb.rgb * amb_light * amb_occ)
 			+ albedo * diffuse_rgb * frame.u_sun_color.rgb * (ndl * shadow);
 		vec3 view_dir = normalize(frame.u_cam_pos.xyz - v_world_pos);
 		vec3 h = normalize(frame.u_sun_dir.xyz + view_dir);
-		float spec = pow(max(dot(n, h), 0.0), max(push.u_mat_amb.w, 1.0));
+		float ndh = max(dot(n, h), 0.0);
+		float spec = pow(ndh, max(push.u_mat_amb.w, 1.0));
+		if (is_car) {
+			spec += 0.38 * pow(ndh, max(push.u_mat_amb.w * 0.16, 2.0));
+			spec *= 1.0 + glass * 1.6;
+		}
+		if ((flags & 128) != 0) {
+			float fres_g = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0);
+			spec += fres_g * 0.55;
+		}
 		c += push.u_mat_spec.rgb * frame.u_sun_color.rgb * (spec * shadow * step(0.0, ndl));
+		if (taillight > 0.5) {
+			vec2 fwd = vec2(cos(push.u_model_pos_yaw.w),
+				sin(push.u_model_pos_yaw.w));
+			float rear = smoothstep(0.15, 0.7,
+				-dot(normalize(n.xy + vec2(1e-5)), fwd));
+			c += vec3(1.0, 0.05, 0.03) * (taillight * rear * 1.35);
+		}
 
 		// Phase 15 GT-style baked reflections: static equirect env
 		// map (generated per track/time-of-day, never re-rendered),
 		// roughness picks the mip level, Fresnel boosts grazing
 		// angles. u_mat_spec.w = material reflectivity (car paint
 		// high, asphalt low). Added before fog/tonemap.
-		if (frame.u_env_params.x > 0.0 && push.u_mat_spec.w > 0.0) {
+		float refl = max(push.u_mat_spec.w, glass * 0.95);
+		if (frame.u_env_params.x > 0.0 && refl > 0.0) {
 			vec3 rdir = reflect(-view_dir, n);
 			vec2 euv = vec2(atan(rdir.y, rdir.x) * 0.15915494 + 0.5,
 				acos(clamp(rdir.z, -1.0, 1.0)) * 0.31830989);
@@ -140,15 +220,15 @@ void main() {
 			vec3 env = textureLod(u_env, euv,
 				rough * frame.u_env_params.y).rgb;
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
-			float f = mix(fres, 1.0, push.u_mat_spec.w * 0.38);
-			vec3 tint = mix(vec3(1.0), albedo * 1.6, push.u_mat_spec.w * 0.35);
-			c += env * tint * (frame.u_env_params.x * push.u_mat_spec.w * f *
-				(0.55 + 0.45 * shadow));
+			float f = mix(fres, 1.0, refl * 0.38);
+			vec3 tint = mix(vec3(1.0), albedo * 1.6, refl * 0.35);
+			c += env * tint * (frame.u_env_params.x * refl * f *
+				mix(0.32, 1.0, vis));
 		}
 		if (frame.u_ambient.w > 0.5) {
 			float dist = length(frame.u_cam_pos.xyz - v_world_pos);
-			float f = clamp((dist - frame.u_fog_params.x) /
-				max(frame.u_fog_params.y - frame.u_fog_params.x, 1.0), 0.0, 1.0);
+			float f = 1.0 - exp(-max(dist - frame.u_fog_params.x, 0.0) /
+				max(frame.u_fog_params.y - frame.u_fog_params.x, 1.0) * 2.3);
 			float hf = exp(-max(v_world_pos.z - frame.u_cam_pos.z, 0.0) / 40.0);
 			f = clamp(f * (1.0 + frame.u_grade.w * hf), 0.0, 1.0);
 			c = mix(c, frame.u_fog_color.rgb, f);

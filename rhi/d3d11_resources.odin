@@ -35,6 +35,7 @@ cbuffer Frame : register(b1) {
 	float4x4 u_light_vp_far;
 	float4 u_cascade;
 	float4 u_env_params;
+	float4 u_frontend;
 };
 Texture2D u_tex : register(t0);
 SamplerState u_samp : register(s0);
@@ -80,7 +81,7 @@ VSOut vs_main(VSIn i) {
 float shadow_cascade(float4x4 vp, Texture2D map, SamplerState samp,
 		float3 world, float3 n, float texel, float bias,
 		out bool inside) {
-	float4 lp = mul(vp, float4(world + n * 0.03, 1.0));
+	float4 lp = mul(vp, float4(world + n * 0.015, 1.0));
 	float3 proj = lp.xyz / lp.w;
 	float2 suv = float2(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
 	float depth = proj.z * 0.5 + 0.5;
@@ -91,10 +92,11 @@ float shadow_cascade(float4x4 vp, Texture2D map, SamplerState samp,
 	[unroll] for (int dy = -1; dy <= 1; dy++) {
 		[unroll] for (int dx = -1; dx <= 1; dx++) {
 			float d = map.Sample(samp, suv + float2(dx, dy) * texel).r;
-			lit += (depth - bias <= d) ? 1.0 : 0.0;
+			float w = (dx == 0 && dy == 0) ? 2.0 : 1.0;
+			lit += w * ((depth - bias <= d) ? 1.0 : 0.0);
 		}
 	}
-	return lerp(1.0 - u_sun_color.w, 1.0, lit / 9.0);
+	return lit / 10.0;
 }
 
 float shadow_factor(float3 world, float3 n) {
@@ -128,17 +130,70 @@ float vnoise(float2 p) {
 		f.y);
 }
 
+float3 saturate3(float3 c, float amt) {
+	float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+	return clamp(lerp(float3(l, l, l), c, amt), 0.0, 1.0);
+}
+
 float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 	int flags = int(u_mat_emis_flags.w + 0.5);
 	bool use_tex = (flags & 1) != 0;
 	bool alpha_test = (flags & 2) != 0;
 	bool lit = (flags & 4) != 0;
+	if ((flags & 8) != 0) {
+		float2 p = i.uv;
+		float outer = 1.0 - smoothstep(0.45, 1.0, length(p));
+		float2 ip = (p - float2(u_mat_amb.y, u_mat_amb.z)) /
+			float2(max(u_mat_amb.w, 0.2) * 1.10, 0.90);
+		float inner = 1.0 - smoothstep(0.40, 1.0, length(ip));
+		float a = clamp(outer * 0.45 + inner * 0.92, 0.0, 0.96) *
+			u_mat_amb.x;
+		return float4(u_mat_emis_flags.xyz, a);
+	}
+	if ((flags & 256) != 0) {
+		float a = (1.0 - smoothstep(0.05, 1.0, length(i.uv))) * 0.55;
+		return float4(u_mat_emis_flags.xyz * 1.7, a);
+	}
 	float4 texel = float4(1, 1, 1, 1);
 	if (use_tex) {
 		texel = u_tex.Sample(u_samp, i.uv);
 		if (alpha_test && texel.a < 0.5) discard;
 	}
 	float3 albedo = use_tex ? texel.rgb : i.color;
+	float grade_amt = clamp(u_frontend.x, 0.0, 1.0);
+	bool is_car = (flags & 16) != 0;
+	float albedo_lum = dot(albedo, float3(0.2126, 0.7152, 0.0722));
+	float albedo_sat = max(albedo.r, max(albedo.g, albedo.b)) -
+		min(albedo.r, min(albedo.g, albedo.b));
+	float glass = (is_car && albedo.b > albedo.g && albedo.g > albedo.r &&
+		albedo_lum < 0.42) ? 1.0 : 0.0;
+	float taillight = (is_car && albedo.r > 0.32 && albedo.g < 0.20 &&
+		albedo.b < 0.28) ? 1.0 : 0.0;
+	if (lit && grade_amt > 0.0) {
+		if ((flags & 32) != 0) {
+			float3 olive = float3(albedo.r * 0.50, albedo.g * 0.62,
+				albedo.b * 0.35);
+			albedo = lerp(albedo, olive, 0.78 * grade_amt);
+			albedo *= lerp(1.0, 0.90 + 0.20 *
+				vnoise(i.world.xy * 0.035), grade_amt);
+		}
+		if ((flags & 64) != 0) {
+			float stain = vnoise(i.world.xy * 0.055) * 0.65 +
+				vnoise(i.world.xy * 0.35) * 0.35;
+			albedo *= lerp(1.0, 0.74 + 0.30 * stain, grade_amt);
+		}
+		if ((flags & 128) != 0) {
+			float3 dark = albedo * float3(0.40, 0.43, 0.46) *
+				(0.82 + 0.36 * (0.5 + 0.5 * sin(i.uv.x * 140.0)));
+			albedo = lerp(albedo, dark, grade_amt);
+		}
+		if ((flags & 512) != 0) {
+			albedo = saturate3(albedo * 1.10, 1.0 + 0.38 * grade_amt);
+		}
+		if (is_car && albedo_sat > 0.10 && glass < 0.5) {
+			albedo = saturate3(albedo * 1.14, 1.0 + 0.28 * grade_amt);
+		}
+	}
 	float3 c;
 	if (lit) {
 		float3 n = normalize(i.normal);
@@ -152,20 +207,42 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		}
 		float3 l = normalize(u_sun_dir.xyz);
 		float ndl = max(dot(n, l), 0.0);
-		float shadow = shadow_factor(i.world, n);
-		float3 diffuse_rgb = use_tex ? float3(1, 1, 1) : i.color;
-		c = albedo * (u_mat_emis_flags.xyz + u_mat_amb.xyz * u_ambient.xyz)
+		float vis = shadow_factor(i.world, n);
+		float shadow = lerp(1.0 - u_sun_color.w, 1.0, vis);
+		float amb_occ = lerp(1.0 - 0.62 * u_sun_color.w, 1.0, vis);
+		float3 diffuse_rgb = use_tex ? i.color : float3(1, 1, 1);
+		float3 amb_light = u_ambient.xyz;
+		if (is_car) amb_light *= lerp(0.55, 1.15, n.z * 0.5 + 0.5);
+		c = albedo * (u_mat_emis_flags.xyz +
+				u_mat_amb.xyz * amb_light * amb_occ)
 		  + albedo * diffuse_rgb * u_sun_color.xyz * (ndl * shadow);
 		float3 v = normalize(u_cam_pos.xyz - i.world);
 		if (ndl > 0.0) {
 			float3 h = normalize(l + v);
-			float spec = pow(max(dot(n, h), 0.0), max(u_mat_amb.w, 1.0));
+			float ndh = max(dot(n, h), 0.0);
+			float spec = pow(ndh, max(u_mat_amb.w, 1.0));
+			if (is_car) {
+				spec += 0.38 * pow(ndh, max(u_mat_amb.w * 0.16, 2.0));
+				spec *= 1.0 + glass * 1.6;
+			}
+			if ((flags & 128) != 0) {
+				float fres_g = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+				spec += fres_g * 0.55;
+			}
 			c += u_mat_spec.xyz * u_sun_color.xyz * spec * shadow;
+		}
+		if (taillight > 0.5) {
+			float2 fwd = float2(cos(u_model_pos_yaw.w),
+				sin(u_model_pos_yaw.w));
+			float rear = smoothstep(0.15, 0.7,
+				-dot(normalize(n.xy + float2(1e-5, 1e-5)), fwd));
+			c += float3(1.0, 0.05, 0.03) * (taillight * rear * 1.35);
 		}
 		// Phase 15 GT-style baked reflections (see GLSL twin):
 		// static equirect env map, roughness mip, Fresnel;
 		// u_mat_spec.w = material reflectivity.
-		if (u_env_params.x > 0.0 && u_mat_spec.w > 0.0) {
+		float refl = max(u_mat_spec.w, glass * 0.95);
+		if (u_env_params.x > 0.0 && refl > 0.0) {
 			float3 rdir = reflect(-v, n);
 			float2 euv = float2(atan2(rdir.y, rdir.x) * 0.15915494 + 0.5,
 				acos(clamp(rdir.z, -1.0, 1.0)) * 0.31830989);
@@ -174,19 +251,19 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float3 env = u_env.SampleLevel(u_env_samp, euv,
 				rough * u_env_params.y).rgb;
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-			float f = lerp(fres, 1.0, u_mat_spec.w * 0.38);
+			float f = lerp(fres, 1.0, refl * 0.38);
 			float3 tint = lerp(float3(1, 1, 1), albedo * 1.6,
-				u_mat_spec.w * 0.35);
-			c += env * tint * (u_env_params.x * u_mat_spec.w * f *
-				(0.55 + 0.45 * shadow));
+				refl * 0.35);
+			c += env * tint * (u_env_params.x * refl * f *
+				lerp(0.32, 1.0, vis));
 		}
 	} else {
 		c = albedo;
 	}
 	if (u_ambient.w > 0.5) {
 		float dist = length(u_cam_pos.xyz - i.world);
-		float f = clamp((dist - u_fog_params.x) /
-			max(u_fog_params.y - u_fog_params.x, 1.0), 0.0, 1.0);
+		float f = 1.0 - exp(-max(dist - u_fog_params.x, 0.0) /
+			max(u_fog_params.y - u_fog_params.x, 1.0) * 2.3);
 		float hf = exp(-max(i.world.z - u_cam_pos.z, 0.0) / 40.0);
 		f = clamp(f * (1.0 + u_grade.w * hf), 0.0, 1.0);
 		c = lerp(c, u_fog_color.xyz, f);
@@ -222,8 +299,8 @@ float4 ps_sky(SkyOut i) : SV_Target {
 		c = clamp(lerp(float3(luma, luma, luma), c,
 			max(u_env_params.z, 0.0)), 0.0, 1.0);
 		float k = clamp(u_env_params.z - 1.0, 0.0, 1.0);
-		c = clamp(c * float3(1.0 - 0.32 * k, 1.0 - 0.12 * k,
-			1.0 + 0.28 * k) * (1.0 - 0.22 * k), 0.0, 1.0);
+		c = clamp(c * float3(1.0 - 0.42 * k, 1.0 - 0.18 * k,
+			1.0 + 0.38 * k) * (1.0 - 0.28 * k), 0.0, 1.0);
 	} else {
 		float h = clamp(normalize(i.dir).z, 0.0, 1.0);
 		float t = pow(h, 0.55);
