@@ -18,8 +18,11 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 u_sky_horizon;
 	vec4 u_sky_zenith;
 	vec4 u_grade;
+	mat4 u_light_vp_far;
+	vec4 u_cascade;
 } frame;
 layout(set = 1, binding = 1) uniform sampler2D u_shadow;
+layout(set = 1, binding = 2) uniform sampler2D u_shadow_far;
 layout(push_constant) uniform Push {
 	mat4 u_mvp;
 	vec4 u_model_pos_yaw;
@@ -37,26 +40,52 @@ vec3 apply_grade(vec3 c) {
 	return c;
 }
 
-float shadow_factor(vec3 world_pos, vec3 n) {
-	if (frame.u_sun_dir.w < 0.5) return 1.0;
-	vec4 lp = frame.u_light_vp * vec4(world_pos + n * 0.03, 1.0);
+float shadow_cascade(mat4 vp, sampler2D map, vec3 world_pos, vec3 n,
+		float texel, float bias, out bool inside) {
+	vec4 lp = vp * vec4(world_pos + n * 0.03, 1.0);
 	vec3 proj = lp.xyz / lp.w;
-	// Same GL-NDC light VP as the GL backend; Vulkan framebuffer row 0
-	// is the top, so v flips relative to GL's bottom-origin sampling.
 	vec2 suv = vec2(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
 	float depth = proj.z * 0.5 + 0.5;
-	if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 || depth > 1.0)
-		return 1.0;
-	float bias = frame.u_fog_params.w;
-	float texel = frame.u_fog_params.z;
+	inside = suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 &&
+		suv.y <= 1.0 && depth <= 1.0;
+	if (!inside) return 1.0;
 	float lit = 0.0;
 	for (int dy = -1; dy <= 1; dy++)
 		for (int dx = -1; dx <= 1; dx++) {
-			float d = texture(u_shadow, suv + vec2(dx, dy) * texel).r;
+			float d = texture(map, suv + vec2(dx, dy) * texel).r;
 			lit += (depth - bias <= d) ? 1.0 : 0.0;
 		}
-	lit /= 9.0;
-	return mix(1.0 - frame.u_sun_color.w, 1.0, lit);
+	return mix(1.0 - frame.u_sun_color.w, 1.0, lit / 9.0);
+}
+
+float shadow_factor(vec3 world_pos, vec3 n) {
+	if (frame.u_sun_dir.w < 0.5) return 1.0;
+	bool in_near;
+	float near_f = shadow_cascade(frame.u_light_vp, u_shadow, world_pos,
+		n, frame.u_fog_params.z, frame.u_fog_params.w, in_near);
+	if (frame.u_cascade.z <= 0.0) return near_f;
+	float dist = length(frame.u_cam_pos.xyz - world_pos);
+	float blend = smoothstep(frame.u_cascade.x - frame.u_cascade.y,
+		frame.u_cascade.x + frame.u_cascade.y, dist);
+	if (blend <= 0.0 && in_near) return near_f;
+	bool in_far;
+	float far_f = shadow_cascade(frame.u_light_vp_far, u_shadow_far,
+		world_pos, n, frame.u_cascade.z, frame.u_fog_params.w * 4.0,
+		in_far);
+	if (!in_near) return far_f;
+	return mix(near_f, far_f, blend);
+}
+
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+float vnoise(vec2 p) {
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash12(i), hash12(i + vec2(1, 0)), f.x),
+		mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), f.x), f.y);
 }
 
 void main() {
@@ -78,6 +107,13 @@ void main() {
 	} else {
 		vec3 n = normalize(v_normal);
 		if (!gl_FrontFacing) n = -n;
+		if (n.z > 0.85) {
+			float dcam = length(frame.u_cam_pos.xyz - v_world_pos);
+			float fade = clamp(1.0 - dcam / 90.0, 0.0, 1.0);
+			float det = vnoise(v_world_pos.xy * 2.7) * 0.6 +
+				vnoise(v_world_pos.xy * 11.0) * 0.4;
+			albedo *= mix(1.0, 0.90 + 0.20 * det, fade);
+		}
 		vec3 diffuse_rgb = use_tex ? v_color : vec3(1.0);
 		float ndl = max(dot(n, frame.u_sun_dir.xyz), 0.0);
 		float shadow = shadow_factor(v_world_pos, n);

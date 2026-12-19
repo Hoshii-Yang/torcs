@@ -220,6 +220,13 @@ parse_args :: proc(args: []string) -> Client_Config {
 			if i + 1 < len(args) { cfg.lighting.temperature, _ = strconv.parse_f32(args[i+1]); i += 1 }
 		case "--height-fog":
 			if i + 1 < len(args) { cfg.lighting.height_fog, _ = strconv.parse_f32(args[i+1]); i += 1 }
+		case "--bloom":
+			if i + 1 < len(args) {
+				if args[i+1] == "off" { cfg.lighting.bloom = 0 } else if args[i+1] == "on" { cfg.lighting.bloom = 0.55 } else { cfg.lighting.bloom, _ = strconv.parse_f32(args[i+1]) }
+				i += 1
+			}
+		case "--cascades":
+			if i + 1 < len(args) { cfg.lighting.cascades = args[i+1] != "off"; i += 1 }
 		case "--time":
 			if i + 1 < len(args) { cfg.lighting.preset = args[i+1]; i += 1 }
 		case "--scene":

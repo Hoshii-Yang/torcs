@@ -14,8 +14,11 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 u_sky_horizon;
 	vec4 u_sky_zenith;
 	vec4 u_grade;
+	mat4 u_light_vp_far;
+	vec4 u_cascade;
 } frame;
 layout(set = 1, binding = 1) uniform sampler2D u_shadow;
+layout(set = 1, binding = 2) uniform sampler2D u_shadow_far;
 layout(push_constant) uniform Push {
 	mat4 u_mvp;
 	vec4 u_model_pos_yaw;
@@ -34,6 +37,13 @@ void main() {
 		float t = pow(clamp(h, 0.0, 1.0), 0.55);
 		c = mix(frame.u_sky_horizon.rgb, frame.u_sky_zenith.rgb, t);
 		if (h < 0.0) c = frame.u_sky_horizon.rgb * (1.0 + h * 0.35);
+	}
+	if (frame.u_cascade.w > 0.0) {
+		float mu = max(dot(normalize(v_dir),
+			normalize(frame.u_sun_dir.xyz)), 0.0);
+		float disc = pow(mu, 600.0) * 2.4;
+		float halo = pow(mu, 10.0) * 0.30 + pow(mu, 90.0) * 0.55;
+		c += frame.u_sun_color.rgb * (disc + halo) * frame.u_cascade.w;
 	}
 	if (frame.u_grade.x > 0.5) {
 		c *= max(frame.u_grade.y, 0.01);

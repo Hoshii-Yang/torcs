@@ -29,6 +29,8 @@ Lighting :: struct {
 	height_fog:   f32, // 0 = distance fog only
 	aniso:        f32, // diffuse anisotropy level (1 = off)
 	msaa:         int, // Phase 13 MSAA samples (0/1 = off)
+	bloom:        f32, // Phase 14 sun glow intensity (0 = off)
+	cascades:     bool, // Phase 14 dual-cascade CSM
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -49,6 +51,8 @@ lighting_defaults :: proc() -> Lighting {
 		height_fog = 0.35,
 		aniso = 8,
 		msaa = 4,
+		bloom = 0.55,
+		cascades = true,
 	}
 }
 
@@ -124,42 +128,52 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 	}
 }
 
-SHADOW_RADIUS :: f32(36) // ortho half-extent around the focus point
+SHADOW_RADIUS :: f32(36) // near cascade ortho half-extent (m)
+SHADOW_FAR_RADIUS :: f32(170) // far cascade ortho half-extent (m)
+SHADOW_SPLIT :: f32(30) // cascade blend centre distance from camera (m)
+SHADOW_BLEND :: f32(14) // cascade blend width (m)
 
-// Light view-projection for the shadow cascade: ortho box centred
+// Light view-projection for one shadow cascade: ortho box centred
 // ahead of the car, texel-snapped in light space to avoid shimmer.
-shadow_light_vp :: proc(l: ^Lighting, car_pos: [3]f32, heading: f32) -> Mat4 {
+shadow_light_vp :: proc(l: ^Lighting, car_pos: [3]f32, heading: f32,
+		radius: f32 = SHADOW_RADIUS, focus_ahead: f32 = 18,
+		eye_dist: f32 = 170, near: f32 = 40, far: f32 = 340) -> Mat4 {
 	focus := [3]f32{
-		car_pos.x + math.cos(heading) * 18,
-		car_pos.y + math.sin(heading) * 18,
+		car_pos.x + math.cos(heading) * focus_ahead,
+		car_pos.y + math.sin(heading) * focus_ahead,
 		car_pos.z,
 	}
 	eye := [3]f32{
-		focus.x + l.sun_dir.x * 170,
-		focus.y + l.sun_dir.y * 170,
-		focus.z + l.sun_dir.z * 170,
+		focus.x + l.sun_dir.x * eye_dist,
+		focus.y + l.sun_dir.y * eye_dist,
+		focus.z + l.sun_dir.z * eye_dist,
 	}
 	up := [3]f32{0, 0, 1}
 	if abs(l.sun_dir.z) > 0.95 { up = {0, 1, 0} }
 	view := mat_look_at(eye, focus, up)
-	// Snap the focus to shadow texels: project focus into light view
-	// space, round to texel steps, shift the view translation back.
 	if l.shadow_size > 0 {
-		texel := 2 * SHADOW_RADIUS / f32(l.shadow_size)
+		texel := 2 * radius / f32(l.shadow_size)
 		fx := view[0] * focus.x + view[4] * focus.y + view[8] * focus.z + view[12]
 		fy := view[1] * focus.x + view[5] * focus.y + view[9] * focus.z + view[13]
 		view[12] += math.round(fx / texel) * texel - fx
 		view[13] += math.round(fy / texel) * texel - fy
 	}
-	proj := mat_ortho(-SHADOW_RADIUS, SHADOW_RADIUS,
-		-SHADOW_RADIUS, SHADOW_RADIUS, 40, 340)
+	proj := mat_ortho(-radius, radius, -radius, radius, near, far)
 	return mat_mul(proj, view)
 }
 
+shadow_far_light_vp :: proc(l: ^Lighting, car_pos: [3]f32,
+		heading: f32) -> Mat4 {
+	return shadow_light_vp(l, car_pos, heading, SHADOW_FAR_RADIUS,
+		70, 420, 80, 900)
+}
+
 lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
-	cam_pos: [3]f32, shadows_on: bool) -> rhi.Frame_Uniforms {
+	cam_pos: [3]f32, shadows_on: bool,
+	light_vp_far: Mat4 = {}, far_size: int = 0) -> rhi.Frame_Uniforms {
 	fu: rhi.Frame_Uniforms
 	fu.light_vp = light_vp
+	fu.light_vp_far = light_vp_far
 	fu.sun_dir = {l.sun_dir.x, l.sun_dir.y, l.sun_dir.z, shadows_on ? 1 : 0}
 	fu.sun_color = {l.sun_color.x, l.sun_color.y, l.sun_color.z, l.shadow_strength}
 	fu.ambient = {l.ambient.x, l.ambient.y, l.ambient.z, 1} // fog on
@@ -170,6 +184,9 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	fu.sky_horizon = {l.sky_horizon.x, l.sky_horizon.y, l.sky_horizon.z, 1}
 	fu.sky_zenith = {l.sky_zenith.x, l.sky_zenith.y, l.sky_zenith.z, 1}
 	fu.grade = {l.tonemap ? 1 : 0, l.exposure, l.temperature, l.height_fog}
+	far_texel := far_size > 0 ? 1.0 / f32(far_size) : 0
+	fu.cascade = {SHADOW_SPLIT, SHADOW_BLEND, far_texel,
+		l.enabled ? l.bloom : 0}
 	return fu
 }
 

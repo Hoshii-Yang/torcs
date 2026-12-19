@@ -31,6 +31,7 @@ d3d_begin_shadow_pass :: proc(dev: ^Device, shadow_tex: ^Texture) {
 	// Unbind the shadow SRV first (same resource as the depth target).
 	nil_srv: ^d3d11.IShaderResourceView
 	st.ctx.PSSetShaderResources(st.ctx, 1, 1, &nil_srv)
+	st.ctx.PSSetShaderResources(st.ctx, 2, 1, &nil_srv)
 	st.ctx.OMSetRenderTargets(st.ctx, 0, nil, tex.dsv)
 	st.ctx.ClearDepthStencilView(st.ctx, tex.dsv, {.DEPTH}, 1, 0)
 	viewport := d3d11.VIEWPORT{
@@ -85,6 +86,12 @@ d3d_set_anisotropy :: proc(dev: ^Device, level: f32) {
 d3d_set_shadow_texture :: proc(dev: ^Device, tex: ^Texture) {
 	st := d3d_state(dev)
 	st.shadow_tex_id = tex != nil ? tex.id : 0
+}
+
+@(private)
+d3d_set_shadow_far_texture :: proc(dev: ^Device, tex: ^Texture) {
+	st := d3d_state(dev)
+	st.shadow_far_tex_id = tex != nil ? tex.id : 0
 }
 
 // ----------------------------------------------------------------- draw ----
@@ -275,8 +282,14 @@ d3d_draw_range :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer
 		shadow_srv := st.textures[st.shadow_tex_id].srv
 		ctx.PSSetShaderResources(ctx, 1, 1, &shadow_srv)
 	}
+	if st.shadow_far_tex_id != 0 && int(st.shadow_far_tex_id) < len(st.textures) &&
+	   st.textures[st.shadow_far_tex_id].srv != nil && !pipe.shadow_pass {
+		far_srv := st.textures[st.shadow_far_tex_id].srv
+		ctx.PSSetShaderResources(ctx, 2, 1, &far_srv)
+	}
 	shadow_sampler := st.shadow_sampler
 	ctx.PSSetSamplers(ctx, 1, 1, &shadow_sampler)
+	ctx.PSSetSamplers(ctx, 2, 1, &shadow_sampler)
 
 	if ibuf.id != 0 && int(ibuf.id) < len(st.buffers) && st.buffers[ibuf.id].buf != nil {
 		ctx.IASetIndexBuffer(ctx, st.buffers[ibuf.id].buf, .R32_UINT, 0)

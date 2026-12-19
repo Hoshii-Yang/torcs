@@ -186,6 +186,7 @@ Vk_State :: struct {
 	frame_uniforms:  Frame_Uniforms,
 	frame_dirty:     bool,
 	shadow_bound_id: u32, // texture id currently in frame sets binding 1
+	shadow_far_bound_id: u32, // far cascade, binding 2
 	default_shadow:  u32, // 1x1 depth, bound when no shadow map set
 	// shadow render pass + cached framebuffer for the current map
 	shadow_render_pass: vk.RenderPass,

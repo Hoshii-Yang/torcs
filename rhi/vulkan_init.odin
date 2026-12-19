@@ -123,8 +123,10 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil, msaa: int =
 	ds := vk_create_shadow_map(dev, 1)
 	st.default_shadow = ds.id
 	if ds.id != 0 {
-		vk_bind_shadow_view(st, st.textures[ds.id].view)
+		vk_bind_shadow_view(st, st.textures[ds.id].view, 1)
+		vk_bind_shadow_view(st, st.textures[ds.id].view, 2)
 		st.shadow_bound_id = ds.id
+		st.shadow_far_bound_id = ds.id
 	}
 
 	dev.create_buffer = vk_create_buffer
@@ -141,6 +143,7 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil, msaa: int =
 	dev.end_frame = vk_flush_frame
 	dev.set_frame_uniforms = vk_set_frame_uniforms
 	dev.set_shadow_texture = vk_set_shadow_texture
+	dev.set_shadow_far_texture = vk_set_shadow_far_texture
 	dev.set_anisotropy = vk_set_anisotropy
 	dev.shutdown = vk_shutdown
 	dev.capture = vk_readback
@@ -401,15 +404,17 @@ vk_create_descriptor_objects :: proc(st: ^Vk_State) -> bool {
 		return false
 	}
 	// Set 1: frame UBO (binding 0) + shadow map sampler (binding 1).
-	frame_bindings := [2]vk.DescriptorSetLayoutBinding{
+	frame_bindings := [3]vk.DescriptorSetLayoutBinding{
 		{binding = 0, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1,
 			stageFlags = {.VERTEX, .FRAGMENT}},
 		{binding = 1, descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1,
 			stageFlags = {.FRAGMENT}},
+		{binding = 2, descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1,
+			stageFlags = {.FRAGMENT}},
 	}
 	frame_layout_info := vk.DescriptorSetLayoutCreateInfo{
 		sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-		bindingCount = 2,
+		bindingCount = 3,
 		pBindings = &frame_bindings[0],
 	}
 	if !vk_check(vk.CreateDescriptorSetLayout(st.device, &frame_layout_info, nil, &st.frame_layout),
@@ -562,7 +567,7 @@ vk_create_descriptor_objects :: proc(st: ^Vk_State) -> bool {
 // (session resources are destroyed after a device-idle backend switch,
 // and within a session the map never changes).
 @(private)
-vk_bind_shadow_view :: proc(st: ^Vk_State, view: vk.ImageView) {
+vk_bind_shadow_view :: proc(st: ^Vk_State, view: vk.ImageView, binding: u32) {
 	for slot in 0 ..< 2 {
 		img_info := vk.DescriptorImageInfo{
 			sampler = st.shadow_sampler,
@@ -572,7 +577,7 @@ vk_bind_shadow_view :: proc(st: ^Vk_State, view: vk.ImageView) {
 		write := vk.WriteDescriptorSet{
 			sType = .WRITE_DESCRIPTOR_SET,
 			dstSet = st.frame_set[slot],
-			dstBinding = 1,
+			dstBinding = binding,
 			descriptorCount = 1,
 			descriptorType = .COMBINED_IMAGE_SAMPLER,
 			pImageInfo = &img_info,

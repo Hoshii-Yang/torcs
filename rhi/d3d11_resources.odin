@@ -32,11 +32,15 @@ cbuffer Frame : register(b1) {
 	float4 u_sky_horizon;
 	float4 u_sky_zenith;
 	float4 u_grade;
+	float4x4 u_light_vp_far;
+	float4 u_cascade;
 };
 Texture2D u_tex : register(t0);
 SamplerState u_samp : register(s0);
 Texture2D u_shadow : register(t1);
 SamplerState u_shadow_samp : register(s1);
+Texture2D u_shadow_far : register(t2);
+SamplerState u_shadow_far_samp : register(s2);
 
 struct VSIn {
 	float3 pos    : POSITION;
@@ -70,27 +74,55 @@ VSOut vs_main(VSIn i) {
 	return o;
 }
 
-float shadow_factor(float3 world, float3 n) {
-	if (u_sun_dir.w < 0.5) return 1.0;
-	float3 p = world + n * 0.05;
-	float4 lp = mul(u_light_vp, float4(p, 1.0));
+float shadow_cascade(float4x4 vp, Texture2D map, SamplerState samp,
+		float3 world, float3 n, float texel, float bias,
+		out bool inside) {
+	float4 lp = mul(vp, float4(world + n * 0.03, 1.0));
 	float3 proj = lp.xyz / lp.w;
 	float2 suv = float2(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
 	float depth = proj.z * 0.5 + 0.5;
-	if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 ||
-	    depth < 0.0 || depth > 1.0) return 1.0;
-	float texel = u_fog_params.z;
-	float bias = u_fog_params.w;
+	inside = suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 &&
+		suv.y <= 1.0 && depth <= 1.0;
+	if (!inside) return 1.0;
 	float lit = 0.0;
 	[unroll] for (int dy = -1; dy <= 1; dy++) {
 		[unroll] for (int dx = -1; dx <= 1; dx++) {
-			float d = u_shadow.Sample(u_shadow_samp,
-				suv + float2(dx, dy) * texel).r;
+			float d = map.Sample(samp, suv + float2(dx, dy) * texel).r;
 			lit += (depth - bias <= d) ? 1.0 : 0.0;
 		}
 	}
-	lit /= 9.0;
-	return lerp(1.0 - u_sun_color.w, 1.0, lit);
+	return lerp(1.0 - u_sun_color.w, 1.0, lit / 9.0);
+}
+
+float shadow_factor(float3 world, float3 n) {
+	if (u_sun_dir.w < 0.5) return 1.0;
+	bool in_near;
+	float near_f = shadow_cascade(u_light_vp, u_shadow, u_shadow_samp,
+		world, n, u_fog_params.z, u_fog_params.w, in_near);
+	if (u_cascade.z <= 0.0) return near_f;
+	float dist = length(u_cam_pos.xyz - world);
+	float blend = smoothstep(u_cascade.x - u_cascade.y,
+		u_cascade.x + u_cascade.y, dist);
+	if (blend <= 0.0 && in_near) return near_f;
+	bool in_far;
+	float far_f = shadow_cascade(u_light_vp_far, u_shadow_far,
+		u_shadow_far_samp, world, n, u_cascade.z,
+		u_fog_params.w * 4.0, in_far);
+	if (!in_near) return far_f;
+	return lerp(near_f, far_f, blend);
+}
+
+float hash12(float2 p) {
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return frac((p3.x + p3.y) * p3.z);
+}
+float vnoise(float2 p) {
+	float2 i = floor(p), f = frac(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return lerp(lerp(hash12(i), hash12(i + float2(1, 0)), f.x),
+		lerp(hash12(i + float2(0, 1)), hash12(i + float2(1, 1)), f.x),
+		f.y);
 }
 
 float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
@@ -108,6 +140,13 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 	if (lit) {
 		float3 n = normalize(i.normal);
 		if (!front) n = -n;
+		if (n.z > 0.85) {
+			float dcam = length(u_cam_pos.xyz - i.world);
+			float fade = clamp(1.0 - dcam / 90.0, 0.0, 1.0);
+			float det = vnoise(i.world.xy * 2.7) * 0.6 +
+				vnoise(i.world.xy * 11.0) * 0.4;
+			albedo *= lerp(1.0, 0.90 + 0.20 * det, fade);
+		}
 		float3 l = normalize(u_sun_dir.xyz);
 		float ndl = max(dot(n, l), 0.0);
 		float shadow = shadow_factor(i.world, n);
@@ -155,12 +194,21 @@ SkyOut vs_sky(VSIn i) {
 }
 float4 ps_sky(SkyOut i) : SV_Target {
 	int flags = int(u_mat_emis_flags.w + 0.5);
+	float3 c;
 	if ((flags & 1) != 0) {
-		return float4(u_tex.Sample(u_samp, i.uv).rgb, 1.0);
+		c = u_tex.Sample(u_samp, i.uv).rgb;
+	} else {
+		float h = clamp(normalize(i.dir).z, 0.0, 1.0);
+		float t = pow(h, 0.55);
+		c = lerp(u_sky_horizon.xyz, u_sky_zenith.xyz, t);
 	}
-	float h = clamp(normalize(i.dir).z, 0.0, 1.0);
-	float t = pow(h, 0.55);
-	float3 c = lerp(u_sky_horizon.xyz, u_sky_zenith.xyz, t);
+	if (u_cascade.w > 0.0) {
+		float mu = max(dot(normalize(i.dir),
+			normalize(u_sun_dir.xyz)), 0.0);
+		float disc = pow(mu, 600.0) * 2.4;
+		float halo = pow(mu, 10.0) * 0.30 + pow(mu, 90.0) * 0.55;
+		c += u_sun_color.xyz * (disc + halo) * u_cascade.w;
+	}
 	if (u_grade.x > 0.5) {
 		c *= max(u_grade.y, 0.01);
 		c *= float3(1.0 + 0.08 * u_grade.z, 1.0, 1.0 - 0.08 * u_grade.z);

@@ -188,6 +188,8 @@ python3 tools/telemetry/analyze.py
 | `--tonemap on\|off` | ACES 色调映射（HUD/菜单不参与） | on |
 | `--exposure <f>` / `--temperature <-1..1>` | 曝光 / 色温（负冷正暖） | 0.95 / 0.15 |
 | `--height-fog <f>` | 高度雾强度（0=纯距离雾） | 0.35 |
+| `--cascades on\|off` | 双级联 CSM 阴影（近 36m + 远 170m） | on |
+| `--bloom on\|off\|<强度>` | 太阳辉光（解析式 bloom 替代） | 0.55 |
 | `--scene on\|off\|both`（T 键） | ACC 场景 / ribbon | on |
 | `--autopilot --frames N --screenshot <png>` | 无头确定性驾驶+截图 | — |
 | `--bench` | 性能基准（帧时间/draws/三角/CPU 分段） | — |

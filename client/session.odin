@@ -41,7 +41,8 @@ Session :: struct {
 	car_tex:     rhi.Texture,
 	sky_mesh:    Mesh,
 	sky_tex:     rhi.Texture, // background-sky.png panorama, id 0 = gradient
-	shadow_tex:  rhi.Texture, // shadow map, id 0 = shadows unavailable
+	shadow_tex:  rhi.Texture, // near cascade shadow map, id 0 = off
+	shadow_far_tex: rhi.Texture, // far cascade (Phase 14 CSM)
 	stat_shadow_draws: int,
 	audio:       Audio,
 	car:         sim.Car,
@@ -86,6 +87,7 @@ session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
 	dev.destroy_buffer(dev, &s.sky_mesh.ibuf)
 	if s.sky_tex.id != 0 { dev.destroy_texture(dev, &s.sky_tex) }
 	if s.shadow_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_tex) }
+	if s.shadow_far_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_far_tex) }
 	track.destroy(s.tr)
 	vehicle.destroy(s.veh)
 	delete(s.track_label)
@@ -312,6 +314,9 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	s.sky_mesh = build_sky_dome(dev, sky_v_top)
 	if lighting.shadow_size > 0 && dev.create_shadow_map != nil {
 		s.shadow_tex = dev.create_shadow_map(dev, lighting.shadow_size)
+		if lighting.cascades && s.shadow_tex.id != 0 {
+			s.shadow_far_tex = dev.create_shadow_map(dev, max(512, lighting.shadow_size / 2))
+		}
 		if s.shadow_tex.id == 0 {
 			fmt.eprintf("[client] shadow map creation failed, shadows off\n")
 		}

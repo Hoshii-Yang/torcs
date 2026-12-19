@@ -9,6 +9,9 @@ uniform vec4 u_mat_emis_flags; // w packed flags: bit0 use_tex
 uniform vec4 u_sky_horizon;
 uniform vec4 u_sky_zenith;
 uniform vec4 u_grade;
+uniform vec4 u_sun_dir;
+uniform vec4 u_sun_color;
+uniform vec4 u_cascade; // w = bloom (sun glow) intensity
 out vec4 frag;
 void main() {
 	int flags = int(u_mat_emis_flags.w + 0.5);
@@ -20,6 +23,14 @@ void main() {
 		float t = pow(clamp(h, 0.0, 1.0), 0.55);
 		c = mix(u_sky_horizon.rgb, u_sky_zenith.rgb, t);
 		if (h < 0.0) c = u_sky_horizon.rgb * (1.0 + h * 0.35);
+	}
+	// Phase 14 analytic sun glow (bloom substitute, see report):
+	// tight disc + wide halo, Mie-like forward scattering shape.
+	if (u_cascade.w > 0.0) {
+		float mu = max(dot(normalize(v_dir), normalize(u_sun_dir.xyz)), 0.0);
+		float disc = pow(mu, 600.0) * 2.4;
+		float halo = pow(mu, 10.0) * 0.30 + pow(mu, 90.0) * 0.55;
+		c += u_sun_color.rgb * (disc + halo) * u_cascade.w;
 	}
 	if (u_grade.x > 0.5) {
 		c *= max(u_grade.y, 0.01);

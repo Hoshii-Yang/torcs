@@ -350,7 +350,8 @@ Vis_Key :: struct {
 }
 
 collect_visible :: proc(chunks: []Scene_Chunk, planes: [6][4]f32,
-	eye: [3]f32, blend: bool, shadow: bool, out: ^[dynamic]Vis_Key) {
+	eye: [3]f32, blend: bool, shadow: bool, out: ^[dynamic]Vis_Key,
+	shadow_dist: f32 = 58) {
 	clear(out)
 	for &chunk, i in chunks {
 		if chunk.blend != blend { continue }
@@ -358,7 +359,7 @@ collect_visible :: proc(chunks: []Scene_Chunk, planes: [6][4]f32,
 		d := sub3(chunk.center, eye)
 		dist := math.sqrt(dot3(d, d))
 		if shadow {
-			if dist > 58 + chunk.radius { continue }
+			if dist > shadow_dist + chunk.radius { continue }
 		} else {
 			if chunk.radius < 8 && dist > 900 { continue }
 			if chunk.radius < 20 && dist > 1700 { continue }
