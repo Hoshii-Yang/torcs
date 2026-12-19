@@ -33,7 +33,7 @@ vec3 apply_grade(vec3 c) {
 
 float shadow_factor(vec3 world_pos, vec3 n) {
 	if (u_sun_dir.w < 0.5) return 1.0;
-	vec4 lp = u_light_vp * vec4(world_pos + n * 0.05, 1.0);
+	vec4 lp = u_light_vp * vec4(world_pos + n * 0.03, 1.0);
 	vec3 proj = lp.xyz / lp.w;
 	vec2 suv = proj.xy * 0.5 + 0.5;
 	float depth = proj.z * 0.5 + 0.5;

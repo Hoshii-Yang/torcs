@@ -160,9 +160,9 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = fals
 	rend.pipe_sky = rhi.Pipeline{program = sky_prog, attrs = attrs, stride = size_of(Vertex),
 		depth_test = true, depth_write_disable = true, depth_lequal = true}
 	rend.pipe_shadow = rhi.Pipeline{program = shadow_prog, attrs = attrs, stride = size_of(Vertex),
-		depth_test = true, no_color_write = true, shadow_pass = true, depth_bias = 2}
+		depth_test = true, no_color_write = true, shadow_pass = true, depth_bias = 1}
 	rend.pipe_shadow_cull = rhi.Pipeline{program = shadow_prog, attrs = attrs, stride = size_of(Vertex),
-		depth_test = true, no_color_write = true, shadow_pass = true, depth_bias = 2,
+		depth_test = true, no_color_write = true, shadow_pass = true, depth_bias = 1,
 		cull_back = true}
 	return rend, true
 }

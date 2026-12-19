@@ -343,7 +343,7 @@ aabb_visible :: proc(planes: [6][4]f32, mn, mx: [3]f32) -> bool {
 // Opaque/shadow: sort by material group (state changes) then front to
 // back (early-z). Blend: back to front. Small chunks are distance
 // culled in the main pass; shadow casters beyond the shadow radius
-// (95 m ortho + margin) are skipped.
+// (36 m ortho + margin) are skipped.
 Vis_Key :: struct {
 	key: u64,
 	idx: int,
@@ -358,7 +358,7 @@ collect_visible :: proc(chunks: []Scene_Chunk, planes: [6][4]f32,
 		d := sub3(chunk.center, eye)
 		dist := math.sqrt(dot3(d, d))
 		if shadow {
-			if dist > 115 + chunk.radius { continue }
+			if dist > 58 + chunk.radius { continue }
 		} else {
 			if chunk.radius < 8 && dist > 900 { continue }
 			if chunk.radius < 20 && dist > 1700 { continue }

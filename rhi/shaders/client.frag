@@ -39,7 +39,7 @@ vec3 apply_grade(vec3 c) {
 
 float shadow_factor(vec3 world_pos, vec3 n) {
 	if (frame.u_sun_dir.w < 0.5) return 1.0;
-	vec4 lp = frame.u_light_vp * vec4(world_pos + n * 0.05, 1.0);
+	vec4 lp = frame.u_light_vp * vec4(world_pos + n * 0.03, 1.0);
 	vec3 proj = lp.xyz / lp.w;
 	// Same GL-NDC light VP as the GL backend; Vulkan framebuffer row 0
 	// is the top, so v flips relative to GL's bottom-origin sampling.

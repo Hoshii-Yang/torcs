@@ -42,7 +42,7 @@ lighting_defaults :: proc() -> Lighting {
 		shadow_size = 1024, // --shadows high = 2048
 		fog_start = 350,
 		fog_end = 2600,
-		shadow_strength = 0.75,
+		shadow_strength = 0.92,
 		tonemap = true,
 		exposure = 0.95,
 		temperature = 0.15,
@@ -124,20 +124,20 @@ lighting_apply_track :: proc(l: ^Lighting, tr: ^track.Track) {
 	}
 }
 
-SHADOW_RADIUS :: f32(95) // ortho half-extent around the focus point
+SHADOW_RADIUS :: f32(36) // ortho half-extent around the focus point
 
 // Light view-projection for the shadow cascade: ortho box centred
 // ahead of the car, texel-snapped in light space to avoid shimmer.
 shadow_light_vp :: proc(l: ^Lighting, car_pos: [3]f32, heading: f32) -> Mat4 {
 	focus := [3]f32{
-		car_pos.x + math.cos(heading) * 35,
-		car_pos.y + math.sin(heading) * 35,
+		car_pos.x + math.cos(heading) * 18,
+		car_pos.y + math.sin(heading) * 18,
 		car_pos.z,
 	}
 	eye := [3]f32{
-		focus.x + l.sun_dir.x * 320,
-		focus.y + l.sun_dir.y * 320,
-		focus.z + l.sun_dir.z * 320,
+		focus.x + l.sun_dir.x * 170,
+		focus.y + l.sun_dir.y * 170,
+		focus.z + l.sun_dir.z * 170,
 	}
 	up := [3]f32{0, 0, 1}
 	if abs(l.sun_dir.z) > 0.95 { up = {0, 1, 0} }
@@ -152,7 +152,7 @@ shadow_light_vp :: proc(l: ^Lighting, car_pos: [3]f32, heading: f32) -> Mat4 {
 		view[13] += math.round(fy / texel) * texel - fy
 	}
 	proj := mat_ortho(-SHADOW_RADIUS, SHADOW_RADIUS,
-		-SHADOW_RADIUS, SHADOW_RADIUS, 20, 700)
+		-SHADOW_RADIUS, SHADOW_RADIUS, 40, 340)
 	return mat_mul(proj, view)
 }
 
@@ -165,7 +165,7 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	fu.ambient = {l.ambient.x, l.ambient.y, l.ambient.z, 1} // fog on
 	fu.fog_color = {l.fog_color.x, l.fog_color.y, l.fog_color.z, 1}
 	texel := l.shadow_size > 0 ? 1.0 / f32(l.shadow_size) : 0
-	fu.fog_params = {l.fog_start, l.fog_end, texel, 0.0015}
+	fu.fog_params = {l.fog_start, l.fog_end, texel, 0.00025}
 	fu.cam_pos = {cam_pos.x, cam_pos.y, cam_pos.z, 1}
 	fu.sky_horizon = {l.sky_horizon.x, l.sky_horizon.y, l.sky_horizon.z, 1}
 	fu.sky_zenith = {l.sky_zenith.x, l.sky_zenith.y, l.sky_zenith.z, 1}
