@@ -52,8 +52,8 @@ Lighting :: struct {
 	env_sharpness:   f32, // car env mip bias, sharper (0.7)
 	// 0.2.3 multicar fixes:
 	taillight_glow:  f32, // taillight sprite strength (1; 0 = off)
-	blob_margin_x:   f32, // blob quad length / car length (1.35)
-	blob_margin_y:   f32, // blob quad width / car width (1.55)
+	blob_margin_x:   f32, // blob quad length / car length (1.55)
+	blob_margin_y:   f32, // blob quad width / car width (1.95)
 	env_tint:        f32, // env reflection albedo tint scale (1)
 	// alpha 1.0.2 CMRT-style dashboard (graphics.cfg):
 	dashboard:       f32, // 1 = on, 0 = off (PAUSED still shows)
@@ -95,15 +95,15 @@ lighting_defaults :: proc() -> Lighting {
 		glass_factor = 0.55,
 		car_saturation = 1,
 		blob_scale = 1,
-		blob_alpha = 1,
+		blob_alpha = 1.25,
 		blob_offset = 1,
-		blob_softness = 1,
+		blob_softness = 0.65,
 		paint_flake = 0.35,
 		clearcoat = 1,
 		env_sharpness = 0.7,
 		taillight_glow = 1,
-		blob_margin_x = 1.35,
-		blob_margin_y = 1.55,
+		blob_margin_x = 1.55,
+		blob_margin_y = 1.95,
 		env_tint = 2.5,
 		dashboard = 1,
 		dashboard_scale = 1,

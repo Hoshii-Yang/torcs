@@ -118,10 +118,10 @@ void main() {
 			mix(0.88, 1.02, soft), length(p));
 		vec2 ip = (p - vec2(push.u_mat_amb.y, push.u_mat_amb.z)) /
 			vec2(max(push.u_mat_amb.w, 0.2), max(push.u_mat_spec.x, 0.2)) * 0.72;
-		float inner = 1.0 - smoothstep(mix(0.55, 0.32, soft),
-			mix(1.05, 1.22, soft), length(ip));
-		float a = clamp(outer * mix(0.22, 0.44, soft) +
-			inner * mix(0.92, 0.68, soft), 0.0, 0.96) *
+		float inner = 1.0 - smoothstep(mix(0.85, 0.62, soft),
+			mix(1.25, 1.38, soft), length(ip));
+		float a = clamp(outer * mix(0.30, 0.55, soft) +
+			inner * mix(0.92, 0.78, soft), 0.0, 0.96) *
 			push.u_mat_amb.x;
 		frag = vec4(push.u_mat_emis_flags.rgb, a);
 		return;

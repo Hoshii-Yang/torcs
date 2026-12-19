@@ -155,10 +155,10 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			mix(0.88, 1.02, soft), length(p));
 		float2 ip = (p - float2(u_mat_amb.y, u_mat_amb.z)) /
 			float2(max(u_mat_amb.w, 0.2), max(u_mat_spec.x, 0.2)) * 0.72;
-		float inner = 1.0 - smoothstep(mix(0.55, 0.32, soft),
-			mix(1.05, 1.22, soft), length(ip));
-		float a = clamp(outer * mix(0.22, 0.44, soft) +
-			inner * mix(0.92, 0.68, soft), 0.0, 0.96) *
+		float inner = 1.0 - smoothstep(mix(0.85, 0.62, soft),
+			mix(1.25, 1.38, soft), length(ip));
+		float a = clamp(outer * mix(0.30, 0.55, soft) +
+			inner * mix(0.92, 0.78, soft), 0.0, 0.96) *
 			u_mat_amb.x;
 		return float4(u_mat_emis_flags.xyz, a);
 	}
