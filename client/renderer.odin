@@ -115,6 +115,7 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = fals
 					vk.SurfaceKHR(uintptr(surface)), nil)
 			},
 			user = rawptr(rend.window),
+			msaa = msaa,
 		}
 		if !rhi.init_vulkan(&rend.dev, &info) {
 			fmt.eprintf("[client] Vulkan init failed\n")

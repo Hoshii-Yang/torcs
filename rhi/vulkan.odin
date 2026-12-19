@@ -106,6 +106,7 @@ Vulkan_Window_Info :: struct {
 	create_surface:  proc(user: rawptr, instance: rawptr) -> rawptr, // VkSurfaceKHR, nil on failure
 	destroy_surface: proc(user: rawptr, instance: rawptr, surface: rawptr),
 	user: rawptr,
+	msaa: int, // Phase 13 requested MSAA samples (0/1 = off)
 }
 
 @(private)
@@ -143,6 +144,10 @@ Vk_State :: struct {
 	swap_depth_imgs:  [dynamic]vk.Image,
 	swap_depth_mems:  [dynamic]vk.DeviceMemory,
 	swap_depth_views: [dynamic]vk.ImageView,
+	swap_msaa_imgs:  [dynamic]vk.Image, // Phase 13 MSAA colour per image
+	swap_msaa_mems:  [dynamic]vk.DeviceMemory,
+	swap_msaa_views: [dynamic]vk.ImageView,
+	msaa: int, // effective MSAA samples after device clamp (1 = off)
 	render_finished:  [dynamic]vk.Semaphore, // per swapchain image
 	swap_w, swap_h: int,
 	swapchain_dirty: bool, // recreate before next frame
@@ -160,6 +165,9 @@ Vk_State :: struct {
 	depth_mem:    vk.DeviceMemory,
 	depth_view:   vk.ImageView,
 	framebuffer:  vk.Framebuffer,
+	msaa_img:     vk.Image, // Phase 13 offscreen MSAA colour
+	msaa_mem:     vk.DeviceMemory,
+	msaa_view:    vk.ImageView,
 
 	desc_layout:     vk.DescriptorSetLayout, // set 0: diffuse sampler
 	frame_layout:    vk.DescriptorSetLayout, // set 1: frame UBO + shadow
@@ -213,9 +221,22 @@ vk_check :: proc(res: vk.Result, what: string) -> bool {
 
 // ---------------------------------------------------------------- init ----
 
-init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil) -> bool {
+@(private)
+vk_sample_flag :: proc(n: int) -> vk.SampleCountFlag {
+	switch n {
+	case 2: return ._2
+	case 4: return ._4
+	case 8: return ._8
+	case 16: return ._16
+	}
+	return ._1
+}
+
+init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil, msaa: int = 0) -> bool {
 	dev.backend = .Vulkan
 	st := new(Vk_State)
+	st.msaa = msaa
+	if window != nil && window.msaa > 0 { st.msaa = window.msaa }
 	st.width, st.height = 960, 540
 	if window != nil { st.window = window^ }
 	// slot 0 of every table is the invalid id
@@ -277,6 +298,12 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil) -> bool {
 	vk.GetPhysicalDeviceFeatures(st.phys, ([^]vk.PhysicalDeviceFeatures)(&feats))
 	props: vk.PhysicalDeviceProperties
 	vk.GetPhysicalDeviceProperties(st.phys, ([^]vk.PhysicalDeviceProperties)(&props))
+	// Phase 13: clamp MSAA to framebuffer sample-count support.
+	if st.msaa > 1 {
+		counts := props.limits.framebufferColorSampleCounts &
+			props.limits.framebufferDepthSampleCounts
+		for st.msaa > 1 && !(vk_sample_flag(st.msaa) in counts) { st.msaa /= 2 }
+	} else { st.msaa = 1 }
 	if feats.samplerAnisotropy {
 		st.aniso_max = props.limits.maxSamplerAnisotropy
 	} else {
@@ -515,26 +542,40 @@ vk_create_frame_objects :: proc(st: ^Vk_State) -> bool {
 	// swapchain or SHADER_READ_ONLY for offscreen readback) + depth.
 	color_format := st.surface != 0 ? st.surface_format.format : vk.Format.R8G8B8A8_UNORM
 	final_layout := st.surface != 0 ? vk.ImageLayout.PRESENT_SRC_KHR : vk.ImageLayout.SHADER_READ_ONLY_OPTIMAL
-	attachments := [2]vk.AttachmentDescription{
+	// Phase 13 MSAA: attachment 0 = multisample colour (discarded),
+	// 1 = multisample depth, 2 = resolve target (swapchain/offscreen).
+	// Without MSAA: 0 = colour, 1 = depth (legacy layout).
+	samples := vk_sample_flag(st.msaa)
+	attachments := [3]vk.AttachmentDescription{
 		{
-			format = color_format, samples = {._1},
-			loadOp = .CLEAR, storeOp = .STORE,
+			format = color_format, samples = {samples},
+			loadOp = .CLEAR,
+			storeOp = st.msaa > 1 ? .DONT_CARE : .STORE,
 			stencilLoadOp = .DONT_CARE, stencilStoreOp = .DONT_CARE,
-			initialLayout = .UNDEFINED, finalLayout = final_layout,
+			initialLayout = .UNDEFINED,
+			finalLayout = st.msaa > 1 ? .COLOR_ATTACHMENT_OPTIMAL : final_layout,
 		},
 		{
-			format = .D32_SFLOAT, samples = {._1},
+			format = .D32_SFLOAT, samples = {samples},
 			loadOp = .CLEAR, storeOp = .DONT_CARE,
 			stencilLoadOp = .DONT_CARE, stencilStoreOp = .DONT_CARE,
 			initialLayout = .UNDEFINED, finalLayout = .DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
 		},
+		{
+			format = color_format, samples = {._1},
+			loadOp = .DONT_CARE, storeOp = .STORE,
+			stencilLoadOp = .DONT_CARE, stencilStoreOp = .DONT_CARE,
+			initialLayout = .UNDEFINED, finalLayout = final_layout,
+		},
 	}
 	color_ref := vk.AttachmentReference{attachment = 0, layout = .COLOR_ATTACHMENT_OPTIMAL}
 	depth_ref := vk.AttachmentReference{attachment = 1, layout = .DEPTH_STENCIL_ATTACHMENT_OPTIMAL}
+	resolve_ref := vk.AttachmentReference{attachment = 2, layout = .COLOR_ATTACHMENT_OPTIMAL}
 	subpass := vk.SubpassDescription{
 		pipelineBindPoint = .GRAPHICS,
 		colorAttachmentCount = 1,
 		pColorAttachments = &color_ref,
+		pResolveAttachments = st.msaa > 1 ? &resolve_ref : nil,
 		pDepthStencilAttachment = &depth_ref,
 	}
 	// Acquire-semaphore wait stage is COLOR_ATTACHMENT_OUTPUT; the
@@ -548,7 +589,7 @@ vk_create_frame_objects :: proc(st: ^Vk_State) -> bool {
 	}
 	rp_info := vk.RenderPassCreateInfo{
 		sType = .RENDER_PASS_CREATE_INFO,
-		attachmentCount = 2,
+		attachmentCount = st.msaa > 1 ? 3 : 2,
 		pAttachments = &attachments[0],
 		subpassCount = 1,
 		pSubpasses = &subpass,
@@ -823,7 +864,7 @@ vk_make_host_buffer :: proc(st: ^Vk_State, usage: vk.BufferUsageFlags, data: []b
 }
 
 @(private)
-vk_make_image :: proc(st: ^Vk_State, w, h: int, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags, mip_levels: int = 1) -> (vk.Image, vk.DeviceMemory, vk.ImageView, bool) {
+vk_make_image :: proc(st: ^Vk_State, w, h: int, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags, mip_levels: int = 1, samples: int = 1) -> (vk.Image, vk.DeviceMemory, vk.ImageView, bool) {
 	info := vk.ImageCreateInfo{
 		sType = .IMAGE_CREATE_INFO,
 		imageType = .D2,
@@ -831,7 +872,7 @@ vk_make_image :: proc(st: ^Vk_State, w, h: int, format: vk.Format, usage: vk.Ima
 		extent = {u32(w), u32(h), 1},
 		mipLevels = u32(mip_levels),
 		arrayLayers = 1,
-		samples = {._1},
+		samples = {vk_sample_flag(samples)},
 		tiling = .OPTIMAL,
 		usage = usage,
 		sharingMode = .EXCLUSIVE,
@@ -1253,6 +1294,14 @@ vk_destroy_swapchain :: proc(st: ^Vk_State) {
 	clear(&st.swap_depth_imgs)
 	clear(&st.swap_depth_mems)
 	clear(&st.swap_depth_views)
+	for i in 0 ..< len(st.swap_msaa_imgs) {
+		if st.swap_msaa_views[i] != 0 { vk.DestroyImageView(st.device, st.swap_msaa_views[i], nil) }
+		if st.swap_msaa_imgs[i] != 0 { vk.DestroyImage(st.device, st.swap_msaa_imgs[i], nil) }
+		if st.swap_msaa_mems[i] != 0 { vk.FreeMemory(st.device, st.swap_msaa_mems[i], nil) }
+	}
+	clear(&st.swap_msaa_imgs)
+	clear(&st.swap_msaa_mems)
+	clear(&st.swap_msaa_views)
 	for sem in st.render_finished {
 		if sem != 0 { vk.DestroySemaphore(st.device, sem, nil) }
 	}
@@ -1348,16 +1397,25 @@ vk_create_swapchain :: proc(st: ^Vk_State) -> bool {
 		}
 		append(&st.swap_views, view)
 		dimg, dmem, dview, dok := vk_make_image(st, st.swap_w, st.swap_h, .D32_SFLOAT,
-			{.DEPTH_STENCIL_ATTACHMENT}, {.DEPTH})
+			{.DEPTH_STENCIL_ATTACHMENT}, {.DEPTH}, 1, st.msaa)
 		if !dok { return false }
 		append(&st.swap_depth_imgs, dimg)
 		append(&st.swap_depth_mems, dmem)
 		append(&st.swap_depth_views, dview)
-		views := [2]vk.ImageView{view, dview}
+		views := [3]vk.ImageView{view, dview, view}
+		if st.msaa > 1 {
+			mimg, mmem, mview, mok := vk_make_image(st, st.swap_w, st.swap_h,
+				st.surface_format.format, {.COLOR_ATTACHMENT}, {.COLOR}, 1, st.msaa)
+			if !mok { return false }
+			append(&st.swap_msaa_imgs, mimg)
+			append(&st.swap_msaa_mems, mmem)
+			append(&st.swap_msaa_views, mview)
+			views = {mview, dview, view}
+		}
 		fb_info := vk.FramebufferCreateInfo{
 			sType = .FRAMEBUFFER_CREATE_INFO,
 			renderPass = st.render_pass,
-			attachmentCount = 2,
+			attachmentCount = st.msaa > 1 ? 3 : 2,
 			pAttachments = &views[0],
 			width = extent.width,
 			height = extent.height,
@@ -1396,6 +1454,9 @@ vk_ensure_target :: proc(st: ^Vk_State) -> bool {
 	if st.depth_view != 0 { vk.DestroyImageView(st.device, st.depth_view, nil); st.depth_view = 0 }
 	if st.depth_img != 0 { vk.DestroyImage(st.device, st.depth_img, nil); st.depth_img = 0 }
 	if st.depth_mem != 0 { vk.FreeMemory(st.device, st.depth_mem, nil); st.depth_mem = 0 }
+	if st.msaa_view != 0 { vk.DestroyImageView(st.device, st.msaa_view, nil); st.msaa_view = 0 }
+	if st.msaa_img != 0 { vk.DestroyImage(st.device, st.msaa_img, nil); st.msaa_img = 0 }
+	if st.msaa_mem != 0 { vk.FreeMemory(st.device, st.msaa_mem, nil); st.msaa_mem = 0 }
 
 	w, h := max(st.width, 1), max(st.height, 1)
 	img, mem, view, ok := vk_make_image(st, w, h, .R8G8B8A8_UNORM,
@@ -1403,15 +1464,21 @@ vk_ensure_target :: proc(st: ^Vk_State) -> bool {
 	if !ok { return false }
 	st.color_img, st.color_mem, st.color_view = img, mem, view
 	dimg, dmem, dview, dok := vk_make_image(st, w, h, .D32_SFLOAT,
-		{.DEPTH_STENCIL_ATTACHMENT}, {.DEPTH})
+		{.DEPTH_STENCIL_ATTACHMENT}, {.DEPTH}, 1, st.msaa)
 	if !dok { return false }
 	st.depth_img, st.depth_mem, st.depth_view = dimg, dmem, dview
-
-	views := [2]vk.ImageView{st.color_view, st.depth_view}
+	views := [3]vk.ImageView{st.color_view, st.depth_view, st.color_view}
+	if st.msaa > 1 {
+		mimg, mmem, mview, mok := vk_make_image(st, w, h, .R8G8B8A8_UNORM,
+			{.COLOR_ATTACHMENT}, {.COLOR}, 1, st.msaa)
+		if !mok { return false }
+		st.msaa_img, st.msaa_mem, st.msaa_view = mimg, mmem, mview
+		views = {mview, st.depth_view, st.color_view}
+	}
 	fb_info := vk.FramebufferCreateInfo{
 		sType = .FRAMEBUFFER_CREATE_INFO,
 		renderPass = st.render_pass,
-		attachmentCount = 2,
+		attachmentCount = st.msaa > 1 ? 3 : 2,
 		pAttachments = &views[0],
 		width = u32(w),
 		height = u32(h),
@@ -1469,16 +1536,17 @@ vk_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
 
 @(private)
 vk_begin_render_pass :: proc(st: ^Vk_State, fb: vk.Framebuffer, w, h: int, r, g, b, a: f32) {
-	clears := [2]vk.ClearValue{
+	clears := [3]vk.ClearValue{
 		{color = {float32 = {r, g, b, a}}},
 		{depthStencil = {depth = 1, stencil = 0}},
+		{color = {float32 = {r, g, b, a}}},
 	}
 	rp_begin := vk.RenderPassBeginInfo{
 		sType = .RENDER_PASS_BEGIN_INFO,
 		renderPass = st.render_pass,
 		framebuffer = fb,
 		renderArea = {offset = {0, 0}, extent = {u32(w), u32(h)}},
-		clearValueCount = 2,
+		clearValueCount = st.msaa > 1 ? 3 : 2,
 		pClearValues = &clears[0],
 	}
 	vk.CmdBeginRenderPass(st.cmd, &rp_begin, .INLINE)
@@ -1748,7 +1816,7 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 	}
 	multisample := vk.PipelineMultisampleStateCreateInfo{
 		sType = .PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-		rasterizationSamples = {._1},
+		rasterizationSamples = {vk_sample_flag(pipe.shadow_pass ? 1 : st.msaa)},
 	}
 	depth_stencil := vk.PipelineDepthStencilStateCreateInfo{
 		sType = .PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
@@ -2078,6 +2146,9 @@ vk_shutdown_state :: proc(st: ^Vk_State) {
 		if st.color_view != 0 { vk.DestroyImageView(st.device, st.color_view, nil) }
 		if st.color_img != 0 { vk.DestroyImage(st.device, st.color_img, nil) }
 		if st.color_mem != 0 { vk.FreeMemory(st.device, st.color_mem, nil) }
+		if st.msaa_view != 0 { vk.DestroyImageView(st.device, st.msaa_view, nil) }
+		if st.msaa_img != 0 { vk.DestroyImage(st.device, st.msaa_img, nil) }
+		if st.msaa_mem != 0 { vk.FreeMemory(st.device, st.msaa_mem, nil) }
 		if st.depth_view != 0 { vk.DestroyImageView(st.device, st.depth_view, nil) }
 		if st.depth_img != 0 { vk.DestroyImage(st.device, st.depth_img, nil) }
 		if st.depth_mem != 0 { vk.FreeMemory(st.device, st.depth_mem, nil) }
