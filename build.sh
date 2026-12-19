@@ -35,7 +35,7 @@ build_release() {
 }
 
 build_test() {
-	for pkg in game params track vehicle sim race assets; do
+	for pkg in game params track vehicle sim race assets content; do
 		echo "== test $pkg"
 		"$ODIN" test "$ROOT/$pkg"
 	done
