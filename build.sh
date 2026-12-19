@@ -23,6 +23,11 @@ build_client() {
 	echo "[build] build/client"
 }
 
+build_sweep() {
+	"$ODIN" build "$ROOT/tools/sweep" -out:"$ROOT/build/sweep"
+	echo "[build] build/sweep"
+}
+
 build_golden() {
 	"$ODIN" build "$ROOT/tools/golden" -out:"$ROOT/build/golden"
 	echo "[build] build/golden"
@@ -45,6 +50,7 @@ case "$MODE" in
 	release) build_release ;;
 	test) build_test ;;
 	golden) build_golden ;;
+	sweep) build_sweep ;;
 	game) build_game ;;
 	host) build_host ;;
 	client) build_client ;;

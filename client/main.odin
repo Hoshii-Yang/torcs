@@ -264,7 +264,7 @@ session_load_scene :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Inf
 		tex_cache[batch.texture] = batch_tex[bi]
 	}
 	odx, ody, odz := track.scene_offset(s.tr)
-	offset, residual := refine_scene_offset(&scene, s.tr, {f32(odx), f32(ody), f32(odz)})
+	offset, residual := assets.refine_scene_offset(&scene, s.tr, {f32(odx), f32(ody), f32(odz)})
 	fmt.printf("[client] scene offset (%.2f, %.2f, %.2f) refined (%.2f, %.2f), analytic inlier frac %.2f\n",
 		odx, ody, odz, offset.x, offset.y, residual)
 	s.scene_chunks = build_scene_chunks(dev, &scene, batch_tex, batch_alpha, offset)

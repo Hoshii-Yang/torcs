@@ -6,13 +6,16 @@
 // Prints one line per item and a summary; exit code 1 if any hard
 // failure. Warnings (suspicious but loadable) do not fail the sweep.
 //
-// Usage: sweep [--tracks|--cars]
+// Usage: sweep [--tracks|--cars|--scenes]
 package main
 
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:strings"
+import "core:time"
 
+import "../../assets"
 import "../../content"
 import "../../sim"
 import "../../track"
@@ -26,7 +29,9 @@ main :: proc() {
 	fmt.printf("catalog: %d tracks, %d cars\n", len(cat.tracks), len(cat.cars))
 
 	fail := 0
-	if only != "--cars" {
+	if only == "--scenes" {
+		fail += sweep_scenes(cat)
+	} else if only != "--cars" {
 		ok, warn := 0, 0
 		for t in cat.tracks {
 			tr, err := track.load_file(t.xml_path)
@@ -45,7 +50,7 @@ main :: proc() {
 		}
 		fmt.printf("tracks: %d ok, %d warn, %d fail\n", ok, warn, len(cat.tracks) - ok)
 	}
-	if only != "--tracks" {
+	if only != "--tracks" && only != "--scenes" {
 		ok, warn := 0, 0
 		car_fail := 0
 		for c in cat.cars {
@@ -86,4 +91,94 @@ main :: proc() {
 		fail += car_fail
 	}
 	if fail > 0 { os.exit(1) }
+}
+
+SHARED_TEX_DIR :: "reference/speed-dreams-data/data/data/textures"
+
+dir_listing :: proc(dir: string) -> map[string]bool {
+	listing := make(map[string]bool, context.temp_allocator)
+	entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
+	if err != nil { return listing }
+	for e in entries {
+		if e.type == .Regular {
+			listing[strings.to_lower(e.name, context.temp_allocator)] = true
+		}
+	}
+	return listing
+}
+
+texture_resolves :: proc(name: string, track_listing, shared_listing: map[string]bool) -> bool {
+	base := name
+	if idx := strings.last_index(name, "/"); idx >= 0 { base = name[idx+1:] }
+	if idx := strings.last_index(base, "\\"); idx >= 0 { base = base[idx+1:] }
+	candidates: [dynamic]string
+	append(&candidates, base)
+	if dot := strings.last_index(base, "."); dot > 0 {
+		for ext in ([?]string{".png", ".jpg", ".rgb", ".jpeg"}) {
+			append(&candidates, strings.concatenate({base[:dot], ext}, context.temp_allocator))
+		}
+	}
+	for cand in candidates {
+		lower := strings.to_lower(cand, context.temp_allocator)
+		if track_listing[lower] || shared_listing[lower] { return true }
+	}
+	return false
+}
+
+// sweep_scenes parses every track's ACC/AC scene headlessly: triangle /
+// batch / texture counts, missing textures, alignment inlier fraction
+// before/after refinement, parse+align time.
+sweep_scenes :: proc(cat: ^content.Catalog) -> int {
+	shared_listing := dir_listing(SHARED_TEX_DIR)
+	ok, warn, fail := 0, 0, 0
+	total_tris := 0
+	for t in cat.tracks {
+		if t.scene_path == "" {
+			fmt.printf("SCENE FAIL %-28s %-10s no scene file\n", t.id, t.category)
+			fail += 1
+			continue
+		}
+		tr, terr := track.load_file(t.xml_path)
+		if terr != .None {
+			fmt.printf("SCENE FAIL %-28s %-10s track xml %v\n", t.id, t.category, terr)
+			fail += 1
+			continue
+		}
+		t0 := time.tick_now()
+		scene, sok := assets.load_scene(t.scene_path)
+		if !sok {
+			fmt.printf("SCENE FAIL %-28s %-10s parse failed (%s)\n", t.id, t.category, t.scene_path)
+			assets.destroy_scene(&scene)
+			track.destroy(tr)
+			fail += 1
+			continue
+		}
+		track_listing := dir_listing(t.dir)
+		tex_seen := make(map[string]bool, context.temp_allocator)
+		missing := 0
+		for batch in scene.batches {
+			if batch.texture == "" || tex_seen[batch.texture] { continue }
+			tex_seen[batch.texture] = true
+			if !texture_resolves(batch.texture, track_listing, shared_listing) {
+				missing += 1
+			}
+		}
+		odx, ody, odz := track.scene_offset(tr)
+		offset, inlier_frac := assets.refine_scene_offset(&scene, tr, {f32(odx), f32(ody), f32(odz)})
+		delta := math.sqrt(f64((offset.x - f32(odx)) * (offset.x - f32(odx)) +
+			(offset.y - f32(ody)) * (offset.y - f32(ody))))
+		ms := time.duration_milliseconds(time.tick_since(t0))
+		note := ""
+		if missing > 0 { note = "WARN missing-tex"; warn += 1 }
+		if inlier_frac < 0.5 && delta < 1 { note = "WARN align?"; warn += 1 }
+		fmt.printf("SCENE ok   %-28s %-10s %7d tris %4d batches %3d tex %2d missing align %.2f delta %5.1f m %6.0f ms %s\n",
+			t.id, t.category, scene.triangles, len(scene.batches), len(tex_seen),
+			missing, inlier_frac, delta, ms, note)
+		total_tris += scene.triangles
+		assets.destroy_scene(&scene)
+		track.destroy(tr)
+		ok += 1
+	}
+	fmt.printf("scenes: %d ok, %d warn, %d fail, %d total tris\n", ok, warn, fail, total_tris)
+	return fail
 }
