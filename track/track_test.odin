@@ -245,3 +245,27 @@ test_synthetic_square_track :: proc(t: ^testing.T) {
 	expect_approx(t, q.lateral, -5, 0.01, "corner lateral")
 	expect_approx(t, q.s, 100 + 50 * math.PI / 4, 0.05, "corner s")
 }
+
+@(test)
+test_legacy_segments_section :: proc(t: ^testing.T) {
+	// Old TORCS dirt tracks use <section name="segments"> instead of
+	// "Track Segments" (dirt-2, mixed-1, ... in the full content set).
+	xml := `<params name="legacy"><section name="Main Track">` +
+		`<attnum name="width" val="10"/>` +
+		`<section name="segments">` +
+		`<section name="s1"><attstr name="type" val="str"/><attnum name="lg" val="100"/></section>` +
+		`<section name="t1"><attstr name="type" val="lft"/><attnum name="arc" val="180" unit="deg"/><attnum name="radius" val="50"/></section>` +
+		`<section name="s2"><attstr name="type" val="str"/><attnum name="lg" val="100"/></section>` +
+		`<section name="t2"><attstr name="type" val="lft"/><attnum name="arc" val="180" unit="deg"/><attnum name="radius" val="50"/></section>` +
+		`</section></section></params>`
+	root, perr := params.parse(xml)
+	testing.expect(t, perr == .None, "parse legacy xml")
+	defer params.destroy(root)
+	tr, err := load(root)
+	testing.expect(t, err == .None, "legacy segments load")
+	if err == .None {
+		defer destroy(tr)
+		testing.expect(t, len(tr.segments) == 4, "4 segments")
+		testing.expect(t, tr.closure_error < 0.01, "oval closes")
+	}
+}

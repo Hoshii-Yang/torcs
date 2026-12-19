@@ -162,6 +162,10 @@ load :: proc(root: ^params.Node, allocator := context.allocator) -> (^Track, Err
 	}
 	seg_list := params.get_section(main, "Track Segments")
 	if seg_list == nil {
+		// Legacy TORCS dirt tracks name the list "segments".
+		seg_list = params.get_section(main, "segments")
+	}
+	if seg_list == nil {
 		return nil, .No_Segments
 	}
 
