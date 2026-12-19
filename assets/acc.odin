@@ -1,5 +1,6 @@
-// Loader for TORCS/Speed Dreams .acc models (AC3D text + triangle-strip
-// surface extension, SURF flag 0x10). Vertices carry position+normal;
+// Loader for TORCS/Speed Dreams .acc models (AC3D text + TORCS
+// extension; SURF low nibble 4 = triangle strip, 0 = fan, 0x20 =
+// double-sided). Vertices carry position+normal;
 // surface refs carry vertex index + up to 4 UV sets (base/tiled/skids/shad),
 // we keep the first UV set. Model space: x forward?, y up, z lateral as
 // authored; caller transforms to world (x east, y north, z up).
@@ -98,7 +99,7 @@ parse_acc :: proc(text: string, allocator := context.allocator) -> (mesh: Acc_Me
 					break
 				}
 			}
-			is_strip := flags & 0x10 != 0
+			is_strip := flags & 0x0F == 4
 			if is_strip {
 				for k in 2..<len(refs) {
 					if k % 2 == 0 {
