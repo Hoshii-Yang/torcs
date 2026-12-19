@@ -143,6 +143,20 @@ parse_args :: proc(args: []string) -> Client_Config {
 		lighting       = lighting_defaults(),
 	}
 	settings_load(&cfg) // file first, CLI flags below override
+	// alpha2 Phase3: canonicalise persisted time/weather
+	// (settings.cfg may hold day/night/fog or stale values).
+	if v, ok := scene_time_canonical(cfg.lighting.preset); ok {
+		cfg.lighting.preset = v
+	} else {
+		fmt.eprintf("[client] unknown settings time %q, using track\n", cfg.lighting.preset)
+		cfg.lighting.preset = ""
+	}
+	if v, ok := scene_weather_canonical(cfg.lighting.weather); ok {
+		cfg.lighting.weather = v
+	} else {
+		fmt.eprintf("[client] unknown settings weather %q, using clear\n", cfg.lighting.weather)
+		cfg.lighting.weather = "clear"
+	}
 	for i := 1; i < len(args); i += 1 {
 		switch args[i] {
 		case "--frames":
@@ -278,13 +292,26 @@ parse_args :: proc(args: []string) -> Client_Config {
 			}
 		case "--weather":
 			if i + 1 < len(args) {
-				if args[i+1] == "overcast" || args[i+1] == "clear" { cfg.lighting.weather = args[i+1] } else { fmt.eprintf("[client] unknown --weather %q (clear|overcast)\n", args[i+1]) }
+				if v, ok := scene_weather_canonical(args[i+1]); ok {
+					cfg.lighting.weather = v
+				} else {
+					fmt.eprintf("[client] unknown --weather %q (clear|overcast|fog), keeping %s\n",
+						args[i+1], cfg.lighting.weather)
+				}
 				i += 1
 			}
 		case "--camera":
 			if i + 1 < len(args) { cfg.camera_close = args[i+1] != "far" && args[i+1] != "chase"; i += 1 }
 		case "--time":
-			if i + 1 < len(args) { cfg.lighting.preset = args[i+1]; i += 1 }
+			if i + 1 < len(args) {
+				if v, ok := scene_time_canonical(args[i+1]); ok {
+					cfg.lighting.preset = v
+				} else {
+					fmt.eprintf("[client] unknown --time %q (track|day|morning|noon|dusk|night), keeping %q\n",
+						args[i+1], cfg.lighting.preset)
+				}
+				i += 1
+			}
 		case "--touch-ui": cfg.cli_graphics += {.Touch_UI}
 			if i + 1 < len(args) {
 				cfg.lighting.touch_ui = args[i+1] == "off" ? 0 :
@@ -335,4 +362,106 @@ parse_args :: proc(args: []string) -> Client_Config {
 		if cfg.frames_limit < 0 { cfg.frames_limit = 300 }
 	}
 	return cfg
+}
+
+// ---- alpha2 Phase3 scene presets (time x weather) ----
+// Canonical values stored in Lighting.preset / .weather and
+// persisted verbatim by settings_save: preset "" (track) |
+// morning | noon | dusk | night; weather clear | overcast | fog.
+// "day" is an alias for noon (plan wording DAY/DUSK/NIGHT,
+// CLEAR/OVERCAST/FOG). Day/dusk/overcast parameter tables live in
+// lighting_apply_track (lighting.odin); night/fog are applied as
+// an overlay in main after every lighting_apply_track +
+// session_load, because lighting.odin has no night/fog branch yet
+// (coordination: fold scene_apply_overlay into lighting_apply_track
+// when the lighting line next touches that file, then delete the
+// main-side re-apply + extra env rebake).
+scene_time_canonical :: proc(s: string) -> (string, bool) {
+	switch s {
+	case "", "track": return "", true
+	case "day", "noon": return "noon", true
+	case "morning", "dusk", "night": return s, true
+	}
+	return "", false
+}
+
+scene_weather_canonical :: proc(s: string) -> (string, bool) {
+	switch s {
+	case "", "clear": return "clear", true
+	case "overcast", "fog": return s, true
+	}
+	return "", false
+}
+
+// Graphics fields the night/fog overlay owns; main adds these to
+// the graphics.cfg skip set so the cfg file cannot stomp the
+// scene preset at startup. Explicit CLI flags still win:
+// scene_apply_overlay receives cfg.cli_graphics and leaves those
+// fields alone.
+scene_overlay_fields :: proc(l: ^Lighting) -> bit_set[Graphics_Field] {
+	if l.preset != "night" && l.weather != "fog" { return {} }
+	return {.Exposure, .Temperature, .Height_Fog, .Bloom,
+		.Shadow_Strength, .Sky_Saturation, .Taillight_Glow,
+		.Env_IBL, .Road_Reflection, .Cloud_Cover, .Cloud_Opacity,
+		.Material_Grade, .Scene_Specular}
+}
+
+// Night / fog parameter table over the existing Lighting fields
+// (no new uniforms). Headlight cone: NOT supported by the current
+// shaders (no headlight uniform/pass in client*.frag; only the
+// taillight glow sprite + red emissive heuristic), so night boosts
+// taillight_glow and relies on moonlight ambient; a cone needs a
+// shader-side uniform (car pos/yaw + cone falloff on road) from
+// the shader line. Fog raises road_reflection (wet sheen).
+scene_apply_overlay :: proc(l: ^Lighting, cli_skip: bit_set[Graphics_Field]) {
+	set :: proc(cli_skip: bit_set[Graphics_Field], f: Graphics_Field,
+			dst: ^f32, v: f32) {
+		if f not_in cli_skip { dst^ = v }
+	}
+	if l.preset == "night" {
+		l.sun_dir = norm3({-0.35, -0.45, 0.82}) // moonlight
+		l.sun_color = {0.06, 0.08, 0.14}
+		l.ambient = {0.030, 0.035, 0.060}
+		l.fog_color = {0.030, 0.045, 0.090}
+		l.sky_horizon = {0.060, 0.085, 0.160}
+		l.sky_zenith = {0.008, 0.016, 0.050}
+		l.fog_start, l.fog_end = 240, 1700
+		set(cli_skip, .Shadow_Strength, &l.shadow_strength, 0.35)
+		set(cli_skip, .Exposure, &l.exposure, 0.90)
+		set(cli_skip, .Temperature, &l.temperature, -0.35)
+		set(cli_skip, .Bloom, &l.bloom, 0.25)
+		set(cli_skip, .Sky_Saturation, &l.sky_saturation, 1.0)
+		set(cli_skip, .Cloud_Cover, &l.cloud_cover, 0.15)
+		set(cli_skip, .Cloud_Opacity, &l.cloud_opacity, 0.25)
+		set(cli_skip, .Taillight_Glow, &l.taillight_glow, 1.8)
+		set(cli_skip, .Env_IBL, &l.env_ibl, 0.08)
+		set(cli_skip, .Road_Reflection, &l.road_reflection, 0.35)
+		set(cli_skip, .Material_Grade, &l.material_grade, 0.35)
+		set(cli_skip, .Scene_Specular, &l.scene_specular, 0.3)
+	}
+	if l.weather == "fog" {
+		if l.preset == "night" {
+			l.sun_color = {0.05, 0.06, 0.10}
+			l.ambient = {0.07, 0.08, 0.11}
+			l.fog_color = {0.050, 0.060, 0.090}
+			l.sky_horizon = l.fog_color
+			l.sky_zenith = {0.030, 0.040, 0.070}
+		} else {
+			l.sun_color = {0.42, 0.44, 0.45}
+			l.ambient = {0.36, 0.38, 0.38}
+			l.fog_color = {0.62, 0.66, 0.68}
+			l.sky_horizon = {0.70, 0.73, 0.74}
+			l.sky_zenith = {0.52, 0.57, 0.62}
+			set(cli_skip, .Exposure, &l.exposure, 0.92)
+			set(cli_skip, .Temperature, &l.temperature, -0.10)
+		}
+		l.fog_start, l.fog_end = 40, 520
+		set(cli_skip, .Height_Fog, &l.height_fog, 0.9)
+		set(cli_skip, .Shadow_Strength, &l.shadow_strength, 0.45)
+		set(cli_skip, .Bloom, &l.bloom, 0.10)
+		set(cli_skip, .Cloud_Cover, &l.cloud_cover, 0.85)
+		set(cli_skip, .Cloud_Opacity, &l.cloud_opacity, 0.95)
+		set(cli_skip, .Env_IBL, &l.env_ibl, 0.35)
+		set(cli_skip, .Road_Reflection, &l.road_reflection, 1.6)
+	}
 }

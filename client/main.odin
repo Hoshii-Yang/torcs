@@ -8,7 +8,9 @@
 //               [--screenshot out.ppm] [--topdown]
 //               [--scene on|off]  official ACC scene vs procedural ribbon (T toggles)
 //               [--lighting on|off] [--shadows on|off|low|high]
-//               [--sun az,el] [--time noon|morning|dusk]  (L toggles lighting)
+//               [--sun az,el] [--time track|day|morning|noon|dusk|night]
+//               [--weather clear|overcast|fog]  (L toggles lighting;
+//                               time/weather persist in settings.cfg)
 //               [--res WxH]  windowed size (default 960x540)
 //               [--fullscreen]  start fullscreen (F11 toggles at runtime)
 //               [--backend-test]  scripted switch+resize+fullscreen check
@@ -215,7 +217,17 @@ main :: proc() {
 	skip_graphics := cfg.cli_graphics
 	if cfg.touch_from_settings { skip_graphics += {.Touch_UI} }
 	if cfg.render_scale_from_settings { skip_graphics += {.Render_Scale} }
+	// alpha2 Phase3: night/fog overlay fields beat graphics.cfg
+	// (explicit CLI flags still win inside the overlay).
+	skip_graphics += scene_overlay_fields(&cfg.lighting)
 	graphics_watcher_init(&gw, cfg.graphics_cfg, &cfg.lighting, skip_graphics)
+	// session_load already ran lighting_apply_track + env bake;
+	// layer night/fog on top and rebake so reflections match.
+	scene_apply_overlay(&cfg.lighting, cfg.cli_graphics)
+	session_rebake_env(&rend.dev, &sess, &cfg.lighting)
+	applied_preset, applied_weather := cfg.lighting.preset, cfg.lighting.weather
+	fmt.printf("[client] scene time=%s weather=%s\n",
+		applied_preset == "" ? "track" : applied_preset, applied_weather)
 	if !cfg.hot_reload { gw.enabled = false }
 	if cfg.hot_reload {
 		shader_watcher_init(&sw, backend)
@@ -553,7 +565,10 @@ main :: proc() {
 			}
 		case .Settings_Light:
 			lighting_apply_track(&cfg.lighting, sess.tr)
+			scene_apply_overlay(&cfg.lighting, cfg.cli_graphics)
 			session_rebake_env(&rend.dev, &sess, &cfg.lighting)
+			applied_preset, applied_weather =
+				cfg.lighting.preset, cfg.lighting.weather
 			menu.dirty = true
 		case .Settings_Reload:
 			phys_thread_stop(&pt)
@@ -590,6 +605,13 @@ main :: proc() {
 				windowed_w, windowed_h = cfg.win_w, cfg.win_h
 			}
 			menu.dirty = true
+		}
+		// Session reloads above re-ran lighting_apply_track,
+		// wiping the night/fog overlay: force re-apply below.
+		if menu_action == .Start || menu_action == .Settings_Reload ||
+		   menu_action == .Settings_LowSpec ||
+		   menu_action == .Settings_Renderer {
+			applied_preset = "\x00force"
 		}
 		if !running { break }
 		if cfg.backend_test {
@@ -632,6 +654,18 @@ main :: proc() {
 				free_all(context.temp_allocator)
 				continue
 			}
+		}
+		// alpha2 Phase3: scene preset changed under us (acceptance
+		// time/weather, session reload sentinel) -> overlay + rebake.
+		if cfg.lighting.preset != applied_preset ||
+		   cfg.lighting.weather != applied_weather {
+			scene_apply_overlay(&cfg.lighting, cfg.cli_graphics)
+			session_rebake_env(&rend.dev, &sess, &cfg.lighting)
+			applied_preset, applied_weather =
+				cfg.lighting.preset, cfg.lighting.weather
+			fmt.printf("[client] scene time=%s weather=%s\n",
+				applied_preset == "" ? "track" : applied_preset,
+				applied_weather)
 		}
 		hotreload_poll(&hr)
 		tuning := hotreload_tuning(&hr)
