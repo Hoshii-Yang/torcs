@@ -40,8 +40,10 @@ D3D_Buffer :: struct {
 
 @(private)
 D3D_Texture :: struct {
-	tex: ^d3d11.ITexture2D,
-	srv: ^d3d11.IShaderResourceView,
+	tex:       ^d3d11.ITexture2D,
+	srv:       ^d3d11.IShaderResourceView,
+	dsv:       ^d3d11.IDepthStencilView, // shadow maps only
+	is_shadow: bool,
 }
 
 @(private)
@@ -50,10 +52,11 @@ D3D_Program :: struct {
 	ps:       ^d3d11.IPixelShader,
 	vs_code:  []byte, // kept for input-layout creation
 	push: struct {
-		mvp:        [16]f32,
-		use_tex:    i32,
-		alpha_test: i32,
-		_pad:       [2]i32,
+		mvp:            [16]f32,
+		model_pos_yaw:  [4]f32,
+		mat_amb:        [4]f32,
+		mat_emis_flags: [4]f32,
+		mat_spec:       [4]f32,
 	},
 }
 
@@ -68,6 +71,11 @@ D3D_Pipeline :: struct {
 	depth_test: bool,
 	blend_on:   bool,
 	cull_back:  bool,
+	depth_write_disable: bool,
+	depth_lequal:        bool,
+	no_color_write:      bool,
+	shadow_pass:         bool,
+	depth_bias:          f32,
 	attrs:      [8]Vertex_Attr,
 	attr_count: int,
 }
@@ -84,8 +92,14 @@ D3D_State :: struct {
 	ds_tex:  ^d3d11.ITexture2D,
 	dsv:     ^d3d11.IDepthStencilView,
 
-	sampler:   ^d3d11.ISamplerState,
-	cbuffer:   ^d3d11.IBuffer, // dynamic, 80 bytes, shared VS/PS slot 0
+	sampler:        ^d3d11.ISamplerState,
+	shadow_sampler: ^d3d11.ISamplerState,
+	cbuffer:        ^d3d11.IBuffer, // dynamic 128B push, VS/PS b0
+	frame_cbuffer:  ^d3d11.IBuffer, // dynamic 192B Frame_Uniforms, VS/PS b1
+	frame_uniforms: Frame_Uniforms,
+	frame_dirty:    bool,
+	shadow_tex_id:  u32,
+	clear:          [4]f32,
 	white_tex: u32,
 
 	buffers:   [dynamic]D3D_Buffer,
@@ -115,29 +129,56 @@ d3d_release :: proc(obj: ^$T) {
 	}
 }
 
-// HLSL equivalent of the client's GLSL pair. Semantic mapping must match
-// d3d_semantic() below: location 0=POSITION, 1=COLOR, 2=TEXCOORD0.
+// HLSL equivalents of the GLSL shader trio (rhi/shaders/*.vert/.frag),
+// same math: packed flags in u_mat_emis_flags.w (1=use_tex, 2=alpha_test,
+// 4=lit), frame lighting in b1, shadow map t1 with manual 3x3 PCF.
+// Semantic mapping must match d3d_semantic(): 0=POSITION, 1=COLOR,
+// 2=TEXCOORD0, 3=NORMAL. NOT YET RUN on Windows (no swapchain yet);
+// HLSL compiles at runtime via d3dcompiler_47 on first use there.
 @(private)
 D3D_HLSL: string : `
 cbuffer Push : register(b0) {
 	float4x4 u_mvp;
-	int u_use_tex;
-	int u_alpha_test;
-	int2 _pad;
+	float4 u_model_pos_yaw;
+	float4 u_mat_amb;
+	float4 u_mat_emis_flags;
+	float4 u_mat_spec;
+};
+cbuffer Frame : register(b1) {
+	float4x4 u_light_vp;
+	float4 u_sun_dir;
+	float4 u_sun_color;
+	float4 u_ambient;
+	float4 u_fog_color;
+	float4 u_fog_params;
+	float4 u_cam_pos;
+	float4 u_sky_horizon;
+	float4 u_sky_zenith;
 };
 Texture2D u_tex : register(t0);
 SamplerState u_samp : register(s0);
+Texture2D u_shadow : register(t1);
+SamplerState u_shadow_samp : register(s1);
 
 struct VSIn {
-	float3 pos   : POSITION;
-	float3 color : COLOR;
-	float2 uv    : TEXCOORD0;
+	float3 pos    : POSITION;
+	float3 color  : COLOR;
+	float2 uv     : TEXCOORD0;
+	float3 normal : NORMAL;
 };
 struct VSOut {
-	float4 pos   : SV_Position;
-	float3 color : COLOR;
-	float2 uv    : TEXCOORD0;
+	float4 pos    : SV_Position;
+	float3 color  : COLOR;
+	float2 uv     : TEXCOORD0;
+	float3 normal : NORMAL;
+	float3 world  : TEXCOORD1;
 };
+
+float3 rot_yaw(float3 v) {
+	float c = cos(u_model_pos_yaw.w);
+	float s = sin(u_model_pos_yaw.w);
+	return float3(c * v.x - s * v.y, s * v.x + c * v.y, v.z);
+}
 
 VSOut vs_main(VSIn i) {
 	VSOut o;
@@ -146,19 +187,115 @@ VSOut vs_main(VSIn i) {
 	o.pos = clip;
 	o.color = i.color;
 	o.uv = i.uv;
+	o.normal = rot_yaw(i.normal);
+	o.world = rot_yaw(i.pos) + u_model_pos_yaw.xyz;
 	return o;
 }
 
-float4 ps_main(VSOut i) : SV_Target {
-	float3 c = i.color;
-	float a = 1.0;
-	if (u_use_tex != 0) {
-		float4 t = u_tex.Sample(u_samp, i.uv);
-		if (u_alpha_test != 0 && t.a < 0.5) discard;
-		c *= t.rgb;
-		a = t.a;
+float shadow_factor(float3 world, float3 n) {
+	if (u_sun_dir.w < 0.5) return 1.0;
+	float3 p = world + n * 0.05;
+	float4 lp = mul(u_light_vp, float4(p, 1.0));
+	float3 proj = lp.xyz / lp.w;
+	float2 suv = float2(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
+	float depth = proj.z * 0.5 + 0.5;
+	if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 ||
+	    depth < 0.0 || depth > 1.0) return 1.0;
+	float texel = u_fog_params.z;
+	float bias = u_fog_params.w;
+	float lit = 0.0;
+	[unroll] for (int dy = -1; dy <= 1; dy++) {
+		[unroll] for (int dx = -1; dx <= 1; dx++) {
+			float d = u_shadow.Sample(u_shadow_samp,
+				suv + float2(dx, dy) * texel).r;
+			lit += (depth - bias <= d) ? 1.0 : 0.0;
+		}
 	}
-	return float4(c, a);
+	lit /= 9.0;
+	return lerp(1.0 - u_sun_color.w, 1.0, lit);
+}
+
+float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
+	int flags = int(u_mat_emis_flags.w + 0.5);
+	bool use_tex = (flags & 1) != 0;
+	bool alpha_test = (flags & 2) != 0;
+	bool lit = (flags & 4) != 0;
+	float4 texel = float4(1, 1, 1, 1);
+	if (use_tex) {
+		texel = u_tex.Sample(u_samp, i.uv);
+		if (alpha_test && texel.a < 0.5) discard;
+	}
+	float3 albedo = use_tex ? texel.rgb : i.color;
+	float3 c;
+	if (lit) {
+		float3 n = normalize(i.normal);
+		if (!front) n = -n;
+		float3 l = normalize(u_sun_dir.xyz);
+		float ndl = max(dot(n, l), 0.0);
+		float shadow = shadow_factor(i.world, n);
+		float3 diffuse_rgb = use_tex ? float3(1, 1, 1) : i.color;
+		c = albedo * (u_mat_emis_flags.xyz + u_mat_amb.xyz * u_ambient.xyz)
+		  + albedo * diffuse_rgb * u_sun_color.xyz * (ndl * shadow);
+		if (u_mat_spec.w > 0.0 && ndl > 0.0) {
+			float3 v = normalize(u_cam_pos.xyz - i.world);
+			float3 h = normalize(l + v);
+			float spec = pow(max(dot(n, h), 0.0), max(u_mat_amb.w, 1.0));
+			c += u_mat_spec.xyz * u_sun_color.xyz * spec * shadow;
+		}
+	} else {
+		c = albedo;
+	}
+	if (u_ambient.w > 0.5) {
+		float dist = length(u_cam_pos.xyz - i.world);
+		float f = clamp((dist - u_fog_params.x) /
+			max(u_fog_params.y - u_fog_params.x, 1.0), 0.0, 1.0);
+		c = lerp(c, u_fog_color.xyz, f);
+	}
+	return float4(c, texel.a);
+}
+
+// Sky dome: pos is a direction; clip z = w pins to the far plane.
+struct SkyOut {
+	float4 pos   : SV_Position;
+	float3 dir   : TEXCOORD0;
+	float2 uv    : TEXCOORD1;
+};
+SkyOut vs_sky(VSIn i) {
+	SkyOut o;
+	float4 clip = mul(u_mvp, float4(i.pos, 1.0));
+	o.pos = float4(clip.xy, clip.w, clip.w);
+	o.dir = i.pos;
+	o.uv = i.uv;
+	return o;
+}
+float4 ps_sky(SkyOut i) : SV_Target {
+	int flags = int(u_mat_emis_flags.w + 0.5);
+	if ((flags & 1) != 0) {
+		return float4(u_tex.Sample(u_samp, i.uv).rgb, 1.0);
+	}
+	float h = clamp(normalize(i.dir).z, 0.0, 1.0);
+	float t = pow(h, 0.55);
+	return float4(lerp(u_sky_horizon.xyz, u_sky_zenith.xyz, t), 1.0);
+}
+
+// Shadow depth pass: alpha-test discard only.
+VSOut vs_shadow(VSIn i) {
+	VSOut o;
+	float4 clip = mul(u_mvp, float4(i.pos, 1.0));
+	clip.z = 0.5 * clip.z + 0.5 * clip.w;
+	o.pos = clip;
+	o.color = i.color;
+	o.uv = i.uv;
+	o.normal = i.normal;
+	o.world = i.pos;
+	return o;
+}
+float4 ps_shadow(VSOut i) : SV_Target {
+	int flags = int(u_mat_emis_flags.w + 0.5);
+	if ((flags & 1) != 0 && (flags & 2) != 0) {
+		if (u_tex.Sample(u_samp, i.uv).a < 0.5) discard;
+	}
+	return float4(0, 0, 0, 1);
 }
 `
 
@@ -195,13 +332,31 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 	if !d3d_check(st.device.CreateSamplerState(st.device, &sampler_desc, &st.sampler), "CreateSamplerState") {
 		d3d_shutdown_state(st); return false
 	}
+	shadow_sampler_desc := d3d11.SAMPLER_DESC{
+		Filter = .MIN_MAG_MIP_LINEAR,
+		AddressU = .BORDER, AddressV = .BORDER, AddressW = .BORDER,
+		BorderColor = {1, 1, 1, 1}, // outside the map = lit
+		MaxLOD = 3.4028235e38,
+	}
+	if !d3d_check(st.device.CreateSamplerState(st.device, &shadow_sampler_desc, &st.shadow_sampler), "CreateSamplerState(shadow)") {
+		d3d_shutdown_state(st); return false
+	}
 	cb_desc := d3d11.BUFFER_DESC{
-		ByteWidth = 80,
+		ByteWidth = 128,
 		Usage = .DYNAMIC,
 		BindFlags = {.CONSTANT_BUFFER},
 		CPUAccessFlags = {.WRITE},
 	}
 	if !d3d_check(st.device.CreateBuffer(st.device, &cb_desc, nil, &st.cbuffer), "CreateBuffer(cbuffer)") {
+		d3d_shutdown_state(st); return false
+	}
+	frame_cb_desc := d3d11.BUFFER_DESC{
+		ByteWidth = 192,
+		Usage = .DYNAMIC,
+		BindFlags = {.CONSTANT_BUFFER},
+		CPUAccessFlags = {.WRITE},
+	}
+	if !d3d_check(st.device.CreateBuffer(st.device, &frame_cb_desc, nil, &st.frame_cbuffer), "CreateBuffer(frame cbuffer)") {
 		d3d_shutdown_state(st); return false
 	}
 	if !d3d_ensure_target(st) {
@@ -215,10 +370,16 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 	dev.create_buffer = d3d_create_buffer
 	dev.destroy_buffer = d3d_destroy_buffer
 	dev.create_texture_rgba = d3d_create_texture
+	dev.create_shadow_map = d3d_create_shadow_map
 	dev.destroy_texture = d3d_destroy_texture
 	dev.create_program = d3d_create_program
+	dev.create_program_kind = d3d_create_program_kind
 	dev.destroy_program = d3d_destroy_program
 	dev.begin_frame = d3d_begin_frame
+	dev.begin_shadow_pass = d3d_begin_shadow_pass
+	dev.begin_main_pass = d3d_begin_main_pass
+	dev.set_frame_uniforms = d3d_set_frame_uniforms
+	dev.set_shadow_texture = d3d_set_shadow_texture
 	dev.end_frame = d3d_end_frame
 	dev.shutdown = d3d11_shutdown
 	dev.capture = d3d11_readback
@@ -346,11 +507,52 @@ d3d_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 	return Texture{id = u32(len(st.textures) - 1), width = w, height = h}
 }
 
+// Depth texture usable as both depth target (DSV) and shader resource
+// (SRV R32_FLOAT over R32_TYPELESS), sampled manually for PCF.
+@(private)
+d3d_create_shadow_map :: proc(dev: ^Device, size: int) -> Texture {
+	st := d3d_state(dev)
+	if size <= 0 { return {} }
+	desc := d3d11.TEXTURE2D_DESC{
+		Width = u32(size), Height = u32(size), MipLevels = 1, ArraySize = 1,
+		Format = .R32_TYPELESS,
+		SampleDesc = {Count = 1},
+		Usage = .DEFAULT,
+		BindFlags = {.DEPTH_STENCIL, .SHADER_RESOURCE},
+	}
+	tex: ^d3d11.ITexture2D
+	if !d3d_check(st.device.CreateTexture2D(st.device, &desc, nil, &tex), "CreateTexture2D(shadow)") {
+		return {}
+	}
+	dsv_desc := d3d11.DEPTH_STENCIL_VIEW_DESC{
+		Format = .D32_FLOAT,
+		ViewDimension = .TEXTURE2D,
+	}
+	dsv: ^d3d11.IDepthStencilView
+	if !d3d_check(st.device.CreateDepthStencilView(st.device,
+		cast(^d3d11.IResource)tex, &dsv_desc, &dsv), "CreateDepthStencilView(shadow)") {
+		d3d_release(tex); return {}
+	}
+	srv_desc := d3d11.SHADER_RESOURCE_VIEW_DESC{
+		Format = .R32_FLOAT,
+		ViewDimension = .TEXTURE2D,
+		Texture2D = {MostDetailedMip = 0, MipLevels = 1},
+	}
+	srv: ^d3d11.IShaderResourceView
+	if !d3d_check(st.device.CreateShaderResourceView(st.device,
+		cast(^d3d11.IResource)tex, &srv_desc, &srv), "CreateShaderResourceView(shadow)") {
+		d3d_release(dsv); d3d_release(tex); return {}
+	}
+	append(&st.textures, D3D_Texture{tex = tex, srv = srv, dsv = dsv, is_shadow = true})
+	return Texture{id = u32(len(st.textures) - 1), width = size, height = size}
+}
+
 @(private)
 d3d_destroy_texture :: proc(dev: ^Device, tex: ^Texture) {
 	st := d3d_state(dev)
 	if tex.id != 0 && int(tex.id) < len(st.textures) {
 		d3d_release(st.textures[tex.id].srv)
+		d3d_release(st.textures[tex.id].dsv)
 		d3d_release(st.textures[tex.id].tex)
 		st.textures[tex.id] = {}
 		tex.id = 0
@@ -383,13 +585,25 @@ d3d_compile :: proc(entry, target: cstring) -> ([]byte, bool) {
 
 @(private)
 d3d_create_program :: proc(dev: ^Device, vertex_src, fragment_src: string) -> (Program, bool) {
-	st := d3d_state(dev)
 	// GLSL source intentionally ignored; see file header.
 	_ = vertex_src
 	_ = fragment_src
-	vs_code, ok1 := d3d_compile("vs_main", "vs_4_0")
+	return d3d_create_program_kind(dev, .Client)
+}
+
+@(private)
+d3d_create_program_kind :: proc(dev: ^Device, kind: Program_Kind) -> (Program, bool) {
+	st := d3d_state(dev)
+	vs_entry: cstring = "vs_main"
+	ps_entry: cstring = "ps_main"
+	switch kind {
+	case .Client:
+	case .Sky: vs_entry, ps_entry = "vs_sky", "ps_sky"
+	case .Shadow_Depth: vs_entry, ps_entry = "vs_shadow", "ps_shadow"
+	}
+	vs_code, ok1 := d3d_compile(vs_entry, "vs_4_0")
 	if !ok1 { return {}, false }
-	ps_code, ok2 := d3d_compile("ps_main", "ps_4_0")
+	ps_code, ok2 := d3d_compile(ps_entry, "ps_4_0")
 	if !ok2 { delete(vs_code); return {}, false }
 	defer delete(ps_code)
 
@@ -432,11 +646,37 @@ d3d_set_viewport :: proc(dev: ^Device, w, h: int) {
 @(private)
 d3d_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
 	st := d3d_state(dev)
+	st.clear = {r, g, b, a}
+	_ = d3d_ensure_target(st)
+}
+
+@(private)
+d3d_begin_shadow_pass :: proc(dev: ^Device, shadow_tex: ^Texture) {
+	st := d3d_state(dev)
+	if shadow_tex == nil || shadow_tex.id == 0 ||
+	   int(shadow_tex.id) >= len(st.textures) { return }
+	tex := &st.textures[shadow_tex.id]
+	if tex.dsv == nil { return }
+	// Unbind the shadow SRV first (same resource as the depth target).
+	nil_srv: ^d3d11.IShaderResourceView
+	st.ctx.PSSetShaderResources(st.ctx, 1, 1, &nil_srv)
+	st.ctx.OMSetRenderTargets(st.ctx, 0, nil, tex.dsv)
+	st.ctx.ClearDepthStencilView(st.ctx, tex.dsv, {.DEPTH}, 1, 0)
+	viewport := d3d11.VIEWPORT{
+		TopLeftX = 0, TopLeftY = 0,
+		Width = f32(shadow_tex.width), Height = f32(shadow_tex.height),
+		MinDepth = 0, MaxDepth = 1,
+	}
+	st.ctx.RSSetViewports(st.ctx, 1, &viewport)
+}
+
+@(private)
+d3d_begin_main_pass :: proc(dev: ^Device) {
+	st := d3d_state(dev)
 	if !d3d_ensure_target(st) { return }
 	rtv := st.rtv
 	st.ctx.OMSetRenderTargets(st.ctx, 1, &rtv, st.dsv)
-	clear := [4]f32{r, g, b, a}
-	st.ctx.ClearRenderTargetView(st.ctx, st.rtv, &clear)
+	st.ctx.ClearRenderTargetView(st.ctx, st.rtv, &st.clear)
 	st.ctx.ClearDepthStencilView(st.ctx, st.dsv, {.DEPTH}, 1, 0)
 	viewport := d3d11.VIEWPORT{
 		TopLeftX = 0, TopLeftY = 0,
@@ -444,6 +684,19 @@ d3d_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
 		MinDepth = 0, MaxDepth = 1,
 	}
 	st.ctx.RSSetViewports(st.ctx, 1, &viewport)
+}
+
+@(private)
+d3d_set_frame_uniforms :: proc(dev: ^Device, fu: ^Frame_Uniforms) {
+	st := d3d_state(dev)
+	st.frame_uniforms = fu^
+	st.frame_dirty = true
+}
+
+@(private)
+d3d_set_shadow_texture :: proc(dev: ^Device, tex: ^Texture) {
+	st := d3d_state(dev)
+	st.shadow_tex_id = tex != nil ? tex.id : 0
 }
 
 // ----------------------------------------------------------------- draw ----
@@ -463,7 +716,9 @@ d3d_semantic :: proc(location: int) -> (cstring, u32) {
 	switch location {
 	case 0: return "POSITION", 0
 	case 1: return "COLOR", 0
-	case: return "TEXCOORD", u32(max(location - 2, 0))
+	case 2: return "TEXCOORD", 0
+	case 3: return "NORMAL", 0
+	case: return "TEXCOORD", u32(location - 2)
 	}
 }
 
@@ -474,7 +729,12 @@ d3d_get_pipeline :: proc(st: ^D3D_State, pipe: ^Pipeline) -> ^D3D_Pipeline {
 		if i == 0 { continue }
 		if p.program_id == pipe.program.id && p.stride == pipe.stride &&
 		   p.depth_test == pipe.depth_test && p.blend_on == pipe.blend &&
-		   p.cull_back == pipe.cull_back && p.attr_count == attr_count {
+		   p.cull_back == pipe.cull_back && p.attr_count == attr_count &&
+		   p.depth_write_disable == pipe.depth_write_disable &&
+		   p.depth_lequal == pipe.depth_lequal &&
+		   p.no_color_write == pipe.no_color_write &&
+		   p.shadow_pass == pipe.shadow_pass &&
+		   p.depth_bias == pipe.depth_bias {
 			match := true
 			for j in 0 ..< attr_count {
 				if p.attrs[j] != pipe.attrs[j] { match = false; break }
@@ -508,6 +768,11 @@ d3d_get_pipeline :: proc(st: ^D3D_State, pipe: ^Pipeline) -> ^D3D_Pipeline {
 		depth_test = pipe.depth_test,
 		blend_on = pipe.blend,
 		cull_back = pipe.cull_back,
+		depth_write_disable = pipe.depth_write_disable,
+		depth_lequal = pipe.depth_lequal,
+		no_color_write = pipe.no_color_write,
+		shadow_pass = pipe.shadow_pass,
+		depth_bias = pipe.depth_bias,
 		attr_count = attr_count,
 	}
 	for j in 0 ..< attr_count { entry.attrs[j] = pipe.attrs[j] }
@@ -521,6 +786,8 @@ d3d_get_pipeline :: proc(st: ^D3D_State, pipe: ^Pipeline) -> ^D3D_Pipeline {
 		CullMode = pipe.cull_back ? .BACK : .NONE,
 		FrontCounterClockwise = true, // match GL winding
 		DepthClipEnable = true,
+		DepthBias = i32(pipe.depth_bias),
+		SlopeScaledDepthBias = pipe.depth_bias,
 	}
 	if !d3d_check(st.device.CreateRasterizerState(st.device, &raster_desc, &entry.raster), "CreateRasterizerState") {
 		d3d_release(entry.layout); return nil
@@ -531,8 +798,8 @@ d3d_get_pipeline :: proc(st: ^D3D_State, pipe: ^Pipeline) -> ^D3D_Pipeline {
 	}
 	depth_desc := d3d11.DEPTH_STENCIL_DESC{
 		DepthEnable = d3d11.BOOL(pipe.depth_test),
-		DepthWriteMask = pipe.depth_test ? .ALL : .ZERO,
-		DepthFunc = .LESS,
+		DepthWriteMask = (pipe.depth_test && !pipe.depth_write_disable) ? .ALL : .ZERO,
+		DepthFunc = pipe.depth_lequal ? .LESS_EQUAL : .LESS,
 		FrontFace = stencil_op,
 		BackFace = stencil_op,
 	}
@@ -548,7 +815,7 @@ d3d_get_pipeline :: proc(st: ^D3D_State, pipe: ^Pipeline) -> ^D3D_Pipeline {
 		SrcBlendAlpha = .ONE,
 		DestBlendAlpha = .ZERO,
 		BlendOpAlpha = .ADD,
-		RenderTargetWriteMask = 0x0F, // RGBA; binding has no flag set type here
+		RenderTargetWriteMask = pipe.no_color_write ? 0 : 0x0F,
 	}
 	if !d3d_check(st.device.CreateBlendState(st.device, &blend_desc, &entry.blend), "CreateBlendState") {
 		d3d_release(entry.layout); d3d_release(entry.raster); d3d_release(entry.depth)
@@ -590,6 +857,17 @@ d3d_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, inde
 	cb := st.cbuffer
 	ctx.VSSetConstantBuffers(ctx, 0, 1, &cb)
 	ctx.PSSetConstantBuffers(ctx, 0, 1, &cb)
+	if st.frame_dirty {
+		mapped2: d3d11.MAPPED_SUBRESOURCE
+		if d3d_check(ctx.Map(ctx, cast(^d3d11.IResource)st.frame_cbuffer, 0, .WRITE_DISCARD, {}, &mapped2), "Map(frame cbuffer)") {
+			mem_pkg.copy(mapped2.pData, &st.frame_uniforms, size_of(Frame_Uniforms))
+			ctx.Unmap(ctx, cast(^d3d11.IResource)st.frame_cbuffer, 0)
+		}
+		st.frame_dirty = false
+	}
+	frame_cb := st.frame_cbuffer
+	ctx.VSSetConstantBuffers(ctx, 1, 1, &frame_cb)
+	ctx.PSSetConstantBuffers(ctx, 1, 1, &frame_cb)
 
 	tex_id := st.white_tex
 	if tex != nil && tex.id != 0 { tex_id = tex.id }
@@ -599,6 +877,13 @@ d3d_draw :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer, inde
 	}
 	sampler := st.sampler
 	ctx.PSSetSamplers(ctx, 0, 1, &sampler)
+	if st.shadow_tex_id != 0 && int(st.shadow_tex_id) < len(st.textures) &&
+	   st.textures[st.shadow_tex_id].srv != nil && !pipe.shadow_pass {
+		shadow_srv := st.textures[st.shadow_tex_id].srv
+		ctx.PSSetShaderResources(ctx, 1, 1, &shadow_srv)
+	}
+	shadow_sampler := st.shadow_sampler
+	ctx.PSSetSamplers(ctx, 1, 1, &shadow_sampler)
 
 	if ibuf.id != 0 && int(ibuf.id) < len(st.buffers) && st.buffers[ibuf.id].buf != nil {
 		ctx.IASetIndexBuffer(ctx, st.buffers[ibuf.id].buf, .R32_UINT, 0)
@@ -627,14 +912,26 @@ d3d_uniform_mat4 :: proc(dev: ^Device, prog: Program, name: cstring, m: ^[16]f32
 d3d_uniform_i32 :: proc(dev: ^Device, prog: Program, name: cstring, v: i32) {
 	p := d3d_program(dev, prog)
 	if p == nil { return }
+	flags := int(p.push.mat_emis_flags.w + 0.5)
 	switch string(name) {
-	case "u_use_tex": p.push.use_tex = v
-	case "u_alpha_test": p.push.alpha_test = v
+	case "u_use_tex": flags = v != 0 ? flags | 1 : flags &~ 1
+	case "u_alpha_test": flags = v != 0 ? flags | 2 : flags &~ 2
+	case "u_lit": flags = v != 0 ? flags | 4 : flags &~ 4
 	}
+	p.push.mat_emis_flags.w = f32(flags)
 }
 
 @(private)
-d3d_uniform_vec4 :: proc(dev: ^Device, prog: Program, name: cstring, v: [4]f32) {}
+d3d_uniform_vec4 :: proc(dev: ^Device, prog: Program, name: cstring, v: [4]f32) {
+	p := d3d_program(dev, prog)
+	if p == nil { return }
+	switch string(name) {
+	case "u_model_pos_yaw": p.push.model_pos_yaw = v
+	case "u_mat_amb": p.push.mat_amb = v
+	case "u_mat_emis_flags": p.push.mat_emis_flags = v
+	case "u_mat_spec": p.push.mat_spec = v
+	}
+}
 @(private)
 d3d_uniform_vec3 :: proc(dev: ^Device, prog: Program, name: cstring, v: [3]f32) {}
 @(private)
@@ -707,7 +1004,9 @@ d3d_shutdown_state :: proc(st: ^D3D_State) {
 		delete(p.vs_code)
 	}
 	d3d_release(st.cbuffer)
+	d3d_release(st.frame_cbuffer)
 	d3d_release(st.sampler)
+	d3d_release(st.shadow_sampler)
 	d3d_release(st.rtv)
 	d3d_release(st.rt_tex)
 	d3d_release(st.dsv)
