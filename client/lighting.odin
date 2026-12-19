@@ -43,7 +43,7 @@ Lighting :: struct {
 	glass_factor:    f32, // glass reflection factor (0.55)
 	car_saturation:  f32, // car paint saturation scale (1)
 	blob_scale:      f32, // blob quad scale (1)
-	blob_alpha:      f32, // blob strength scale (0.85; 1.0.6 mid档)
+	blob_alpha:      f32, // blob strength scale (0.55; 1.0.7 再回调)
 	blob_offset:     f32, // blob sun-offset scale (1)
 	blob_softness:   f32, // RR3 soft diffuse blob (1; 0 = old hard)
 	// 0.2.1 RR3 stage B metallic paint:
@@ -95,7 +95,7 @@ lighting_defaults :: proc() -> Lighting {
 		glass_factor = 0.55,
 		car_saturation = 1,
 		blob_scale = 1,
-		blob_alpha = 0.85, // alpha 1.0.6: mid档 (1.0.5 1.25 太黑, 车底灰度 4->26)
+		blob_alpha = 0.55, // alpha 1.0.7: 再回调 (1.0.6 0.85 仍太强, 车底灰度 26->50)
 		blob_offset = 1,
 		blob_softness = 0.65,
 		paint_flake = 0.35,
