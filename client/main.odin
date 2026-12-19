@@ -4,6 +4,7 @@
 //
 // Usage: client [--menu] [--track <id|name|path.xml>] [--car <id|name|path.xml>]
 //               [--autopilot] [--frames N] [--screenshot out.ppm] [--topdown]
+//               [--scene on|off]  official ACC scene vs procedural ribbon (T toggles)
 //               [--list]   (print catalog and exit)
 package main
 
@@ -43,16 +44,24 @@ in vec3 v_color;
 in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform int u_use_tex;
+uniform int u_alpha_test;
 out vec4 frag;
 void main() {
 	vec3 c = v_color;
-	if (u_use_tex != 0) c *= texture(u_tex, v_uv).rgb;
-	frag = vec4(c, 1.0);
+	float a = 1.0;
+	if (u_use_tex != 0) {
+		vec4 t = texture(u_tex, v_uv);
+		if (u_alpha_test != 0 && t.a < 0.5) discard;
+		c *= t.rgb;
+		a = t.a;
+	}
+	frag = vec4(c, a);
 }
 `
 
 BASE_TRACK_DIR :: "reference/speed-dreams-data/data/tracks/circuit/jarama"
 BASE_CAR_DIR :: "reference/speed-dreams-data/data/cars/models/sc-cavallo-360"
+SHARED_TEX_DIR :: "reference/speed-dreams-data/data/data/textures"
 
 // One loaded track+car combination with its GPU resources.
 Session :: struct {
@@ -62,6 +71,12 @@ Session :: struct {
 	gear_max:    int,
 	track_parts: [3]Track_Part,
 	track_tex:   [3]rhi.Texture,
+	scene_chunks: []Scene_Chunk,
+	scene_tex:    []rhi.Texture,
+	scene_ok:     bool,
+	scene_tris:   int,
+	stat_draws:   int, // scene draw calls last frame
+	stat_tris:    int, // scene triangles drawn last frame
 	car_mesh:    Mesh,
 	car_tex:     rhi.Texture,
 	audio:       Audio,
@@ -89,6 +104,15 @@ session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
 	for &tex in s.track_tex {
 		if tex.id != 0 { dev.destroy_texture(dev, &tex) }
 	}
+	for &chunk in s.scene_chunks {
+		dev.destroy_buffer(dev, &chunk.mesh.vbuf)
+		dev.destroy_buffer(dev, &chunk.mesh.ibuf)
+	}
+	delete(s.scene_chunks)
+	for &tex in s.scene_tex {
+		if tex.id != 0 { dev.destroy_texture(dev, &tex) }
+	}
+	delete(s.scene_tex)
 	dev.destroy_buffer(dev, &s.car_mesh.vbuf)
 	dev.destroy_buffer(dev, &s.car_mesh.ibuf)
 	if s.car_tex.id != 0 { dev.destroy_texture(dev, &s.car_tex) }
@@ -116,6 +140,142 @@ load_track_textures :: proc(dev: ^rhi.Device, parts: ^[3]Track_Part, track_dir: 
 		}
 	}
 	return tex
+}
+
+// Load one texture file (stb formats, plus SGI .rgb via assets).
+// Returns texture and whether any texel is (semi-)transparent.
+load_texture_file :: proc(dev: ^rhi.Device, path: string) -> (rhi.Texture, bool) {
+	if strings.has_suffix(strings.to_lower(path, context.temp_allocator), ".rgb") {
+		w, h, pixels, ok := assets.load_sgi_rgba(path)
+		if !ok {
+			fmt.eprintf("[client] SGI texture load failed: %s\n", path)
+			return {}, false
+		}
+		defer delete(pixels)
+		return dev.create_texture_rgba(dev, w, h, pixels), has_transparency(pixels)
+	}
+	cpath := strings.clone_to_cstring(path, context.temp_allocator)
+	w, h, comp: c.int
+	pixels := stbi.load(cpath, &w, &h, &comp, 4)
+	if pixels == nil {
+		fmt.eprintf("[client] texture load failed: %s\n", path)
+		return {}, false
+	}
+	defer stbi.image_free(pixels)
+	slice := pixels[:w*h*4]
+	return dev.create_texture_rgba(dev, int(w), int(h), slice), has_transparency(slice)
+}
+
+has_transparency :: proc(pixels: []u8) -> bool {
+	for i := 3; i < len(pixels); i += 4 {
+		if pixels[i] < 250 { return true }
+	}
+	return false
+}
+
+// Directory listing as lower-case name -> full path (temp allocator).
+dir_listing :: proc(dir: string) -> map[string]string {
+	listing := make(map[string]string, context.temp_allocator)
+	entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
+	if err != nil { return listing }
+	for e in entries {
+		if e.type == .Regular {
+			listing[strings.to_lower(e.name, context.temp_allocator)] =
+				strings.concatenate({dir, "/", e.name}, context.temp_allocator)
+		}
+	}
+	return listing
+}
+
+// Resolve a scene texture reference: track dir first, then the shared
+// texture dir; basename fallback for subdir references; extension
+// swaps (.rgb <-> .png/.jpg) for legacy names. "" when unresolved.
+resolve_texture :: proc(name: string, track_listing, shared_listing: map[string]string) -> string {
+	base := name
+	if idx := strings.last_index(name, "/"); idx >= 0 { base = name[idx+1:] }
+	if idx := strings.last_index(base, "\\"); idx >= 0 { base = base[idx+1:] }
+	candidates: [dynamic]string
+	append(&candidates, base)
+	if dot := strings.last_index(base, "."); dot > 0 {
+		stem := base[:dot]
+		for ext in ([?]string{".png", ".jpg", ".rgb", ".jpeg"}) {
+			append(&candidates, strings.concatenate({stem, ext}, context.temp_allocator))
+		}
+	}
+	for cand in candidates {
+		lower := strings.to_lower(cand, context.temp_allocator)
+		if path, found := track_listing[lower]; found { return path }
+	}
+	for cand in candidates {
+		lower := strings.to_lower(cand, context.temp_allocator)
+		if path, found := shared_listing[lower]; found { return path }
+	}
+	return ""
+}
+
+// Parse the track's official ACC/AC scene and upload chunked batches.
+// Failure leaves scene_ok=false and the client falls back to ribbon.
+session_load_scene :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info) {
+	if ti.scene_path == "" {
+		fmt.eprintf("[client] no scene file for %s, ribbon fallback\n", ti.id)
+		return
+	}
+	t0 := sdl.GetTicks()
+	scene, ok := assets.load_scene(ti.scene_path)
+	if !ok {
+		fmt.eprintf("[client] scene parse failed: %s, ribbon fallback\n", ti.scene_path)
+		assets.destroy_scene(&scene)
+		return
+	}
+	defer assets.destroy_scene(&scene)
+	track_listing := dir_listing(ti.dir)
+	shared_listing := dir_listing(SHARED_TEX_DIR)
+	tex_cache := make(map[string]int, context.temp_allocator) // name -> index or -1
+	tex_cache_alpha: [dynamic]bool // parallel to textures
+	defer delete(tex_cache_alpha)
+	textures: [dynamic]rhi.Texture
+	batch_tex := make([]int, len(scene.batches), context.temp_allocator)
+	batch_alpha := make([]bool, len(scene.batches), context.temp_allocator)
+	missing := 0
+	for batch, bi in scene.batches {
+		batch_tex[bi] = -1
+		if batch.texture == "" { continue }
+		if idx, found := tex_cache[batch.texture]; found {
+			batch_tex[bi] = idx
+			if idx >= 0 { batch_alpha[bi] = tex_cache_alpha[idx] }
+			continue
+		}
+		path := resolve_texture(batch.texture, track_listing, shared_listing)
+		if path == "" {
+			tex_cache[batch.texture] = -1
+			missing += 1
+			continue
+		}
+		tex, alpha := load_texture_file(dev, path)
+		if tex.id == 0 {
+			tex_cache[batch.texture] = -1
+			missing += 1
+			continue
+		}
+		append(&textures, tex)
+		append(&tex_cache_alpha, alpha)
+		batch_tex[bi] = len(textures) - 1
+		batch_alpha[bi] = alpha
+		tex_cache[batch.texture] = batch_tex[bi]
+	}
+	odx, ody, odz := track.scene_offset(s.tr)
+	offset, residual := refine_scene_offset(&scene, s.tr, {f32(odx), f32(ody), f32(odz)})
+	fmt.printf("[client] scene offset (%.2f, %.2f, %.2f) refined (%.2f, %.2f), analytic inlier frac %.2f\n",
+		odx, ody, odz, offset.x, offset.y, residual)
+	s.scene_chunks = build_scene_chunks(dev, &scene, batch_tex, batch_alpha, offset)
+	s.scene_tex = textures[:]
+	s.scene_ok = len(s.scene_chunks) > 0
+	s.scene_tris = scene.triangles
+	fmt.printf("[client] scene %s: %d objects, %d tris, %d batches -> %d chunks, %d textures (%d missing), %d ms, bounds x[%.0f,%.0f] y[%.0f,%.0f] z[%.0f,%.0f]\n",
+		ti.id, scene.objects, scene.triangles, len(scene.batches),
+		len(s.scene_chunks), len(s.scene_tex), missing, sdl.GetTicks() - t0,
+		scene.bounds_min.x, scene.bounds_max.x, scene.bounds_min.y, scene.bounds_max.y,
+		scene.bounds_min.z, scene.bounds_max.z)
 }
 
 // First .wav in the car directory (engine sample), else base sample.
@@ -162,6 +322,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 
 	s.track_parts = build_track_parts(dev, tr)
 	s.track_tex = load_track_textures(dev, &s.track_parts, ti.dir)
+	session_load_scene(dev, s, ti)
 	s.car_mesh, s.car_tex = build_car(dev, ci, veh)
 
 	wav := find_engine_wav(ci.dir)
@@ -180,6 +341,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 			min_y = min(min_y, f32(p.y)); max_y = max(max_y, f32(p.y))
 		}
 	}
+	fmt.printf("[client] track geometry bounds x[%.0f,%.0f] y[%.0f,%.0f]\n", min_x, max_x, min_y, max_y)
 	s.bounds_cx = (min_x + max_x) / 2
 	s.bounds_cy = (min_y + max_y) / 2
 	s.bounds_span = max(max_x - min_x, max_y - min_y)
@@ -205,6 +367,8 @@ main :: proc() {
 	autopilot := false
 	show_menu := false
 	list_only := false
+	use_scene := true
+	scene_both := false // debug: draw ribbon over scene
 	track_key := "jarama"
 	car_key := "sc-cavallo-360"
 	args := os.args
@@ -222,6 +386,12 @@ main :: proc() {
 			if i + 1 < len(args) { track_key = args[i+1]; i += 1 }
 		case "--car":
 			if i + 1 < len(args) { car_key = args[i+1]; i += 1 }
+		case "--scene":
+			if i + 1 < len(args) {
+				use_scene = args[i+1] != "off"
+				scene_both = args[i+1] == "both"
+				i += 1
+			}
 		}
 	}
 
@@ -302,6 +472,12 @@ main :: proc() {
 	if !ok { os.exit(1) }
 	attrs := []rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}}
 	pipe := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex), depth_test = true}
+	pipe_cull := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, cull_back = true}
+	pipe_blend := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, blend = true}
+	pipe_blend_cull := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, blend = true, cull_back = true}
 
 	sess: Session
 	defer session_destroy(&dev, &sess)
@@ -343,6 +519,7 @@ main :: proc() {
 				case sdl.K_ESCAPE: running = false
 				case sdl.K_P: paused = !paused
 				case sdl.K_M: show_menu = true; paused = true
+				case sdl.K_T: use_scene = !use_scene
 				case sdl.K_R: session_reset(&sess)
 				case sdl.K_E: sess.gear = min(sess.gear + 1, sess.gear_max)
 				case sdl.K_Q: sess.gear = max(sess.gear - 1, -1)
@@ -402,15 +579,53 @@ main :: proc() {
 		}
 		vp := mat_mul(proj, view)
 		dev.set_uniform_mat4(&dev, prog, "u_mvp", &vp)
-		for part, i in sess.track_parts {
-			dev.set_uniform_i32(&dev, prog, "u_use_tex", sess.track_tex[i].id != 0 ? 1 : 0)
-			dev.draw(&dev, &pipe, part.mesh.vbuf, part.mesh.ibuf, part.mesh.index_count, &sess.track_tex[i])
+		draw_scene := use_scene && sess.scene_ok
+		sess.stat_draws = 0
+		sess.stat_tris = 0
+		if draw_scene {
+			planes := frustum_planes(vp)
+			for &chunk in sess.scene_chunks {
+				if chunk.blend { continue }
+				if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
+				p := chunk.double_side ? &pipe : &pipe_cull
+				dev.set_uniform_i32(&dev, prog, "u_use_tex", chunk.tex >= 0 ? 1 : 0)
+				dev.set_uniform_i32(&dev, prog, "u_alpha_test", chunk.alpha_test ? 1 : 0)
+				tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
+				dev.draw(&dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
+				sess.stat_draws += 1
+				sess.stat_tris += chunk.tris
+			}
+		}
+		if !draw_scene || scene_both {
+			dev.set_uniform_i32(&dev, prog, "u_alpha_test", 0)
+			for part, i in sess.track_parts {
+				dev.set_uniform_i32(&dev, prog, "u_use_tex", sess.track_tex[i].id != 0 ? 1 : 0)
+				dev.draw(&dev, &pipe, part.mesh.vbuf, part.mesh.ibuf, part.mesh.index_count, &sess.track_tex[i])
+			}
 		}
 		model := mat_translate_rotz(f32(sess.car.st.pos.x), f32(sess.car.st.pos.y), f32(sess.car.st.pos.z), f32(sess.car.st.yaw))
 		mvp := mat_mul(vp, model)
 		dev.set_uniform_mat4(&dev, prog, "u_mvp", &mvp)
 		dev.set_uniform_i32(&dev, prog, "u_use_tex", sess.car_tex.id != 0 ? 1 : 0)
+		dev.set_uniform_i32(&dev, prog, "u_alpha_test", 0)
 		dev.draw(&dev, &pipe, sess.car_mesh.vbuf, sess.car_mesh.ibuf, sess.car_mesh.index_count, &sess.car_tex)
+		if draw_scene {
+			// Translucent scene batches last (glass, water).
+			dev.set_uniform_mat4(&dev, prog, "u_mvp", &vp)
+			planes := frustum_planes(vp)
+			for &chunk in sess.scene_chunks {
+				if !chunk.blend { continue }
+				if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
+				p := chunk.double_side ? &pipe_blend : &pipe_blend_cull
+				dev.set_uniform_i32(&dev, prog, "u_use_tex", chunk.tex >= 0 ? 1 : 0)
+				dev.set_uniform_i32(&dev, prog, "u_alpha_test", 0)
+				tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
+				dev.draw(&dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
+				sess.stat_draws += 1
+				sess.stat_tris += chunk.tris
+			}
+		}
+		dev.set_uniform_i32(&dev, prog, "u_alpha_test", 0)
 
 		speed_kmh := math.sqrt(sess.car.st.vel_local.x*sess.car.st.vel_local.x + sess.car.st.vel_local.y*sess.car.st.vel_local.y) * 3.6
 		cur_lap := sess.lt.started ? sess.car.st.time - sess.lt.lap_start : 0
@@ -423,13 +638,16 @@ main :: proc() {
 
 		if screenshot != "" && frame == frames_limit - 1 {
 			save_ppm(screenshot, W, H)
-			fmt.printf("[client] screenshot saved: %s (speed %.0f km/h)\n", screenshot, speed_kmh)
+			q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y, sess.binding.last_s)
+			fmt.printf("[client] screenshot saved: %s (speed %.0f km/h, pos %.1f,%.1f, s %.1f, lateral %.2f)\n",
+				screenshot, speed_kmh, sess.car.st.pos.x, sess.car.st.pos.y, q.s, q.lateral)
 		}
 		sdl.GL_SwapWindow(window)
 		frame += 1
 		if frames_limit >= 0 && frame >= frames_limit { running = false }
 	}
-	fmt.printf("[client] rendered %d frames\n", frame)
+	fmt.printf("[client] rendered %d frames, scene draws %d, scene tris drawn %d/%d\n",
+		frame, sess.stat_draws, sess.stat_tris, sess.scene_tris)
 }
 
 index_of_track :: proc(cat: ^content.Catalog, key: string) -> int {

@@ -1,7 +1,10 @@
 package main
 
+import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:strings"
+import "../assets"
 import "../rhi"
 import "../track"
 
@@ -146,4 +149,192 @@ mat_translate_rotz :: proc(x, y, z, heading: f32) -> Mat4 {
 	r[4] = -s; r[5] = c
 	r[12] = x; r[13] = y; r[14] = z
 	return r
+}
+
+// --- Official track scene (ACC/AC) rendering -------------------------------
+
+// One spatially-chunked piece of a scene batch: static VBO + AABB for
+// frustum culling. tex indexes the session texture list (-1 = none).
+Scene_Chunk :: struct {
+	mesh:        Mesh,
+	tex:         int,
+	alpha_test:  bool,
+	double_side: bool,
+	blend:       bool,
+	bounds_min:  [3]f32,
+	bounds_max:  [3]f32,
+	tris:        int,
+}
+
+SCENE_CELL :: 500.0 // metres; chunk grid for frustum culling
+
+// Build chunks from parsed scene batches. batch_tex/batch_alpha are
+// parallel to scene.batches (texture index or -1, alpha-test flag).
+// offset maps scene coordinates into the track world frame
+// (track.scene_offset).
+build_scene_chunks :: proc(dev: ^rhi.Device, scene: ^assets.Scene,
+	batch_tex: []int, batch_alpha: []bool, offset: [3]f32) -> []Scene_Chunk {
+	Accum :: struct {
+		verts: [dynamic]Vertex,
+		chunk: Scene_Chunk,
+	}
+	Key :: struct { batch, cx, cy: int }
+	accums: [dynamic]Accum
+	index := make(map[Key]int, context.temp_allocator)
+	for batch, bi in scene.batches {
+		textured := batch_tex[bi] >= 0
+		for t := 0; t + 2 < len(batch.vertices); t += 3 {
+			tri := batch.vertices[t:t+3]
+			cx := int(math.floor(f64((tri[0].pos.x + tri[1].pos.x + tri[2].pos.x) / 3 + offset.x) / SCENE_CELL))
+			cy := int(math.floor(f64((tri[0].pos.y + tri[1].pos.y + tri[2].pos.y) / 3 + offset.y) / SCENE_CELL))
+			key := Key{bi, cx, cy}
+			ai, found := index[key]
+			if !found {
+				append(&accums, Accum{chunk = Scene_Chunk{
+					tex = batch_tex[bi],
+					alpha_test = batch_alpha[bi],
+					double_side = batch.double_side,
+					blend = batch.blend,
+					bounds_min = {1e9, 1e9, 1e9},
+					bounds_max = {-1e9, -1e9, -1e9},
+				}})
+				ai = len(accums) - 1
+				index[key] = ai
+			}
+			acc := &accums[ai]
+			for v in tri {
+				color := textured ? [3]f32{1, 1, 1} : v.color
+				pos := [3]f32{v.pos.x + offset.x, v.pos.y + offset.y, v.pos.z + offset.z}
+				append(&acc.verts, Vertex{pos, color, {v.uv.x, 1 - v.uv.y}})
+				for ax in 0..<3 {
+					acc.chunk.bounds_min[ax] = min(acc.chunk.bounds_min[ax], pos[ax])
+					acc.chunk.bounds_max[ax] = max(acc.chunk.bounds_max[ax], pos[ax])
+				}
+			}
+			acc.chunk.tris += 1
+		}
+	}
+	chunks := make([]Scene_Chunk, len(accums))
+	for &acc, i in accums {
+		indices := make([]u32, len(acc.verts), context.temp_allocator)
+		for j in 0..<len(indices) { indices[j] = u32(j) }
+		acc.chunk.mesh = upload_mesh(dev, acc.verts[:], indices)
+		chunks[i] = acc.chunk
+		delete(acc.verts)
+	}
+	delete(accums)
+	return chunks
+}
+
+// Frustum planes from a column-major view-projection matrix
+// (Gribb-Hartmann), each plane (a,b,c,d) with inside = a.x+b.y+c.z+d >= 0.
+frustum_planes :: proc(vp: Mat4) -> [6][4]f32 {
+	row :: proc(m: Mat4, i: int) -> [4]f32 { return {m[i], m[4+i], m[8+i], m[12+i]} }
+	r0, r1, r2, r3 := row(vp, 0), row(vp, 1), row(vp, 2), row(vp, 3)
+	add :: proc(a, b: [4]f32, s: f32) -> [4]f32 {
+		return {a.x + s*b.x, a.y + s*b.y, a.z + s*b.z, a.w + s*b.w}
+	}
+	return {add(r3, r0, 1), add(r3, r0, -1), add(r3, r1, 1), add(r3, r1, -1),
+		add(r3, r2, 1), add(r3, r2, -1)}
+}
+
+aabb_visible :: proc(planes: [6][4]f32, mn, mx: [3]f32) -> bool {
+	for p in planes {
+		// p-vertex: the corner farthest along the plane normal
+		x := p.x >= 0 ? mx.x : mn.x
+		y := p.y >= 0 ? mx.y : mn.y
+		z := p.z >= 0 ? mx.z : mn.z
+		if p.x*x + p.y*y + p.z*z + p.w < 0 { return false }
+	}
+	return true
+}
+
+// refine_scene_offset nudges the analytic scene offset (track.scene_offset)
+// so the scene road surface actually sits under the physics centreline.
+// Some shipped scenes were generated from slightly different track data
+// than the XML beside them (Jarama is ~20 m off in y), and parallel
+// track sections fool nearest-neighbour medians, so this does a coarse
+// grid search over translations scoring how many centreline edge
+// samples land within 2.5 m of an asphalt-textured scene vertex,
+// then a fine pass. Returns the refined offset and the inlier
+// fraction at the analytic offset.
+refine_scene_offset :: proc(scene: ^assets.Scene, tr: ^track.Track, offset: [3]f32) -> ([3]f32, f32) {
+	road: [dynamic][2]f32
+	defer delete(road)
+	for batch in scene.batches {
+		tex := strings.to_lower(batch.texture, context.temp_allocator)
+		if !strings.contains(tex, "asphalt") && !strings.contains(tex, "road") {
+			continue
+		}
+		for v in batch.vertices {
+			append(&road, [2]f32{v.pos.x, v.pos.y})
+		}
+	}
+	if len(road) < 100 { return offset, 0 }
+	Cell :: [2]int
+	grid := make(map[Cell][dynamic]int, context.temp_allocator)
+	for p, i in road {
+		cell := Cell{int(math.floor(f64(p.x) / 10)), int(math.floor(f64(p.y) / 10))}
+		arr := grid[cell]
+		append(&arr, i)
+		grid[cell] = arr
+	}
+	// Centreline edge samples in world coordinates.
+	samples: [dynamic][2]f32
+	defer delete(samples)
+	hw := tr.width / 2
+	steps := int(tr.total_length / 5)
+	for i in 0..<steps {
+		s := f64(i) * 5
+		for lat in ([?]f64{-hw, hw}) {
+			p := track.point_at(tr, s, lat).pos
+			append(&samples, [2]f32{f32(p.x), f32(p.y)})
+		}
+	}
+	score :: proc(samples: [][2]f32, road: [][2]f32, grid: map[[2]int][dynamic]int, off: [2]f32) -> int {
+		inliers := 0
+		for p in samples {
+			q := [2]f32{p.x - off.x, p.y - off.y} // scene coordinates
+			cx := int(math.floor(f64(q.x) / 10))
+			cy := int(math.floor(f64(q.y) / 10))
+			found := false
+			for gx in cx-1..=cx+1 {
+				for gy in cy-1..=cy+1 {
+					for idx in grid[[2]int{gx, gy}] {
+						dx := road[idx].x - q.x
+						dy := road[idx].y - q.y
+						if dx*dx + dy*dy < 2.5 * 2.5 { found = true; break }
+					}
+					if found { break }
+				}
+				if found { break }
+			}
+			if found { inliers += 1 }
+		}
+		return inliers
+	}
+	base := [2]f32{offset.x, offset.y}
+	base_score := score(samples[:], road[:], grid, base)
+	best := base
+	best_score := base_score
+	// Coarse then fine grid search around the analytic offset.
+	for pass in 0..<2 {
+		range: f32 = pass == 0 ? 40 : 2
+		step: f32 = pass == 0 ? 2 : 0.25
+		centre := best
+		for dx := -range; dx <= range; dx += step {
+			for dy := -range; dy <= range; dy += step {
+				cand := [2]f32{centre.x + dx, centre.y + dy}
+				sc := score(samples[:], road[:], grid, cand)
+				if sc > best_score {
+					best_score = sc
+					best = cand
+				}
+			}
+		}
+	}
+	fmt.printf("[scene] align inliers %d -> %d of %d edge samples\n",
+		base_score, best_score, len(samples))
+	return {best.x, best.y, offset.z},
+		len(samples) > 0 ? f32(base_score) / f32(len(samples)) : 0
 }

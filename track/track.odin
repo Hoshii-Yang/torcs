@@ -700,3 +700,36 @@ wrap_angle :: proc(a: f64) -> f64 {
 	}
 	return r - math.PI
 }
+
+// scene_offset returns the translation that maps official ACC/AC scene
+// coordinates into this track's world frame (centreline start at the
+// origin, heading +x). Upstream trackv1 builds geometry with the right
+// edge starting at the origin, then shifts every vertex by
+// (-xmin, -ymin, -zmin) so coordinates are positive; trackgen writes
+// the scene in that shifted frame. Replicating the upstream min
+// computation (segment end edges; curves sampled 36x along the arc)
+// gives: world = scene + (xmin, ymin, zmin) in centreline terms.
+scene_offset :: proc(tr: ^Track) -> (dx, dy, dz: f64) {
+	hw := tr.width / 2
+	xmin, ymin := 0.0, -hw // initial right/left edge at (0,-hw)/(0,+hw)
+	zmin := 0.0
+	for seg in tr.segments {
+		zmin = min(zmin, seg.z_start, seg.z_end)
+		if seg.type == .Straight {
+			for p in ([?]Vec2{seg.end_left, seg.end_right}) {
+				xmin = min(xmin, p.x)
+				ymin = min(ymin, p.y)
+			}
+		} else {
+			for j in 0..<36 {
+				s := seg.s_start + seg.length * f64(j + 1) / 36
+				for lat in ([?]f64{-hw, hw}) {
+					p := point_at(tr, s, lat).pos
+					xmin = min(xmin, p.x)
+					ymin = min(ymin, p.y)
+				}
+			}
+		}
+	}
+	return xmin, ymin, zmin
+}
