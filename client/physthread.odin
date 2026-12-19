@@ -117,7 +117,8 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 		autopilot := pt.autopilot
 		ctrl_tmpl := pt.ctrl
 		tuning := pt.tuning
-		if pt.gear_delta != 0 {
+		gear_changed := pt.gear_delta != 0
+		if gear_changed {
 			sess.gear = clamp(sess.gear + pt.gear_delta, -1, sess.gear_max)
 			pt.gear_delta = 0
 		}
@@ -142,12 +143,14 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 			sess.launch += 1
 			sim.step(&sess.car, ctrl, sim.DT_500HZ)
 		}
-		if n > 0 || reset {
-			q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y,
-				sess.binding.last_s)
-			if n > 0 {
-				race.lap_update(&sess.lt, q.s, sess.tr.total_length,
-					sess.car.st.time)
+		if n > 0 || reset || gear_changed {
+			if n > 0 || reset {
+				q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y,
+					sess.binding.last_s)
+				if n > 0 {
+					race.lap_update(&sess.lt, q.s, sess.tr.total_length,
+						sess.car.st.time)
+				}
 			}
 			sync.mutex_lock(&pt.mu)
 			pt.snap.st = sess.car.st

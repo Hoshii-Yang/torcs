@@ -56,7 +56,7 @@ parse_acc :: proc(text: string, allocator := context.allocator) -> (mesh: Acc_Me
 				}
 			}
 		case strings.has_prefix(line, "numvert "):
-			n := strconv.atoi(strings.trim_space(line[len("numvert "):]))
+			n, _ := strconv.parse_int(strings.trim_space(line[len("numvert "):]))
 			clear(&verts)
 			for k in 0..<n {
 				if i >= len(lines) { break }
@@ -78,12 +78,12 @@ parse_acc :: proc(text: string, allocator := context.allocator) -> (mesh: Acc_Me
 			for i < len(lines) {
 				l2 := strings.trim_space(lines[i]); i += 1
 				if strings.has_prefix(l2, "refs ") {
-					n := strconv.atoi(strings.trim_space(l2[len("refs "):]))
+					n, _ := strconv.parse_int(strings.trim_space(l2[len("refs "):]))
 					for k in 0..<n {
 						if i >= len(lines) { break }
 						f := fields(lines[i]); i += 1
 						if len(f) >= 1 {
-							idx := strconv.atoi(f[0])
+							idx, _ := strconv.parse_int(f[0])
 							if idx >= 0 && idx < len(verts) {
 								v := verts[idx]
 								uv: [2]f32
