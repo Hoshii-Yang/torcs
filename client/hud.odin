@@ -129,7 +129,7 @@ MENU_ROWS :: 14
 // Two-column content menu: tracks | cars, grouped by category (catalog
 // order), scrolling window follows the selection.
 draw_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
-	cat: ^content.Catalog, sel_track, sel_car, col: int) {
+	cat: ^content.Catalog, sel_track, sel_car, col: int, backend_name: string = "gl") {
 	verts: [dynamic]Vertex
 	indices: [dynamic]u32
 	defer delete(verts)
@@ -193,7 +193,9 @@ draw_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
 		fmt.tprintf("%s + %s", sel_t.name, sel_c.name), -0.97, -0.56, 0.055, yellow)
 	hud_text(&verts, &indices, "TAB COLUMN  UP/DN SELECT  PGUP/PGDN PAGE", -0.97, -0.68, 0.045, white)
 	hud_text(&verts, &indices, "ENTER START  WASD DRIVE  QE GEAR  M MENU", -0.97, -0.79, 0.045, white)
-	hud_text(&verts, &indices, "R RESET  P PAUSE  ESC QUIT", -0.97, -0.90, 0.045, white)
+	hud_text(&verts, &indices,
+		fmt.tprintf("R RESET  P PAUSE  B BACKEND (%s)  ESC QUIT", backend_name),
+		-0.97, -0.90, 0.045, white)
 
 	mesh := upload_mesh(dev, verts[:], indices[:])
 	defer {

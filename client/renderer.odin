@@ -1,0 +1,146 @@
+package main
+
+// Renderer = window + RHI device + program/pipelines for one backend.
+// Switching backends destroys and recreates the whole renderer (window
+// flags differ: OPENGL vs VULKAN); the session's GPU resources are
+// reloaded against the new device by the caller, race state preserved.
+
+import "core:fmt"
+import sdl "vendor:sdl3"
+import vk "vendor:vulkan"
+import "../rhi"
+
+Renderer :: struct {
+	backend:     rhi.Backend,
+	window:      ^sdl.Window,
+	gl_ctx:      sdl.GLContext,
+	dev:         rhi.Device,
+	prog:        rhi.Program,
+	pipe:        rhi.Pipeline,
+	pipe_cull:   rhi.Pipeline,
+	pipe_blend:  rhi.Pipeline,
+	pipe_blend_cull: rhi.Pipeline,
+}
+
+// Pipeline.attrs is a slice; it must point at storage that outlives the
+// Renderer value copies, hence a package-level array (never mutated).
+RENDERER_ATTRS := [3]rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}}
+
+// Create window + device for the backend. On failure returns ok=false and
+// leaves nothing allocated (caller may fall back to GL).
+create_renderer :: proc(backend: rhi.Backend, w, h: int) -> (rend: Renderer, ok: bool) {
+	rend.backend = backend
+	flags := sdl.WINDOW_RESIZABLE
+	switch backend {
+	case .OpenGL46: flags += sdl.WINDOW_OPENGL
+	case .Vulkan: flags += sdl.WINDOW_VULKAN
+	case .D3D11: // plain window; backend renders offscreen for now
+	}
+	if backend == .OpenGL46 {
+		sdl.GL_SetAttribute(sdl.GL_CONTEXT_MAJOR_VERSION, 4)
+		sdl.GL_SetAttribute(sdl.GL_CONTEXT_MINOR_VERSION, 6)
+		sdl.GL_SetAttribute(sdl.GL_CONTEXT_PROFILE_MASK,
+			i32(transmute(u32)sdl.GL_CONTEXT_PROFILE_CORE))
+		sdl.GL_SetAttribute(sdl.GLAttr.DOUBLEBUFFER, 1)
+		sdl.GL_SetAttribute(sdl.GLAttr.DEPTH_SIZE, 24)
+	}
+	rend.window = sdl.CreateWindow("TORCS-Odin", i32(w), i32(h), flags)
+	if rend.window == nil {
+		fmt.eprintf("[client] CreateWindow (%s) failed: %s\n",
+			rhi.backend_name(backend), sdl.GetError())
+		return {}, false
+	}
+	switch backend {
+	case .OpenGL46:
+		rend.gl_ctx = sdl.GL_CreateContext(rend.window)
+		if rend.gl_ctx == nil {
+			for minor in ([?]i32{5, 3}) {
+				fmt.eprintf("[client] GL context failed (%s), retrying 4.%d\n",
+					sdl.GetError(), minor)
+				sdl.GL_SetAttribute(sdl.GL_CONTEXT_MINOR_VERSION, minor)
+				rend.gl_ctx = sdl.GL_CreateContext(rend.window)
+				if rend.gl_ctx != nil { break }
+			}
+		}
+		if rend.gl_ctx == nil {
+			fmt.eprintf("[client] GL_CreateContext failed: %s\n", sdl.GetError())
+			destroy_renderer(&rend)
+			return {}, false
+		}
+		rhi.init_gl46(&rend.dev, proc(p: rawptr, name: cstring) {
+			(^rawptr)(p)^ = rawptr(sdl.GL_GetProcAddress(name))
+		}, proc(user: rawptr) {
+			sdl.GL_SwapWindow((^sdl.Window)(user))
+		}, rawptr(rend.window))
+		fmt.printf("[client] backend gl, GL version: %s\n", rhi.gl_version_string())
+	case .Vulkan:
+		ext_count: u32
+		exts := sdl.Vulkan_GetInstanceExtensions(&ext_count)
+		info := rhi.Vulkan_Window_Info{
+			instance_extensions = exts[:ext_count],
+			create_surface = proc(user: rawptr, instance: rawptr) -> rawptr {
+				surface: vk.SurfaceKHR
+				if !sdl.Vulkan_CreateSurface((^sdl.Window)(user),
+					vk.Instance(instance), nil, &surface) {
+					fmt.eprintf("[client] Vulkan_CreateSurface: %s\n", sdl.GetError())
+					return nil
+				}
+				return rawptr(uintptr(surface))
+			},
+			destroy_surface = proc(user: rawptr, instance: rawptr, surface: rawptr) {
+				sdl.Vulkan_DestroySurface(vk.Instance(instance),
+					vk.SurfaceKHR(uintptr(surface)), nil)
+			},
+			user = rawptr(rend.window),
+		}
+		if !rhi.init_vulkan(&rend.dev, &info) {
+			fmt.eprintf("[client] Vulkan init failed\n")
+			destroy_renderer(&rend)
+			return {}, false
+		}
+		fmt.printf("[client] backend vulkan\n")
+	case .D3D11:
+		if !rhi.init_d3d11(&rend.dev) {
+			fmt.eprintf("[client] D3D11 init failed (Windows-only backend)\n")
+			destroy_renderer(&rend)
+			return {}, false
+		}
+		fmt.printf("[client] backend d3d11 (offscreen, no present yet)\n")
+	}
+	prog, pok := rend.dev.create_program(&rend.dev, VS, FS)
+	if !pok {
+		fmt.eprintf("[client] create_program failed on %s\n", rhi.backend_name(backend))
+		destroy_renderer(&rend)
+		return {}, false
+	}
+	rend.prog = prog
+	attrs := RENDERER_ATTRS[:]
+	rend.pipe = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true}
+	rend.pipe_cull = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, cull_back = true}
+	rend.pipe_blend = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, blend = true}
+	rend.pipe_blend_cull = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, blend = true, cull_back = true}
+	return rend, true
+}
+
+// Session GPU resources must already be destroyed against rend.dev.
+destroy_renderer :: proc(rend: ^Renderer) {
+	if rend.dev.shutdown != nil {
+		if rend.prog.id != 0 {
+			rend.dev.destroy_program(&rend.dev, &rend.prog)
+		}
+		rend.dev.shutdown(&rend.dev)
+	}
+	if rend.gl_ctx != nil {
+		sdl.GL_DestroyContext(rend.gl_ctx)
+		rend.gl_ctx = nil
+	}
+	if rend.window != nil {
+		sdl.DestroyWindow(rend.window)
+		rend.window = nil
+	}
+	rend^ = {}
+}

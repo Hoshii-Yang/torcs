@@ -21,7 +21,6 @@
 //    copies): simple and correct, slower than device-local on discrete
 //    GPUs. Textures use a staging buffer + layout transitions, uploaded
 //    with a one-time submit + queue wait (session-load time only).
-//  - Textures have a single mip level (GL backend generates mips).
 //  - Resource ids are indices into backend tables (slot 0 = invalid).
 //    Destroyed slots are not reused. Destroy calls are deferred until the
 //    frame slot that used them has completed (fence waited), so recorded
@@ -621,13 +620,13 @@ vk_make_host_buffer :: proc(st: ^Vk_State, usage: vk.BufferUsageFlags, data: []b
 }
 
 @(private)
-vk_make_image :: proc(st: ^Vk_State, w, h: int, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags) -> (vk.Image, vk.DeviceMemory, vk.ImageView, bool) {
+vk_make_image :: proc(st: ^Vk_State, w, h: int, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags, mip_levels: int = 1) -> (vk.Image, vk.DeviceMemory, vk.ImageView, bool) {
 	info := vk.ImageCreateInfo{
 		sType = .IMAGE_CREATE_INFO,
 		imageType = .D2,
 		format = format,
 		extent = {u32(w), u32(h), 1},
-		mipLevels = 1,
+		mipLevels = u32(mip_levels),
 		arrayLayers = 1,
 		samples = {._1},
 		tiling = .OPTIMAL,
@@ -652,7 +651,7 @@ vk_make_image :: proc(st: ^Vk_State, w, h: int, format: vk.Format, usage: vk.Ima
 		image = img,
 		viewType = .D2,
 		format = format,
-		subresourceRange = {aspectMask = aspect, levelCount = 1, layerCount = 1},
+		subresourceRange = {aspectMask = aspect, levelCount = u32(mip_levels), layerCount = 1},
 	}
 	view: vk.ImageView
 	if !vk_check(vk.CreateImageView(st.device, &view_info, nil, &view), "vkCreateImageView") {
@@ -729,14 +728,17 @@ Vk_Upload :: struct {
 	staging: vk.Buffer,
 	img:     vk.Image,
 	w, h:    int,
+	levels:  int,
 }
 
 @(private)
 vk_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 	st := vk_state(dev)
 	if w <= 0 || h <= 0 { return {} }
+	levels := 1
+	for dim := max(w, h); dim > 1; dim /= 2 { levels += 1 }
 	img, mem, view, ok := vk_make_image(st, w, h, .R8G8B8A8_UNORM,
-		{.TRANSFER_DST, .SAMPLED}, {.COLOR})
+		{.TRANSFER_SRC, .TRANSFER_DST, .SAMPLED}, {.COLOR}, levels)
 	if !ok { return {} }
 
 	// staging upload: UNDEFINED -> TRANSFER_DST -> SHADER_READ_ONLY
@@ -747,7 +749,7 @@ vk_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 		vk.FreeMemory(st.device, mem, nil)
 		return {}
 	}
-	up := Vk_Upload{staging = staging, img = img, w = w, h = h}
+	up := Vk_Upload{staging = staging, img = img, w = w, h = h, levels = levels}
 	uploaded := vk_one_time_submit(st, proc(st: ^Vk_State, cmd: vk.CommandBuffer, user: rawptr) {
 		up := (^Vk_Upload)(user)
 		barrier := vk.ImageMemoryBarrier{
@@ -759,7 +761,8 @@ vk_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 			srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
 			dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
 			image = up.img,
-			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+			subresourceRange = {aspectMask = {.COLOR},
+				levelCount = u32(up.levels), layerCount = 1},
 		}
 		vk.CmdPipelineBarrier(cmd, {.TOP_OF_PIPE}, {.TRANSFER}, {}, 0, nil, 0, nil, 1, &barrier)
 		region := vk.BufferImageCopy{
@@ -767,6 +770,38 @@ vk_create_texture :: proc(dev: ^Device, w, h: int, pixels: []u8) -> Texture {
 			imageExtent = {u32(up.w), u32(up.h), 1},
 		}
 		vk.CmdCopyBufferToImage(cmd, up.staging, up.img, .TRANSFER_DST_OPTIMAL, 1, &region)
+		// Generate the mip chain by blitting level i-1 -> i, moving each
+		// finished level to SHADER_READ_ONLY (matches GL GenerateMipmap).
+		mip_w, mip_h := up.w, up.h
+		for level in 1 ..< up.levels {
+			barrier.subresourceRange.baseMipLevel = u32(level - 1)
+			barrier.subresourceRange.levelCount = 1
+			barrier.srcAccessMask = {.TRANSFER_WRITE}
+			barrier.dstAccessMask = {.TRANSFER_READ}
+			barrier.oldLayout = .TRANSFER_DST_OPTIMAL
+			barrier.newLayout = .TRANSFER_SRC_OPTIMAL
+			vk.CmdPipelineBarrier(cmd, {.TRANSFER}, {.TRANSFER}, {}, 0, nil, 0, nil, 1, &barrier)
+			next_w := max(mip_w / 2, 1)
+			next_h := max(mip_h / 2, 1)
+			blit := vk.ImageBlit{
+				srcSubresource = {aspectMask = {.COLOR},
+					mipLevel = u32(level - 1), layerCount = 1},
+				srcOffsets = {{0, 0, 0}, {i32(mip_w), i32(mip_h), 1}},
+				dstSubresource = {aspectMask = {.COLOR},
+					mipLevel = u32(level), layerCount = 1},
+				dstOffsets = {{0, 0, 0}, {i32(next_w), i32(next_h), 1}},
+			}
+			vk.CmdBlitImage(cmd, up.img, .TRANSFER_SRC_OPTIMAL,
+				up.img, .TRANSFER_DST_OPTIMAL, 1, &blit, .LINEAR)
+			barrier.srcAccessMask = {.TRANSFER_READ}
+			barrier.dstAccessMask = {.SHADER_READ}
+			barrier.oldLayout = .TRANSFER_SRC_OPTIMAL
+			barrier.newLayout = .SHADER_READ_ONLY_OPTIMAL
+			vk.CmdPipelineBarrier(cmd, {.TRANSFER}, {.FRAGMENT_SHADER}, {}, 0, nil, 0, nil, 1, &barrier)
+			mip_w, mip_h = next_w, next_h
+		}
+		barrier.subresourceRange.baseMipLevel = u32(up.levels - 1)
+		barrier.subresourceRange.levelCount = 1
 		barrier.srcAccessMask = {.TRANSFER_WRITE}
 		barrier.dstAccessMask = {.SHADER_READ}
 		barrier.oldLayout = .TRANSFER_DST_OPTIMAL
@@ -1340,9 +1375,10 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 		sType = .PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
 		polygonMode = .FILL,
 		cullMode = pipe.cull_back ? {.BACK} : {},
-		// The shader Y-flip also flips winding; CLOCKWISE front keeps
-		// cull_back meaning the same as in GL.
-		frontFace = .CLOCKWISE,
+		// Empirically COUNTER_CLOCKWISE matches GL cull_back for this
+		// content (CLOCKWISE culled the ground; verified by screenshot
+		// comparison in Phase 8.4).
+		frontFace = .COUNTER_CLOCKWISE,
 		lineWidth = 1,
 	}
 	multisample := vk.PipelineMultisampleStateCreateInfo{

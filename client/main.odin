@@ -1,10 +1,13 @@
-// Client entry: SDL3 window + OpenGL 4.6 via RHI. Content (tracks/cars)
-// comes from the catalog scan (data/ full set + base assets); the menu
-// lists everything installed and Enter loads the selection for real.
+// Client entry: SDL3 window + RHI backend (OpenGL 4.6 default, Vulkan,
+// D3D11 on Windows). Content (tracks/cars) comes from the catalog scan
+// (data/ full set + base assets); the menu lists everything installed and
+// Enter loads the selection for real. B toggles GL <-> Vulkan at runtime.
 //
 // Usage: client [--menu] [--track <id|name|path.xml>] [--car <id|name|path.xml>]
-//               [--autopilot] [--frames N] [--screenshot out.ppm] [--topdown]
+//               [--backend gl|vulkan|d3d11] [--autopilot] [--frames N]
+//               [--screenshot out.ppm] [--topdown]
 //               [--scene on|off]  official ACC scene vs procedural ribbon (T toggles)
+//               [--backend-test]  scripted switch+resize verification
 //               [--list]   (print catalog and exit)
 package main
 
@@ -359,6 +362,45 @@ session_reset :: proc(s: ^Session) {
 	s.launch = 0
 }
 
+// Runtime backend switch: tear down session GPU resources + renderer,
+// recreate on the target backend, reload the same track/car and restore
+// race state (car, lap timer, gear, launch, driver). Falls back to the
+// old backend if the target cannot initialise.
+switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
+	sel_track, sel_car: int, target: rhi.Backend, win_w, win_h: int) -> bool {
+	if target == rend.backend { return true }
+	saved_car := sess.car
+	saved_lt := sess.lt
+	saved_gear := sess.gear
+	saved_launch := sess.launch
+	saved_driver := sess.driver
+	saved_last_s := sess.binding.last_s
+	old := rend.backend
+	session_destroy(&rend.dev, sess)
+	destroy_renderer(rend)
+	new_rend, ok := create_renderer(target, win_w, win_h)
+	if !ok {
+		fmt.eprintf("[client] switch to %s failed, restoring %s\n",
+			rhi.backend_name(target), rhi.backend_name(old))
+		new_rend, ok = create_renderer(old, win_w, win_h)
+		if !ok { return false }
+	}
+	rend^ = new_rend
+	if !session_load(&rend.dev, sess, &cat.tracks[sel_track], &cat.cars[sel_car]) {
+		return false
+	}
+	sess.car = saved_car
+	sess.lt = saved_lt
+	sess.gear = saved_gear
+	sess.launch = saved_launch
+	sess.driver = saved_driver
+	sess.binding.last_s = saved_last_s
+	fmt.printf("[client] backend %s -> %s (pos %.1f,%.1f time %.2f preserved)\n",
+		rhi.backend_name(old), rhi.backend_name(rend.backend),
+		sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
+	return true
+}
+
 main :: proc() {
 	frames_limit := -1
 	screenshot := ""
@@ -370,6 +412,8 @@ main :: proc() {
 	scene_both := false // debug: draw ribbon over scene
 	track_key := "jarama"
 	car_key := "sc-cavallo-360"
+	backend := rhi.Backend.OpenGL46
+	backend_test := false
 	args := os.args
 	for i := 1; i < len(args); i += 1 {
 		switch args[i] {
@@ -385,6 +429,18 @@ main :: proc() {
 			if i + 1 < len(args) { track_key = args[i+1]; i += 1 }
 		case "--car":
 			if i + 1 < len(args) { car_key = args[i+1]; i += 1 }
+		case "--backend":
+			if i + 1 < len(args) {
+				switch args[i+1] {
+				case "gl": backend = .OpenGL46
+				case "vulkan": backend = .Vulkan
+				case "d3d11": backend = .D3D11
+				case:
+					fmt.eprintf("[client] unknown backend %q (gl|vulkan|d3d11), using gl\n", args[i+1])
+				}
+				i += 1
+			}
+		case "--backend-test": backend_test = true
 		case "--scene":
 			if i + 1 < len(args) {
 				use_scene = args[i+1] != "off"
@@ -422,41 +478,16 @@ main :: proc() {
 		os.exit(1)
 	}
 	defer sdl.Quit()
-	sdl.GL_SetAttribute(sdl.GL_CONTEXT_MAJOR_VERSION, 4)
-	sdl.GL_SetAttribute(sdl.GL_CONTEXT_MINOR_VERSION, 6)
-	sdl.GL_SetAttribute(sdl.GL_CONTEXT_PROFILE_MASK, i32(transmute(u32)sdl.GL_CONTEXT_PROFILE_CORE))
-	sdl.GL_SetAttribute(sdl.GLAttr.DOUBLEBUFFER, 1)
-	sdl.GL_SetAttribute(sdl.GLAttr.DEPTH_SIZE, 24)
 
-	W, H :: 960, 540
-	window := sdl.CreateWindow("TORCS-Odin", W, H, sdl.WINDOW_OPENGL)
-	if window == nil {
-		fmt.eprintf("CreateWindow failed: %s\n", sdl.GetError())
-		os.exit(1)
+	win_w, win_h := 960, 540
+	rend, rend_ok := create_renderer(backend, win_w, win_h)
+	if !rend_ok && backend != .OpenGL46 {
+		fmt.eprintf("[client] backend %s unavailable, falling back to gl\n",
+			rhi.backend_name(backend))
+		backend = .OpenGL46
+		rend, rend_ok = create_renderer(backend, win_w, win_h)
 	}
-	defer sdl.DestroyWindow(window)
-	ctx := sdl.GL_CreateContext(window)
-	if ctx == nil {
-		for minor in ([?]i32{5, 3}) {
-			fmt.eprintf("[client] GL context failed (%s), retrying 4.%d\n", sdl.GetError(), minor)
-			sdl.GL_SetAttribute(sdl.GL_CONTEXT_MINOR_VERSION, minor)
-			ctx = sdl.GL_CreateContext(window)
-			if ctx != nil { break }
-		}
-	}
-	if ctx == nil {
-		fmt.eprintf("GL_CreateContext failed: %s\n", sdl.GetError())
-		os.exit(1)
-	}
-	defer sdl.GL_DestroyContext(ctx)
-
-	dev: rhi.Device
-	rhi.init_gl46(&dev, proc(p: rawptr, name: cstring) {
-		(^rawptr)(p)^ = rawptr(sdl.GL_GetProcAddress(name))
-	}, proc(user: rawptr) {
-		sdl.GL_SwapWindow((^sdl.Window)(user))
-	}, rawptr(window))
-	fmt.printf("[client] GL version: %s\n", rhi.gl_version_string())
+	if !rend_ok { os.exit(1) }
 
 	_ = sdl.InitSubSystem(sdl.INIT_GAMEPAD)
 	gamepad: ^sdl.Gamepad
@@ -469,25 +500,14 @@ main :: proc() {
 		}
 	}
 
-	prog, ok := dev.create_program(&dev, VS, FS)
-	if !ok { os.exit(1) }
-	attrs := []rhi.Vertex_Attr{{0, 3, 0}, {1, 3, 12}, {2, 2, 24}}
-	pipe := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex), depth_test = true}
-	pipe_cull := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
-		depth_test = true, cull_back = true}
-	pipe_blend := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
-		depth_test = true, blend = true}
-	pipe_blend_cull := rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
-		depth_test = true, blend = true, cull_back = true}
-
 	sess: Session
-	defer session_destroy(&dev, &sess)
-	if !session_load(&dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car]) {
+	if !session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car]) {
 		os.exit(1)
 	}
 
 	paused := show_menu
 	menu_col := 0 // 0 = tracks, 1 = cars
+	frame_ms_total := 0.0
 	accum := 0.0
 	last_ticks := sdl.GetTicks()
 	frame := 0
@@ -508,8 +528,13 @@ main :: proc() {
 				case sdl.K_PAGEUP: menu_move(&sel_track, &sel_car, menu_col, -MENU_ROWS, cat)
 				case sdl.K_HOME: menu_move(&sel_track, &sel_car, menu_col, -100000, cat)
 				case sdl.K_END: menu_move(&sel_track, &sel_car, menu_col, 100000, cat)
+				case sdl.K_B:
+					target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
+					if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h) {
+						running = false
+					}
 				case sdl.K_RETURN, sdl.K_KP_ENTER:
-					if session_load(&dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car]) {
+					if session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car]) {
 						show_menu = false
 						paused = false
 						accum = 0
@@ -521,13 +546,50 @@ main :: proc() {
 				case sdl.K_P: paused = !paused
 				case sdl.K_M: show_menu = true; paused = true
 				case sdl.K_T: use_scene = !use_scene
+				case sdl.K_B:
+					target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
+					if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h) {
+						running = false
+					}
 				case sdl.K_R: session_reset(&sess)
 				case sdl.K_E: sess.gear = min(sess.gear + 1, sess.gear_max)
 				case sdl.K_Q: sess.gear = max(sess.gear - 1, -1)
 				}
 			}
 		}
-		now := sdl.GetTicks()
+		if backend_test {
+			// Scripted verification: resize, switch GL->Vulkan->GL.
+			switch frame {
+			case 30:
+				sdl.SetWindowSize(rend.window, 800, 450)
+				fmt.println("[client] backend-test: resize 800x450")
+			case 60:
+				target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
+				fmt.printf("[client] backend-test: switch at frame 60 (pos %.1f,%.1f time %.2f)\n",
+					sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
+				if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h) {
+					running = false
+				}
+			case 90:
+				sdl.SetWindowSize(rend.window, 960, 540)
+				fmt.println("[client] backend-test: resize 960x540")
+			case 120:
+				target := rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
+				fmt.printf("[client] backend-test: switch back at frame 120 (pos %.1f,%.1f time %.2f)\n",
+					sess.car.st.pos.x, sess.car.st.pos.y, sess.car.st.time)
+				if !switch_backend(&rend, &sess, cat, sel_track, sel_car, target, win_w, win_h) {
+					running = false
+				}
+			}
+		}
+		{
+			pw, ph: c.int
+			if sdl.GetWindowSizeInPixels(rend.window, &pw, &ph) && pw > 0 && ph > 0 {
+				win_w, win_h = int(pw), int(ph)
+			}
+		}
+		frame_start := sdl.GetTicks()
+		now := frame_start
 		dt_frame := f64(now - last_ticks) / 1000
 		last_ticks = now
 		if autopilot { dt_frame = 1.0 / 30 }
@@ -564,10 +626,11 @@ main :: proc() {
 			q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y, sess.binding.last_s)
 			race.lap_update(&sess.lt, q.s, sess.tr.total_length, sess.car.st.time)
 		}
-		dev.set_viewport(&dev, W, H)
-		dev.begin_frame(&dev, 0.45, 0.65, 0.85, 1)
+		dev := &rend.dev
+		dev.set_viewport(dev, win_w, win_h)
+		dev.begin_frame(dev, 0.45, 0.65, 0.85, 1)
 
-		proj := mat_perspective(math.to_radians(f32(60)), f32(W)/f32(H), 0.1, 6000)
+		proj := mat_perspective(math.to_radians(f32(60)), f32(win_w)/f32(max(win_h, 1)), 0.1, 6000)
 		view: Mat4
 		if topdown {
 			view = mat_look_at({sess.bounds_cx, sess.bounds_cy, sess.bounds_span * 0.75},
@@ -579,7 +642,7 @@ main :: proc() {
 			view = mat_look_at(eye, tgt, {0, 0, 1})
 		}
 		vp := mat_mul(proj, view)
-		dev.set_uniform_mat4(&dev, prog, "u_mvp", &vp)
+		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &vp)
 		draw_scene := use_scene && sess.scene_ok
 		sess.stat_draws = 0
 		sess.stat_tris = 0
@@ -588,67 +651,72 @@ main :: proc() {
 			for &chunk in sess.scene_chunks {
 				if chunk.blend { continue }
 				if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
-				p := chunk.double_side ? &pipe : &pipe_cull
-				dev.set_uniform_i32(&dev, prog, "u_use_tex", chunk.tex >= 0 ? 1 : 0)
-				dev.set_uniform_i32(&dev, prog, "u_alpha_test", chunk.alpha_test ? 1 : 0)
+				p := chunk.double_side ? &rend.pipe : &rend.pipe_cull
+				dev.set_uniform_i32(dev, rend.prog, "u_use_tex", chunk.tex >= 0 ? 1 : 0)
+				dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", chunk.alpha_test ? 1 : 0)
 				tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
-				dev.draw(&dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
+				dev.draw(dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
 				sess.stat_draws += 1
 				sess.stat_tris += chunk.tris
 			}
 		}
 		if !draw_scene || scene_both {
-			dev.set_uniform_i32(&dev, prog, "u_alpha_test", 0)
+			dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", 0)
 			for part, i in sess.track_parts {
-				dev.set_uniform_i32(&dev, prog, "u_use_tex", sess.track_tex[i].id != 0 ? 1 : 0)
-				dev.draw(&dev, &pipe, part.mesh.vbuf, part.mesh.ibuf, part.mesh.index_count, &sess.track_tex[i])
+				dev.set_uniform_i32(dev, rend.prog, "u_use_tex", sess.track_tex[i].id != 0 ? 1 : 0)
+				dev.draw(dev, &rend.pipe, part.mesh.vbuf, part.mesh.ibuf, part.mesh.index_count, &sess.track_tex[i])
 			}
 		}
 		model := mat_translate_rotz(f32(sess.car.st.pos.x), f32(sess.car.st.pos.y), f32(sess.car.st.pos.z), f32(sess.car.st.yaw))
 		mvp := mat_mul(vp, model)
-		dev.set_uniform_mat4(&dev, prog, "u_mvp", &mvp)
-		dev.set_uniform_i32(&dev, prog, "u_use_tex", sess.car_tex.id != 0 ? 1 : 0)
-		dev.set_uniform_i32(&dev, prog, "u_alpha_test", 0)
-		dev.draw(&dev, &pipe, sess.car_mesh.vbuf, sess.car_mesh.ibuf, sess.car_mesh.index_count, &sess.car_tex)
+		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &mvp)
+		dev.set_uniform_i32(dev, rend.prog, "u_use_tex", sess.car_tex.id != 0 ? 1 : 0)
+		dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", 0)
+		dev.draw(dev, &rend.pipe, sess.car_mesh.vbuf, sess.car_mesh.ibuf, sess.car_mesh.index_count, &sess.car_tex)
 		if draw_scene {
 			// Translucent scene batches last (glass, water).
-			dev.set_uniform_mat4(&dev, prog, "u_mvp", &vp)
+			dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &vp)
 			planes := frustum_planes(vp)
 			for &chunk in sess.scene_chunks {
 				if !chunk.blend { continue }
 				if !aabb_visible(planes, chunk.bounds_min, chunk.bounds_max) { continue }
-				p := chunk.double_side ? &pipe_blend : &pipe_blend_cull
-				dev.set_uniform_i32(&dev, prog, "u_use_tex", chunk.tex >= 0 ? 1 : 0)
-				dev.set_uniform_i32(&dev, prog, "u_alpha_test", 0)
+				p := chunk.double_side ? &rend.pipe_blend : &rend.pipe_blend_cull
+				dev.set_uniform_i32(dev, rend.prog, "u_use_tex", chunk.tex >= 0 ? 1 : 0)
+				dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", 0)
 				tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
-				dev.draw(&dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
+				dev.draw(dev, p, chunk.mesh.vbuf, chunk.mesh.ibuf, chunk.mesh.index_count, tex)
 				sess.stat_draws += 1
 				sess.stat_tris += chunk.tris
 			}
 		}
-		dev.set_uniform_i32(&dev, prog, "u_alpha_test", 0)
+		dev.set_uniform_i32(dev, rend.prog, "u_alpha_test", 0)
 
 		speed_kmh := math.sqrt(sess.car.st.vel_local.x*sess.car.st.vel_local.x + sess.car.st.vel_local.y*sess.car.st.vel_local.y) * 3.6
 		cur_lap := sess.lt.started ? sess.car.st.time - sess.lt.lap_start : 0
-		draw_hud(&dev, &pipe, prog, speed_kmh, sess.car.st.engine.rads / race.RPM,
+		draw_hud(dev, &rend.pipe, rend.prog, speed_kmh, sess.car.st.engine.rads / race.RPM,
 			sess.car.st.trans.gear, cur_lap, sess.lt.best_lap, paused && !show_menu)
 		audio_update(&sess.audio, sess.car.st.engine.rads / race.RPM, autopilot ? 0.8 : 0.3)
 		if show_menu {
-			draw_menu(&dev, &pipe, prog, cat, sel_track, sel_car, menu_col)
+			draw_menu(dev, &rend.pipe, rend.prog, cat, sel_track, sel_car, menu_col, rhi.backend_name(rend.backend))
 		}
 
 		if screenshot != "" && frame == frames_limit - 1 {
-			save_ppm(&dev, screenshot)
+			save_ppm(dev, screenshot)
 			q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y, sess.binding.last_s)
 			fmt.printf("[client] screenshot saved: %s (speed %.0f km/h, pos %.1f,%.1f, s %.1f, lateral %.2f)\n",
 				screenshot, speed_kmh, sess.car.st.pos.x, sess.car.st.pos.y, q.s, q.lateral)
 		}
-		dev.end_frame(&dev)
+		dev.end_frame(dev)
+		frame_ms_total += f64(sdl.GetTicks() - frame_start)
 		frame += 1
 		if frames_limit >= 0 && frame >= frames_limit { running = false }
 	}
-	fmt.printf("[client] rendered %d frames, scene draws %d, scene tris drawn %d/%d\n",
-		frame, sess.stat_draws, sess.stat_tris, sess.scene_tris)
+	fmt.printf("[client] rendered %d frames on %s, avg frame %.2f ms, scene draws %d, scene tris drawn %d/%d\n",
+		frame, rhi.backend_name(rend.backend),
+		frame > 0 ? frame_ms_total / f64(frame) : 0,
+		sess.stat_draws, sess.stat_tris, sess.scene_tris)
+	session_destroy(&rend.dev, &sess)
+	destroy_renderer(&rend)
 }
 
 index_of_track :: proc(cat: ^content.Catalog, key: string) -> int {
