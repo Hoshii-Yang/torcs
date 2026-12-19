@@ -96,3 +96,17 @@ TRB1、TA50、Stock、RS、MP5、MPA11/12 等 22 类。
   `tools/vkprobe` Vulkan 像素/窗口探针；`tools/spirv` SPIR-V 生成脚本
 - `host/` + `game/` 热重载模板
 - `docs/` 设计、implement plan、进度、晨报、内容/场景/后端报告
+
+## 遥测对账（与原版 SimuV2.1）
+
+原版 C++ SimuV2.1 抽独立无头 harness 与 Odin 物理同输入对账，
+见 docs/TELEMETRY_REPORT.md。复跑：
+
+```sh
+./tools/telemetry/build.sh
+for s in accel brake turn; do
+  ./build/telemetry/telemetry-orig $s > build/telemetry/orig-$s.csv
+  ./build/telemetry/telemetry-odin $s > build/telemetry/odin-$s.csv
+done
+python3 tools/telemetry/analyze.py
+```
