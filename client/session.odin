@@ -43,6 +43,7 @@ Session :: struct {
 	sky_tex:     rhi.Texture, // background-sky.png panorama, id 0 = gradient
 	shadow_tex:  rhi.Texture, // near cascade shadow map, id 0 = off
 	shadow_far_tex: rhi.Texture, // far cascade (Phase 14 CSM)
+	env_tex:     rhi.Texture, // Phase 15 baked equirect env map
 	stat_shadow_draws: int,
 	audio:       Audio,
 	car:         sim.Car,
@@ -88,6 +89,7 @@ session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
 	if s.sky_tex.id != 0 { dev.destroy_texture(dev, &s.sky_tex) }
 	if s.shadow_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_tex) }
 	if s.shadow_far_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_far_tex) }
+	if s.env_tex.id != 0 { dev.destroy_texture(dev, &s.env_tex) }
 	track.destroy(s.tr)
 	vehicle.destroy(s.veh)
 	delete(s.track_label)
@@ -305,12 +307,14 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	session_load_scene(dev, s, ti)
 	s.car_mesh, s.car_tex = build_car(dev, ci, veh)
 	sky_v_top: f32 = 0
+	sky_pixels: Sky_Pixels
 	sky_path := strings.concatenate({ti.dir, "/background-sky.png"})
 	if os.exists(sky_path) {
-		s.sky_tex, sky_v_top = load_sky_texture(dev, sky_path)
+		s.sky_tex, sky_v_top, sky_pixels = load_sky_texture(dev, sky_path)
 	} else {
 		delete(sky_path)
 	}
+	defer delete(sky_pixels.pixels)
 	s.sky_mesh = build_sky_dome(dev, sky_v_top)
 	if lighting.shadow_size > 0 && dev.create_shadow_map != nil {
 		s.shadow_tex = dev.create_shadow_map(dev, lighting.shadow_size)
@@ -322,6 +326,11 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 		}
 	}
 	lighting_apply_track(lighting, tr)
+	// Phase 15: bake the static env map once per session (GT-style,
+	// no realtime reflection rendering). Regenerated on every
+	// session load, so track/preset/backend switches stay correct.
+	s.env_tex = build_env_map(dev, lighting,
+		sky_pixels.w > 0 ? &sky_pixels : nil)
 	fmt.printf("[client] sun dir (%.2f, %.2f, %.2f) ambient (%.2f, %.2f, %.2f) sky_tex %v shadow %d\n",
 		lighting.sun_dir.x, lighting.sun_dir.y, lighting.sun_dir.z,
 		lighting.ambient.x, lighting.ambient.y, lighting.ambient.z,
@@ -437,7 +446,7 @@ build_car :: proc(dev: ^rhi.Device, ci: ^content.Car_Info, veh: ^vehicle.Vehicle
 // Sky panorama loader: also finds the first non-black row (some
 // tracks' background-sky.png has a black band at the top, e.g.
 // nordschleife) so the dome UVs start below it.
-load_sky_texture :: proc(dev: ^rhi.Device, path: string) -> (rhi.Texture, f32) {
+load_sky_texture :: proc(dev: ^rhi.Device, path: string) -> (rhi.Texture, f32, Sky_Pixels) {
 	defer delete(path)
 	cpath := strings.clone_to_cstring(path)
 	defer delete(cpath)
@@ -445,7 +454,7 @@ load_sky_texture :: proc(dev: ^rhi.Device, path: string) -> (rhi.Texture, f32) {
 	pixels := stbi.load(cpath, &w, &h, &comp, 4)
 	if pixels == nil {
 		fmt.eprintf("[client] texture load failed: %s\n", path)
-		return {}, 0
+		return {}, 0, {}
 	}
 	defer stbi.image_free(pixels)
 	v_top: f32 = 0
@@ -460,7 +469,12 @@ load_sky_texture :: proc(dev: ^rhi.Device, path: string) -> (rhi.Texture, f32) {
 			break
 		}
 	}
-	return dev.create_texture_rgba(dev, int(w), int(h), pixels[:w*h*4]), v_top
+	// Owned copy for env-map baking (caller frees after build_env_map).
+	owned := make([]u8, int(w) * int(h) * 4)
+	copy(owned, pixels[:w*h*4])
+	return dev.create_texture_rgba(dev, int(w), int(h), pixels[:w*h*4]),
+		v_top, Sky_Pixels{pixels = owned, w = int(w), h = int(h),
+		v_top = v_top}
 }
 
 load_texture :: proc(dev: ^rhi.Device, path: string) -> rhi.Texture {

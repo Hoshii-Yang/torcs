@@ -66,6 +66,10 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	if dev.set_shadow_far_texture != nil {
 		dev.set_shadow_far_texture(dev, far_on ? &sess.shadow_far_tex : nil)
 	}
+	if dev.set_env_texture != nil {
+		dev.set_env_texture(dev,
+			sess.env_tex.id != 0 ? &sess.env_tex : nil)
+	}
 	sess.stat_draws = 0
 	sess.stat_tris = 0
 	sess.stat_shadow_draws = 0
@@ -108,7 +112,8 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			p := chunk.double_side ? &rend.pipe : &rend.pipe_cull
 			set_material(dev, rend.prog, chunk.mat_amb, chunk.mat_emis,
 				chunk.mat_spec, chunk.mat_shi,
-				rhi.draw_flags(chunk.tex >= 0, chunk.alpha_test, lit))
+				rhi.draw_flags(chunk.tex >= 0, chunk.alpha_test, lit),
+				scene_reflectivity(chunk.mat_spec, false))
 			tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
 			grp := &sess.scene_groups[chunk.group]
 			dev.draw_range(dev, p, grp.mesh.vbuf, grp.mesh.ibuf,
@@ -121,7 +126,8 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		for part, i in sess.track_parts {
 			set_material(dev, rend.prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
 				DEFAULT_MAT_SPEC, 30,
-				rhi.draw_flags(sess.track_tex[i].id != 0, false, lit))
+				rhi.draw_flags(sess.track_tex[i].id != 0, false, lit),
+				0.06)
 			dev.draw(dev, &rend.pipe, part.mesh.vbuf, part.mesh.ibuf, part.mesh.index_count, &sess.track_tex[i])
 		}
 	}
@@ -131,7 +137,8 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		{car_pos.x, car_pos.y, car_pos.z, f32(rst.yaw)})
 	set_material(dev, rend.prog, DEFAULT_MAT_AMB, DEFAULT_MAT_EMIS,
 		DEFAULT_MAT_SPEC, 60,
-		rhi.draw_flags(sess.car_tex.id != 0, false, lit))
+		rhi.draw_flags(sess.car_tex.id != 0, false, lit),
+		0.9) // car paint clearcoat (GT-style env reflection)
 	dev.draw(dev, &rend.pipe, sess.car_mesh.vbuf, sess.car_mesh.ibuf, sess.car_mesh.index_count, &sess.car_tex)
 	if draw_scene {
 		// Translucent scene batches last (glass, water).
@@ -144,7 +151,8 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			p := chunk.double_side ? &rend.pipe_blend : &rend.pipe_blend_cull
 			set_material(dev, rend.prog, chunk.mat_amb, chunk.mat_emis,
 				chunk.mat_spec, chunk.mat_shi,
-				rhi.draw_flags(chunk.tex >= 0, false, lit))
+				rhi.draw_flags(chunk.tex >= 0, false, lit),
+				scene_reflectivity(chunk.mat_spec, true))
 			tex := chunk.tex >= 0 ? &sess.scene_tex[chunk.tex] : nil
 			grp := &sess.scene_groups[chunk.group]
 			dev.draw_range(dev, p, grp.mesh.vbuf, grp.mesh.ibuf,

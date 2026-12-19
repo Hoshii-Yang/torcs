@@ -174,7 +174,7 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float3 env = u_env.SampleLevel(u_env_samp, euv,
 				rough * u_env_params.y).rgb;
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-			float f = lerp(fres, 1.0, u_mat_spec.w * 0.55);
+			float f = lerp(fres, 1.0, u_mat_spec.w * 0.38);
 			float3 tint = lerp(float3(1, 1, 1), albedo * 1.6,
 				u_mat_spec.w * 0.35);
 			c += env * tint * (u_env_params.x * u_mat_spec.w * f *

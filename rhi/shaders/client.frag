@@ -140,7 +140,7 @@ void main() {
 			vec3 env = textureLod(u_env, euv,
 				rough * frame.u_env_params.y).rgb;
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
-			float f = mix(fres, 1.0, push.u_mat_spec.w * 0.55);
+			float f = mix(fres, 1.0, push.u_mat_spec.w * 0.38);
 			vec3 tint = mix(vec3(1.0), albedo * 1.6, push.u_mat_spec.w * 0.35);
 			c += env * tint * (frame.u_env_params.x * push.u_mat_spec.w * f *
 				(0.55 + 0.45 * shadow));

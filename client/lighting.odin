@@ -31,6 +31,7 @@ Lighting :: struct {
 	msaa:         int, // Phase 13 MSAA samples (0/1 = off)
 	bloom:        f32, // Phase 14 sun glow intensity (0 = off)
 	cascades:     bool, // Phase 14 dual-cascade CSM
+	reflections:  f32, // Phase 15 baked env reflection strength (0 = off)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -53,6 +54,7 @@ lighting_defaults :: proc() -> Lighting {
 		msaa = 4,
 		bloom = 0.55,
 		cascades = true,
+		reflections = 0.7,
 	}
 }
 
@@ -187,6 +189,7 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	far_texel := far_size > 0 ? 1.0 / f32(far_size) : 0
 	fu.cascade = {SHADOW_SPLIT, SHADOW_BLEND, far_texel,
 		l.enabled ? l.bloom : 0}
+	fu.env = {l.enabled ? l.reflections : 0, ENV_MAX_LOD, 0, 0}
 	return fu
 }
 
@@ -247,10 +250,21 @@ build_sky_dome :: proc(dev: ^rhi.Device, v_top: f32 = 0) -> Mesh {
 
 // Per-draw material uniforms for the Client/Shadow programs.
 set_material :: proc(dev: ^rhi.Device, prog: rhi.Program,
-	amb, emis, spec: [3]f32, shi: f32, flags: f32) {
+	amb, emis, spec: [3]f32, shi: f32, flags: f32, refl: f32 = 0) {
 	dev.set_uniform_vec4(dev, prog, "u_mat_amb", {amb.x, amb.y, amb.z, shi})
 	dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags", {emis.x, emis.y, emis.z, flags})
-	dev.set_uniform_vec4(dev, prog, "u_mat_spec", {spec.x, spec.y, spec.z, 0})
+	// u_mat_spec.w = Phase 15 baked-reflection reflectivity 0..1.
+	dev.set_uniform_vec4(dev, prog, "u_mat_spec", {spec.x, spec.y, spec.z, refl})
+}
+
+// Scene material reflectivity from ACC specular coefficient: road
+// (spec ~0.05) stays near-matte, painted/metal/glass batches pick up
+// the env map. Translucent batches (glass/water) get a floor.
+scene_reflectivity :: proc(spec: [3]f32, blend: bool) -> f32 {
+	m := max(spec.x, max(spec.y, spec.z))
+	r := clamp(0.04 + m * 0.8, 0.04, 0.5)
+	if blend { r = max(r, 0.55) }
+	return r
 }
 
 DEFAULT_MAT_AMB :: [3]f32{0.6, 0.6, 0.6}
