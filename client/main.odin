@@ -10,6 +10,7 @@
 //               [--lighting on|off] [--shadows on|off|low|high]
 //               [--sun az,el] [--time noon|morning|dusk]  (L toggles lighting)
 //               [--backend-test]  scripted switch+resize verification
+//               [--bench]  autopilot benchmark: per-phase frame stats
 //               [--list]   (print catalog and exit)
 package main
 
@@ -32,6 +33,22 @@ import "../vehicle"
 BASE_TRACK_DIR :: "reference/speed-dreams-data/data/tracks/circuit/jarama"
 BASE_CAR_DIR :: "reference/speed-dreams-data/data/cars/models/sc-cavallo-360"
 SHARED_TEX_DIR :: "reference/speed-dreams-data/data/data/textures"
+
+// Phase 11 benchmark instrumentation (backend only).
+Perf :: struct {
+	enabled: bool,
+	warmup: int,
+	frame_ms: [dynamic]f64,
+	phys_ms, shadow_ms, main_ms, hud_ms, present_ms: f64,
+	draws, shadow_draws, tris: int,
+	samples: int,
+	load_ms: u64,
+}
+perf: Perf
+perf_now :: proc() -> u64 { return sdl.GetPerformanceCounter() }
+perf_ms :: proc(a, b: u64) -> f64 {
+	return f64(b - a) * 1000 / f64(sdl.GetPerformanceFrequency())
+}
 
 // One loaded track+car combination with its GPU resources.
 Session :: struct {
@@ -410,6 +427,7 @@ main :: proc() {
 	car_key := "sc-cavallo-360"
 	backend := rhi.Backend.OpenGL46
 	backend_test := false
+	bench := false
 	lighting := lighting_defaults()
 	args := os.args
 	for i := 1; i < len(args); i += 1 {
@@ -438,6 +456,7 @@ main :: proc() {
 				i += 1
 			}
 		case "--backend-test": backend_test = true
+		case "--bench": bench = true
 		case "--lighting":
 			if i + 1 < len(args) { lighting.enabled = args[i+1] != "off"; i += 1 }
 		case "--shadows":
@@ -470,6 +489,12 @@ main :: proc() {
 		}
 	}
 
+	if bench {
+		autopilot = true
+		perf.enabled = true
+		perf.warmup = 60
+		if frames_limit < 0 { frames_limit = 300 }
+	}
 	cat := content.scan()
 	defer content.destroy(cat)
 	fmt.printf("[client] catalog: %d tracks, %d cars\n", len(cat.tracks), len(cat.cars))
@@ -521,10 +546,12 @@ main :: proc() {
 	}
 
 	sess: Session
+	load_t0 := sdl.GetTicks()
 	if !session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car], &lighting) {
 		os.exit(1)
 	}
 
+	perf.load_ms = sdl.GetTicks() - load_t0
 	paused := show_menu
 	menu_col := 0 // 0 = tracks, 1 = cars
 	frame_ms_total := 0.0
@@ -610,6 +637,8 @@ main :: proc() {
 			}
 		}
 		frame_start := sdl.GetTicks()
+		t_frame0 := perf_now()
+		t_phys0 := t_frame0
 		now := frame_start
 		dt_frame := f64(now - last_ticks) / 1000
 		last_ticks = now
@@ -647,6 +676,7 @@ main :: proc() {
 			q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y, sess.binding.last_s)
 			race.lap_update(&sess.lt, q.s, sess.tr.total_length, sess.car.st.time)
 		}
+		t_phys1 := perf_now()
 		dev := &rend.dev
 		dev.set_viewport(dev, win_w, win_h)
 		clear := lighting.enabled ? lighting.fog_color : [3]f32{0.45, 0.65, 0.85}
@@ -711,6 +741,7 @@ main :: proc() {
 				sess.car_mesh.index_count, &sess.car_tex)
 			sess.stat_shadow_draws += 1
 		}
+		t_shadow1 := perf_now()
 		dev.begin_main_pass(dev)
 
 		if lit {
@@ -781,6 +812,7 @@ main :: proc() {
 			}
 		}
 
+		t_main1 := perf_now()
 		speed_kmh := math.sqrt(sess.car.st.vel_local.x*sess.car.st.vel_local.x + sess.car.st.vel_local.y*sess.car.st.vel_local.y) * 3.6
 		cur_lap := sess.lt.started ? sess.car.st.time - sess.lt.lap_start : 0
 		draw_hud(dev, &rend.pipe, rend.prog, speed_kmh, sess.car.st.engine.rads / race.RPM,
@@ -796,10 +828,44 @@ main :: proc() {
 			fmt.printf("[client] screenshot saved: %s (speed %.0f km/h, pos %.1f,%.1f, s %.1f, lateral %.2f)\n",
 				screenshot, speed_kmh, sess.car.st.pos.x, sess.car.st.pos.y, q.s, q.lateral)
 		}
+		t_hud1 := perf_now()
 		dev.end_frame(dev)
+		t_present1 := perf_now()
+		if perf.enabled && frame >= perf.warmup {
+			append(&perf.frame_ms, perf_ms(t_frame0, t_present1))
+			perf.phys_ms += perf_ms(t_phys0, t_phys1)
+			perf.shadow_ms += perf_ms(t_phys1, t_shadow1)
+			perf.main_ms += perf_ms(t_shadow1, t_main1)
+			perf.hud_ms += perf_ms(t_main1, t_hud1)
+			perf.present_ms += perf_ms(t_hud1, t_present1)
+			perf.draws += sess.stat_draws
+			perf.shadow_draws += sess.stat_shadow_draws
+			perf.tris += sess.stat_tris
+			perf.samples += 1
+		}
 		frame_ms_total += f64(sdl.GetTicks() - frame_start)
 		frame += 1
 		if frames_limit >= 0 && frame >= frames_limit { running = false }
+	}
+	if perf.enabled && perf.samples > 0 {
+		// insertion sort copy for p95 (samples <= few thousand)
+		sorted := make([]f64, len(perf.frame_ms))
+		copy(sorted, perf.frame_ms[:])
+		for i in 1 ..< len(sorted) {
+			v := sorted[i]; j := i - 1
+			for j >= 0 && sorted[j] > v { sorted[j + 1] = sorted[j]; j -= 1 }
+			sorted[j + 1] = v
+		}
+		sum := 0.0
+		for v in sorted { sum += v }
+		n := f64(perf.samples)
+		fmt.printf("BENCH track=%s backend=%s frames=%d warmup=%d frame_mean=%.2f frame_p95=%.2f phys=%.2f shadow=%.2f main=%.2f hud=%.2f present=%.2f draws=%.1f shadow_draws=%.1f tris=%.0f load_ms=%d\n",
+			cat.tracks[sel_track].id, rhi.backend_name(rend.backend), perf.samples, perf.warmup,
+			sum / n, sorted[min(len(sorted) - 1, int(0.95 * f64(len(sorted))))],
+			perf.phys_ms / n, perf.shadow_ms / n, perf.main_ms / n, perf.hud_ms / n,
+			perf.present_ms / n, f64(perf.draws) / n, f64(perf.shadow_draws) / n,
+			f64(perf.tris) / n, perf.load_ms)
+		delete(sorted)
 	}
 	fmt.printf("[client] rendered %d frames on %s, avg frame %.2f ms, scene draws %d, shadow draws %d, scene tris drawn %d/%d\n",
 		frame, rhi.backend_name(rend.backend),

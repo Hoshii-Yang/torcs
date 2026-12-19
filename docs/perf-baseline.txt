@@ -1,0 +1,6 @@
+Phase 11 baseline, 960x540, lighting+shadow1024, bench 300 frames warmup 60
+GL=llvmpipe, Vulkan=SwiftShader (VK_ICD_FILENAMES=/opt/meta-chromium/vk_swiftshader_icd.json), Xvfb
+BENCH track=jarama backend=gl frames=240 frame_mean=74.94 frame_p95=97.30 phys=1.52 shadow=3.90 main=33.25 hud=0.09 present=36.18 draws=52.1 shadow_draws=64.5 tris=9916 load_ms=1886
+BENCH track=jarama backend=vulkan frames=240 frame_mean=200.39 frame_p95=274.46 phys=1.64 shadow=0.16 main=0.04 hud=0.05 present=198.50 draws=52.1 shadow_draws=64.5 tris=9916 load_ms=1307
+BENCH track=nordschleife backend=gl frames=240 frame_mean=36.99 frame_p95=53.24 phys=8.99 shadow=1.14 main=17.58 hud=0.09 present=9.19 draws=195.2 shadow_draws=1.0 tris=66970 load_ms=2231
+BENCH track=nordschleife backend=vulkan frames=240 frame_mean=101.56 frame_p95=157.32 phys=12.20 shadow=0.15 main=0.20 hud=0.04 present=88.96 draws=195.2 shadow_draws=1.0 tris=66970 load_ms=1996
