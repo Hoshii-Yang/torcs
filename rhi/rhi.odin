@@ -83,7 +83,7 @@ Pipeline :: struct {
 	vao: u32,
 }
 
-// Per-frame lighting block, std140 layout (mat4 + vec4s, 368 bytes).
+// Per-frame lighting block, std140 layout (mat4 + vec4s, 384 bytes).
 // sun_dir.xyz points TOWARD the sun; w = shadow sampling enabled.
 // sun_color.rgb is the diffuse light colour, w = shadow strength 0..1.
 // ambient.rgb ambient light, w = fog enabled. fog_params =
@@ -125,6 +125,10 @@ Frame_Uniforms :: struct {
 	// tune3 = (paint flake strength, clearcoat strength,
 	// env mip sharpness for car paint, unused).
 	tune3:        [4]f32,
+	// alpha 1.0.8 environment light (graphics.cfg): tune4 =
+	// (IBL diffuse strength, road reflection scale,
+	// scene specular scale, unused).
+	tune4:        [4]f32,
 }
 
 Device :: struct {

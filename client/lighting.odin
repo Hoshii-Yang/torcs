@@ -64,6 +64,10 @@ Lighting :: struct {
 	touch_scale:     f32, // button size scale (1)
 	touch_alpha:     f32, // button panel opacity (0.35)
 	render_scale:    f32, // 3D resolution scale 0.5..1 (1 = native)
+	// alpha 1.0.8 environment light (graphics.cfg):
+	env_ibl:         f32, // scene IBL diffuse strength (0.55)
+	road_reflection: f32, // asphalt sky-reflection scale (1)
+	scene_specular:  f32, // scene specular scale (1)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -112,6 +116,9 @@ lighting_defaults :: proc() -> Lighting {
 		touch_scale = 1,
 		touch_alpha = 0.35,
 		render_scale = 1,
+		env_ibl = 0.55,
+		road_reflection = 1,
+		scene_specular = 1,
 	}
 }
 
@@ -341,6 +348,8 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	if l.weather == "overcast" { soft_eff = 1 }
 	fu.tune2 = {l.blob_scale, l.blob_alpha, l.blob_offset, soft_eff}
 	fu.tune3 = {l.paint_flake, l.clearcoat, l.env_sharpness, l.env_tint}
+	fu.tune4 = {l.enabled ? l.env_ibl : 0, l.road_reflection,
+		l.scene_specular, 0}
 	fu.frontend = {l.enabled ? l.material_grade : 0, 1,
 		l.weather == "overcast" ? 1 : 0, blob_strength}
 	return fu

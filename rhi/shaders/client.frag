@@ -25,6 +25,7 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 u_tune;
 	vec4 u_tune2;
 	vec4 u_tune3;
+	vec4 u_tune4;
 } frame;
 layout(set = 1, binding = 1) uniform sampler2D u_shadow;
 layout(set = 1, binding = 2) uniform sampler2D u_shadow_far;
@@ -215,6 +216,16 @@ void main() {
 		float amb_occ = mix(1.0 - 0.62 * frame.u_sun_color.w, 1.0, vis);
 		vec3 amb_light = frame.u_ambient.rgb;
 		if (is_car) amb_light *= mix(0.55, 1.15, n.z * 0.5 + 0.5);
+		// alpha 1.0.8 scene IBL diffuse ambient (GL twin).
+		if (frame.u_tune4.x > 0.0) {
+			vec3 ground = frame.u_sky_horizon.rgb *
+				vec3(0.55, 0.50, 0.42);
+			vec3 ibl = n.z >= 0.0 ?
+				mix(frame.u_sky_horizon.rgb,
+					frame.u_sky_zenith.rgb, n.z) :
+				mix(frame.u_sky_horizon.rgb, ground, -n.z);
+			amb_light += ibl * (frame.u_tune4.x * 0.45);
+		}
 		c = albedo * (push.u_mat_emis_flags.rgb +
 				push.u_mat_amb.rgb * amb_light * amb_occ)
 			+ albedo * diffuse_rgb * frame.u_sun_color.rgb * (ndl * shadow);
@@ -246,8 +257,9 @@ void main() {
 		}
 		if ((flags & 128) != 0) {
 			float fres_g = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0);
-			spec += fres_g * 0.55;
+			spec += fres_g * 0.55 * frame.u_tune4.z;
 		}
+		if (!is_car) spec *= frame.u_tune4.z;
 		c += push.u_mat_spec.rgb * frame.u_sun_color.rgb * (spec * shadow * step(0.0, ndl));
 		if (taillight > 0.5) {
 			vec2 fwd = vec2(cos(push.u_model_pos_yaw.w),
@@ -264,6 +276,9 @@ void main() {
 		// high, asphalt low). Added before fog/tonemap.
 		float refl = glass_pass ? frame.u_tune.z * 0.55 :
 			max(push.u_mat_spec.w, glass * 0.95);
+		bool is_road = (flags & 64) != 0;
+		if (is_road) refl = max(refl, 0.22 * frame.u_tune4.y);
+		if ((flags & 128) != 0) refl = max(refl, 0.45);
 		if (frame.u_env_params.x > 0.0 && refl > 0.0) {
 			vec3 rdir = reflect(-view_dir, n);
 			vec2 euv = vec2(atan(rdir.y, rdir.x) * 0.15915494 + 0.5,
@@ -277,7 +292,8 @@ void main() {
 				(is_car ? frame.u_tune3.z : 0.0);
 			vec3 env = textureLod(u_env, euv, max(lod, 0.0)).rgb;
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
-			float f = mix(fres, 1.0, refl * (is_car ? frame.u_tune.y : 0.38));
+			float f = mix(fres, 1.0, refl * (is_car ? frame.u_tune.y :
+				is_road ? 0.65 : 0.38));
 			vec3 tint = mix(vec3(1.0), albedo * 1.6,
 				clamp(refl * (is_car ? 0.20 * frame.u_tune3.w : 0.35),
 					0.0, 1.0));

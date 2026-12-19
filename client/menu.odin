@@ -57,7 +57,9 @@ Menu_State :: struct {
 }
 
 HOME_ITEMS := [?]string{"START DRIVING", "TRACK SELECT", "CAR SELECT", "SETTINGS", "QUIT"}
-SETTINGS_ROWS :: 11
+SETTINGS_ROWS :: 14
+SETTINGS_TOP :: 0.52
+SETTINGS_STEP :: 0.082
 
 menu_init :: proc(m: ^Menu_State, cat: ^content.Catalog, sel_track, sel_car: int) {
 	m.page = .Home
@@ -164,14 +166,17 @@ settings_row_label :: proc(row: int) -> string {
 	case 0: return "BACKEND"
 	case 1: return "RESOLUTION"
 	case 2: return "FULLSCREEN"
-	case 3: return "SHADOWS"
-	case 4: return "MSAA"
-	case 5: return "ANISOTROPY"
-	case 6: return "TIME OF DAY"
-	case 7: return "WEATHER"
-	case 8: return "REFLECTIONS"
-	case 9: return "SUN GLOW"
-	case 10: return "TOUCH UI"
+	case 3: return "QUALITY"
+	case 4: return "SHADOWS"
+	case 5: return "MSAA"
+	case 6: return "ANISOTROPY"
+	case 7: return "RENDER SCALE"
+	case 8: return "TIME OF DAY"
+	case 9: return "WEATHER"
+	case 10: return "REFLECTIONS"
+	case 11: return "CONTACT AO"
+	case 12: return "SUN GLOW"
+	case 13: return "TOUCH UI"
 	}
 	return ""
 }
@@ -182,20 +187,23 @@ settings_row_value :: proc(cfg: ^Client_Config, row: int) -> string {
 	case 0: return rhi.backend_name(cfg.backend)
 	case 1: return fmt.tprintf("%dx%d", cfg.win_w, cfg.win_h)
 	case 2: return cfg.fullscreen ? "ON" : "OFF"
-	case 3:
+	case 3: return quality_preset_name(cfg)
+	case 4:
 		switch l.shadow_size {
 		case 0: return "OFF"
 		case 1024: return "LOW"
 		case 1536: return "MEDIUM"
 		case: return "HIGH"
 		}
-	case 4: return l.msaa <= 1 ? "OFF" : fmt.tprintf("%dX", l.msaa)
-	case 5: return l.aniso <= 1 ? "OFF" : fmt.tprintf("%.0fX", l.aniso)
-	case 6: return l.preset == "" ? "TRACK" : strings.to_upper(l.preset, context.temp_allocator)
-	case 7: return l.weather == "overcast" ? "OVERCAST" : "CLEAR"
-	case 8: return l.reflections > 0 ? "ON" : "OFF"
-	case 9: return l.bloom > 0 ? "ON" : "OFF"
-	case 10: return touch_ui_mode_name(l.touch_ui)
+	case 5: return l.msaa <= 1 ? "OFF" : fmt.tprintf("%dX", l.msaa)
+	case 6: return l.aniso <= 1 ? "OFF" : fmt.tprintf("%.0fX", l.aniso)
+	case 7: return fmt.tprintf("%.0f%%", l.render_scale * 100)
+	case 8: return l.preset == "" ? "TRACK" : strings.to_upper(l.preset, context.temp_allocator)
+	case 9: return l.weather == "overcast" ? "OVERCAST" : "CLEAR"
+	case 10: return l.reflections > 0 ? "ON" : "OFF"
+	case 11: return l.blob_shadow ? "ON" : "OFF"
+	case 12: return l.bloom > 0 ? "ON" : "OFF"
+	case 13: return touch_ui_mode_name(l.touch_ui)
 	}
 	return ""
 }
@@ -205,6 +213,62 @@ cycle_int :: proc(cur: int, options: []int, delta: int) -> int {
 	for v, i in options { if v == cur { pos = i; break } }
 	pos = (pos + delta) %% len(options)
 	return options[pos]
+}
+
+// ---- quality presets ----
+// One-row bundle over the individual switches below it (shadows /
+// MSAA / anisotropy / render scale / reflections / contact AO / sun
+// glow). HIGH matches the shipping defaults (950M-friendly); editing
+// any component row makes the preset read CUSTOM. F-line env-light
+// tuning (env_ibl etc.) is deliberately not part of the bundle.
+Quality_Preset :: struct {
+	name:         string,
+	shadow_size:  int,
+	msaa:         int,
+	aniso:        f32,
+	render_scale: f32,
+	reflections:  f32,
+	bloom:        f32,
+	contact_ao:   bool,
+}
+
+QUALITY_PRESETS := [?]Quality_Preset{
+	{"LOW", 0, 0, 1, 0.75, 0, 0, false},
+	{"MEDIUM", 1024, 2, 4, 0.85, 0.7, 0.55, true},
+	{"HIGH", 1024, 4, 8, 1, 0.7, 0.55, true},
+	{"ULTRA", 2048, 8, 16, 1, 0.7, 0.55, true},
+}
+
+quality_preset_index :: proc(cfg: ^Client_Config) -> int {
+	l := &cfg.lighting
+	for p, i in QUALITY_PRESETS {
+		if l.shadow_size == p.shadow_size && l.msaa == p.msaa &&
+		   abs(l.aniso - p.aniso) < 0.01 &&
+		   abs(l.render_scale - p.render_scale) < 0.01 &&
+		   (l.reflections > 0) == (p.reflections > 0) &&
+		   (l.bloom > 0) == (p.bloom > 0) &&
+		   l.blob_shadow == p.contact_ao {
+			return i
+		}
+	}
+	return -1 // CUSTOM
+}
+
+quality_preset_name :: proc(cfg: ^Client_Config) -> string {
+	i := quality_preset_index(cfg)
+	return i < 0 ? "CUSTOM" : QUALITY_PRESETS[i].name
+}
+
+quality_preset_apply :: proc(cfg: ^Client_Config, i: int) {
+	p := QUALITY_PRESETS[i]
+	l := &cfg.lighting
+	l.shadow_size = p.shadow_size
+	l.msaa = p.msaa
+	l.aniso = p.aniso
+	l.render_scale = p.render_scale
+	l.reflections = p.reflections
+	l.bloom = p.bloom
+	l.blob_shadow = p.contact_ao
 }
 
 settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
@@ -226,30 +290,50 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		cfg.fullscreen = !cfg.fullscreen
 		return .Settings_Window
 	case 3:
+		// From CUSTOM, +1 lands on HIGH and -1 on LOW.
+		cur := quality_preset_index(cfg)
+		if cur < 0 { cur = delta > 0 ? 1 : 0 }
+		quality_preset_apply(cfg, (cur + delta) %% len(QUALITY_PRESETS))
+		// Renderer recreate also reloads the session (shadow map,
+		// env rebake), covering every bundled switch.
+		return .Settings_Renderer
+	case 4:
 		l.shadow_size = cycle_int(l.shadow_size, []int{0, 1024, 1536, 2048}, delta)
 		return .Settings_Reload
-	case 4:
+	case 5:
 		l.msaa = cycle_int(l.msaa, []int{0, 2, 4, 8}, delta)
 		return .Settings_Renderer
-	case 5:
+	case 6:
 		cur := int(l.aniso)
 		l.aniso = f32(cycle_int(cur, []int{1, 4, 8, 16}, delta))
 		return .Settings_Renderer
-	case 6:
+	case 7:
+		// Per-frame read in render_frame; no reload needed.
+		opts := [?]f32{0.5, 0.65, 0.75, 0.85, 1}
+		pos := len(opts) - 1
+		for v, i in opts { if abs(v - l.render_scale) < 0.01 { pos = i; break } }
+		l.render_scale = opts[(pos + delta) %% len(opts)]
+		return .None
+	case 8:
 		pos := 0
 		for v, i in TIME_OPTIONS { if v == l.preset { pos = i; break } }
 		l.preset = TIME_OPTIONS[(pos + delta) %% len(TIME_OPTIONS)]
 		return .Settings_Light
-	case 7:
+	case 9:
 		l.weather = l.weather == "overcast" ? "clear" : "overcast"
 		return .Settings_Light
-	case 8:
+	case 10:
 		l.reflections = l.reflections > 0 ? 0 : 0.7
 		return .Settings_Light
-	case 9:
+	case 11:
+		// Contact AO = blob shadow under the car (per-frame read).
+		// Baked scene AO stays always-on (vertex colours at load).
+		l.blob_shadow = !l.blob_shadow
+		return .None
+	case 12:
 		l.bloom = l.bloom > 0 ? 0 : 0.55
 		return .Settings_Light
-	case 10:
+	case 13:
 		// OFF -> AUTO -> ON cycle; takes effect next frame
 		// (input + draw read the mode every frame), no reload.
 		cur := int(l.touch_ui + 0.5)
@@ -268,11 +352,12 @@ settings_save :: proc(cfg: ^Client_Config) {
 	text := fmt.tprintf(
 		"# torcs-odin settings (alpha main menu); CLI flags override\n" +
 		"backend=%s\nres=%dx%d\nfullscreen=%s\nshadows=%d\nmsaa=%d\naniso=%.0f\n" +
-		"time=%s\nweather=%s\nreflections=%.2f\nbloom=%.2f\ntouch_ui=%s\ntrack=%s\ncar=%s\n",
+		"time=%s\nweather=%s\nreflections=%.2f\nbloom=%.2f\nrender_scale=%.2f\ncontact_ao=%s\ntouch_ui=%s\ntrack=%s\ncar=%s\n",
 		rhi.backend_name(cfg.backend), cfg.win_w, cfg.win_h,
 		cfg.fullscreen ? "on" : "off", l.shadow_size, l.msaa, l.aniso,
 		l.preset, l.weather == "" ? "clear" : l.weather,
-		l.reflections, l.bloom,
+		l.reflections, l.bloom, l.render_scale,
+		l.blob_shadow ? "on" : "off",
 		l.touch_ui > 1.5 ? "auto" : l.touch_ui > 0.5 ? "on" : "off",
 		cfg.track_key, cfg.car_key)
 	if err := os.write_entire_file(SETTINGS_PATH, transmute([]byte)text); err != nil {
@@ -311,6 +396,11 @@ settings_load :: proc(cfg: ^Client_Config) {
 		case "weather": l.weather = strings.clone(val)
 		case "reflections": l.reflections, _ = strconv.parse_f32(val)
 		case "bloom": l.bloom, _ = strconv.parse_f32(val)
+		case "render_scale":
+			cfg.render_scale_from_settings = true
+			v, _ := strconv.parse_f32(val)
+			l.render_scale = clamp(v, 0.5, 1)
+		case "contact_ao": l.blob_shadow = val == "on"
 		case "touch_ui":
 			cfg.touch_from_settings = true
 			switch val {
@@ -381,6 +471,25 @@ menu_handle_key :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		}
 	}
 	return .None
+}
+
+// Mouse wheel (desktop): notches scroll the list 3 rows, or move
+// the home/settings cursor. Hover/click already ride the touch
+// path (menu_touch_hover/tap in touch.odin, mouse = finger id).
+// delta > 0 = wheel up. Returns no action: wheel never activates.
+menu_wheel :: proc(m: ^Menu_State, cat: ^content.Catalog, delta: f32) {
+	if delta == 0 { return }
+	steps := int(delta > 0 ? delta + 0.5 : delta - 0.5)
+	if steps == 0 { steps = delta > 0 ? 1 : -1 }
+	m.dirty = true
+	switch m.page {
+	case .Home:
+		m.home_cursor = clamp(m.home_cursor - steps, 0, len(HOME_ITEMS) - 1)
+	case .Settings:
+		m.settings_cursor = clamp(m.settings_cursor - steps, 0, SETTINGS_ROWS - 1)
+	case .Tracks, .Cars:
+		menu_move_list(m, cat, m.page == .Tracks, -steps * 3)
+	}
 }
 
 // ---- drawing ----
@@ -514,20 +623,20 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 	case .Settings:
 		hud_text(&m.verts, &m.indices, "SETTINGS", -0.96, 0.68, 0.075, MENU_WHITE)
 		for row in 0 ..< SETTINGS_ROWS {
-			y := 0.52 - f32(row) * 0.105
+			y := SETTINGS_TOP - f32(row) * SETTINGS_STEP
 			if row == m.settings_cursor {
-				menu_quad(m, -0.98, y - 0.082, 0.98, y + 0.022, GT_BLUE)
+				menu_quad(m, -0.98, y - 0.064, 0.98, y + 0.018, GT_BLUE)
 			}
-			hud_text(&m.verts, &m.indices, settings_row_label(row), -0.94, y, 0.058,
+			hud_text(&m.verts, &m.indices, settings_row_label(row), -0.94, y, 0.052,
 				row == m.settings_cursor ? MENU_WHITE : MENU_GREY)
 			val := settings_row_value(cfg, row)
 			hud_text(&m.verts, &m.indices,
-				fmt.tprintf("< %s >", val), 0.30, y, 0.058, MENU_WHITE)
+				fmt.tprintf("< %s >", val), 0.30, y, 0.052, MENU_WHITE)
 		}
 		hud_text(&m.verts, &m.indices, "SAVED TO SETTINGS.CFG", -0.94, -0.66, 0.045, MENU_DIM)
 	}
 	hud_text(&m.verts, &m.indices,
-		"UP/DN SELECT  LEFT/RIGHT CHANGE  ENTER OK  ESC BACK",
+		"UP/DN/WHEEL SELECT  LEFT/RIGHT CHANGE  ENTER OK  ESC BACK",
 		-0.96, -0.93, 0.04, MENU_DIM)
 }
 

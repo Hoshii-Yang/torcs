@@ -39,6 +39,7 @@ Client_Config :: struct {
 	touch_tap:      string, // --touch-tap x,y normalized (menu test)
 	touch_hover:    string, // --touch-hover x,y normalized (menu test)
 	touch_from_settings: bool, // settings.cfg touch_ui beats graphics.cfg
+	render_scale_from_settings: bool, // settings.cfg render_scale beats graphics.cfg
 	lighting:       Lighting,
 }
 

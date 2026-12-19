@@ -327,7 +327,8 @@ draw_touch_ui :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline,
 // i quad x[-0.72,0.72] y[0.52-0.17i-0.115, +0.035]; list row r quad
 // x[-0.98,0.10] y[0.52-0.078r-0.062, +0.018] with the same visible
 // window (start) computation; settings row r quad x[-0.98,0.98]
-// y[0.52-0.105r-0.082, +0.022]; category label around (0.28,0.68);
+// y[SETTINGS_TOP-SETTINGS_STEP*r-0.064, +0.018] (menu.odin);
+//// category label around (0.28,0.68);
 // footer bar y<-0.88 = back. Semantics: home tap = activate;
 // list/settings tap = select/highlight, tap the selected row again
 // = confirm (list) / adjust +1 right half, -1 left half (settings);
@@ -353,8 +354,8 @@ menu_touch_hover :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		}
 	case .Settings:
 		for row in 0 ..< SETTINGS_ROWS {
-			top := 0.52 - f32(row) * 0.105
-			if y <= top + 0.022 && y >= top - 0.082 {
+			top := SETTINGS_TOP - f32(row) * SETTINGS_STEP
+			if y <= top + 0.018 && y >= top - 0.064 {
 				if m.settings_cursor != row {
 					m.settings_cursor = row; m.dirty = true
 				}
@@ -433,8 +434,8 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		}
 	case .Settings:
 		for row in 0 ..< SETTINGS_ROWS {
-			top := 0.52 - f32(row) * 0.105
-			if y <= top + 0.022 && y >= top - 0.082 {
+			top := SETTINGS_TOP - f32(row) * SETTINGS_STEP
+			if y <= top + 0.018 && y >= top - 0.064 {
 				if m.settings_cursor != row {
 					m.settings_cursor = row
 					return .None

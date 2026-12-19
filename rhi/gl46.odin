@@ -31,7 +31,7 @@ Gl_State :: struct {
 	in_shadow_pass: bool,
 	// Frame-uniform locations cached per program (GetUniformLocation
 	// per draw is measurable on software GL).
-	loc_cache: [16]struct { prog: u32, locs: [17]i32 },
+	loc_cache: [16]struct { prog: u32, locs: [18]i32 },
 	loc_cache_n: int,
 	// Phase 11 state cache: avoid redundant GL calls per draw.
 	uloc_cache: [64]struct { prog: u32, name: cstring, loc: i32 },
@@ -545,10 +545,10 @@ gl_set_anisotropy :: proc(dev: ^Device, level: f32) {
 @(private)
 gl_apply_frame_uniforms :: proc(st: ^Gl_State, prog: u32) {
 	f := &st.frame
-	names := [17]cstring{"u_light_vp", "u_sun_dir", "u_sun_color", "u_ambient",
+	names := [18]cstring{"u_light_vp", "u_sun_dir", "u_sun_color", "u_ambient",
 		"u_fog_color", "u_fog_params", "u_cam_pos", "u_sky_horizon", "u_sky_zenith", "u_grade",
-		"u_light_vp_far", "u_cascade", "u_env_params", "u_frontend", "u_tune", "u_tune2", "u_tune3"}
-	locs: ^[17]i32
+		"u_light_vp_far", "u_cascade", "u_env_params", "u_frontend", "u_tune", "u_tune2", "u_tune3", "u_tune4"}
+	locs: ^[18]i32
 	for i in 0 ..< st.loc_cache_n {
 		if st.loc_cache[i].prog == prog { locs = &st.loc_cache[i].locs; break }
 	}
@@ -568,6 +568,7 @@ gl_apply_frame_uniforms :: proc(st: ^Gl_State, prog: u32) {
 	if locs[14] >= 0 { gl.Uniform4f(locs[14], f.tune.x, f.tune.y, f.tune.z, f.tune.w) }
 	if locs[15] >= 0 { gl.Uniform4f(locs[15], f.tune2.x, f.tune2.y, f.tune2.z, f.tune2.w) }
 	if locs[16] >= 0 { gl.Uniform4f(locs[16], f.tune3.x, f.tune3.y, f.tune3.z, f.tune3.w) }
+	if locs[17] >= 0 { gl.Uniform4f(locs[17], f.tune4.x, f.tune4.y, f.tune4.z, f.tune4.w) }
 	vecs := [9][4]f32{f.sun_dir, f.sun_color, f.ambient, f.fog_color,
 		f.fog_params, f.cam_pos, f.sky_horizon, f.sky_zenith, f.grade}
 	for v, i in vecs {

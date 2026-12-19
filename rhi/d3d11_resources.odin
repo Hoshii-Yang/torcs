@@ -39,6 +39,7 @@ cbuffer Frame : register(b1) {
 	float4 u_tune;
 	float4 u_tune2;
 	float4 u_tune3;
+	float4 u_tune4;
 };
 Texture2D u_tex : register(t0);
 SamplerState u_samp : register(s0);
@@ -244,6 +245,15 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		float3 diffuse_rgb = use_tex ? i.color : float3(1, 1, 1);
 		float3 amb_light = u_ambient.xyz;
 		if (is_car) amb_light *= lerp(0.55, 1.15, n.z * 0.5 + 0.5);
+		// alpha 1.0.8 scene IBL diffuse ambient (GLSL twin).
+		if (u_tune4.x > 0.0) {
+			float3 ground = u_sky_horizon.xyz *
+				float3(0.55, 0.50, 0.42);
+			float3 ibl = n.z >= 0.0 ?
+				lerp(u_sky_horizon.xyz, u_sky_zenith.xyz, n.z) :
+				lerp(u_sky_horizon.xyz, ground, -n.z);
+			amb_light += ibl * (u_tune4.x * 0.45);
+		}
 		c = albedo * (u_mat_emis_flags.xyz +
 				u_mat_amb.xyz * amb_light * amb_occ)
 		  + albedo * diffuse_rgb * u_sun_color.xyz * (ndl * shadow);
@@ -273,8 +283,9 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			}
 			if ((flags & 128) != 0) {
 				float fres_g = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-				spec += fres_g * 0.55;
+				spec += fres_g * 0.55 * u_tune4.z;
 			}
+			if (!is_car) spec *= u_tune4.z;
 			c += u_mat_spec.xyz * u_sun_color.xyz * spec * shadow;
 		}
 		if (taillight > 0.5) {
@@ -289,6 +300,9 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		// u_mat_spec.w = material reflectivity.
 		float refl = glass_pass ? u_tune.z * 0.55 :
 			max(u_mat_spec.w, glass * 0.95);
+		bool is_road = (flags & 64) != 0;
+		if (is_road) refl = max(refl, 0.22 * u_tune4.y);
+		if ((flags & 128) != 0) refl = max(refl, 0.45);
 		if (u_env_params.x > 0.0 && refl > 0.0) {
 			float3 rdir = reflect(-v, n);
 			float2 euv = float2(atan2(rdir.y, rdir.x) * 0.15915494 + 0.5,
@@ -300,7 +314,8 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float3 env = u_env.SampleLevel(u_env_samp, euv,
 				max(lod, 0.0)).rgb;
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-			float f = lerp(fres, 1.0, refl * (is_car ? u_tune.y : 0.38));
+			float f = lerp(fres, 1.0, refl * (is_car ? u_tune.y :
+				is_road ? 0.65 : 0.38));
 			float3 tint = lerp(float3(1, 1, 1), albedo * 1.6,
 				clamp(refl * (is_car ? 0.20 * u_tune3.w : 0.35),
 					0.0, 1.0));

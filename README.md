@@ -1,6 +1,6 @@
 # T-Odin-RCS
 
-**当前版本：alpha 1.0.2**
+**当前版本：alpha 1.0.8**
 
 **The Odin Racing Car Simulator（TORCS，风格化写法 T-Odin-RCS）**：用 Odin 重写 TORCS / Speed Dreams。保留原版功能与数据兼容，换编译快、支持热重载的语言重构实现。AI 全砍，单人计时。GPLv2-or-later，移植代码保留原作者署名。
 
@@ -42,6 +42,7 @@
 
 ## 截图
 
+![LS2 黄昏](docs/shots/hero-ls2-dusk.jpg)
 ![仪表盘](docs/shots/dashboard-102.jpg)
 ![菜单主页](docs/shots/menu-alpha-home.jpg)
 ![黄昏尾追](docs/shots/paint021-hd-dusk.jpg)

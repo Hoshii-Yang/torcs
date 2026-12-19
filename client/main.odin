@@ -221,6 +221,7 @@ main :: proc() {
 	// stays a --hot-reload/--dev behaviour.
 	skip_graphics := cfg.cli_graphics
 	if cfg.touch_from_settings { skip_graphics += {.Touch_UI} }
+	if cfg.render_scale_from_settings { skip_graphics += {.Render_Scale} }
 	graphics_watcher_init(&gw, cfg.graphics_cfg, &cfg.lighting, skip_graphics)
 	if !cfg.hot_reload { gw.enabled = false }
 	if cfg.hot_reload {
@@ -364,6 +365,13 @@ main :: proc() {
 					}
 					continue
 				}
+			}
+			if ev.type == .MOUSE_WHEEL && show_menu {
+				// SDL: y > 0 = wheel up (FLIPPED = natural scroll).
+				dy := ev.wheel.y
+				if ev.wheel.direction == .FLIPPED { dy = -dy }
+				menu_wheel(&menu, cat, dy)
+				continue
 			}
 			if ev.type != .KEY_DOWN { continue }
 			key := ev.key.key

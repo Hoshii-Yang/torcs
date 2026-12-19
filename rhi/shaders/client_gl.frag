@@ -20,6 +20,8 @@ uniform vec4 u_ambient;        // rgb ambient light, w fog enabled
 uniform vec4 u_fog_color;
 uniform vec4 u_fog_params;     // start, end, shadow texel size, depth bias
 uniform vec4 u_cam_pos;
+uniform vec4 u_sky_horizon;
+uniform vec4 u_sky_zenith;
 uniform vec4 u_model_pos_yaw; // xyz offset, w yaw (taillight rear test)
 out vec4 frag;
 
@@ -32,7 +34,8 @@ uniform vec4 u_env_params; // reflection strength, max env lod
 uniform vec4 u_frontend; // grade, car boost, overcast, blob strength
 uniform vec4 u_tune; // car refl weight, fresnel mix, glass factor, car sat scale
 uniform vec4 u_tune2; // blob scale/alpha/offset (CPU), unused
-uniform vec4 u_tune3; // paint flake, clearcoat, env sharpness, unused
+uniform vec4 u_tune3; // paint flake, clearcoat, env sharpness, env tint
+uniform vec4 u_tune4; // env IBL, road reflection, scene specular, unused
 vec3 apply_grade(vec3 c) {
 	if (u_grade.x < 0.5) return c;
 	c *= max(u_grade.y, 0.01);
@@ -226,6 +229,19 @@ void main() {
 		if (is_car) { // hemisphere ambient for the car body
 			amb_light *= mix(0.55, 1.15, n.z * 0.5 + 0.5);
 		}
+		// alpha 1.0.8 scene IBL: baked env map as diffuse ambient
+		// for every lit material (sky tint up, ground bounce
+		// down), shadow-occluded via amb_occ so shadows stay deep.
+		if (u_tune4.x > 0.0) {
+			// Analytic hemisphere IBL (zero texture samples:
+			// a second env fetch cost +10% under software
+			// rendering; sky colours are the calibrated env).
+			vec3 ground = u_sky_horizon.rgb * vec3(0.55, 0.50, 0.42);
+			vec3 ibl = n.z >= 0.0 ?
+				mix(u_sky_horizon.rgb, u_sky_zenith.rgb, n.z) :
+				mix(u_sky_horizon.rgb, ground, -n.z);
+			amb_light += ibl * (u_tune4.x * 0.45);
+		}
 		c = albedo * (u_mat_emis_flags.rgb +
 				u_mat_amb.rgb * amb_light * amb_occ)
 			+ albedo * diffuse_rgb * u_sun_color.rgb * (ndl * shadow);
@@ -254,8 +270,9 @@ void main() {
 		}
 		if ((flags & 128) != 0) { // guardrail view highlight
 			float fres_g = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0);
-			spec += fres_g * 0.55;
+			spec += fres_g * 0.55 * u_tune4.z;
 		}
+		if (!is_car) spec *= u_tune4.z; // scene specular scale
 		c += u_mat_spec.rgb * u_sun_color.rgb * (spec * shadow * step(0.0, ndl));
 		if (taillight > 0.5) {
 			vec2 fwd = vec2(cos(u_model_pos_yaw.w), sin(u_model_pos_yaw.w));
@@ -271,6 +288,10 @@ void main() {
 		// high, asphalt low). Added before fog/tonemap.
 		float refl = glass_pass ? u_tune.z * 0.55 :
 			max(u_mat_spec.w, glass * 0.95);
+		// alpha 1.0.8: asphalt sky reflection + guardrail metal.
+		bool is_road = (flags & 64) != 0;
+		if (is_road) refl = max(refl, 0.22 * u_tune4.y);
+		if ((flags & 128) != 0) refl = max(refl, 0.45);
 		if (u_env_params.x > 0.0 && refl > 0.0) {
 			vec3 rdir = reflect(-view_dir, n);
 			vec2 euv = vec2(atan(rdir.y, rdir.x) * 0.15915494 + 0.5,
@@ -281,7 +302,8 @@ void main() {
 				(is_car ? u_tune3.z : 0.0);
 			vec3 env = textureLod(u_env, euv, max(lod, 0.0)).rgb;
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
-			float f = mix(fres, 1.0, refl * (is_car ? u_tune.y : 0.38));
+			float f = mix(fres, 1.0, refl * (is_car ? u_tune.y :
+				is_road ? 0.65 : 0.38));
 			vec3 tint = mix(vec3(1.0), albedo * 1.6,
 				clamp(refl * (is_car ? 0.20 * u_tune3.w : 0.35),
 					0.0, 1.0));

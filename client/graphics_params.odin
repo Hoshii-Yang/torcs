@@ -45,6 +45,9 @@ Graphics_Params :: struct {
 	touch_scale:     f32,
 	touch_alpha:     f32,
 	render_scale:    f32,
+	env_ibl:         f32,
+	road_reflection: f32,
+	scene_specular:  f32,
 }
 
 // Bit per field, marking values the CLI set explicitly (cfg must
@@ -80,6 +83,9 @@ Graphics_Field :: enum {
 	Touch_Scale,
 	Touch_Alpha,
 	Render_Scale,
+	Env_IBL,
+	Road_Reflection,
+	Scene_Specular,
 }
 
 graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
@@ -114,6 +120,9 @@ graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
 		touch_scale = l.touch_scale,
 		touch_alpha = l.touch_alpha,
 		render_scale = l.render_scale,
+		env_ibl = l.env_ibl,
+		road_reflection = l.road_reflection,
+		scene_specular = l.scene_specular,
 	}
 }
 
@@ -149,6 +158,9 @@ graphics_params_apply :: proc(l: ^Lighting, p: Graphics_Params,
 	if .Touch_Scale not_in skip { l.touch_scale = p.touch_scale }
 	if .Touch_Alpha not_in skip { l.touch_alpha = p.touch_alpha }
 	if .Render_Scale not_in skip { l.render_scale = p.render_scale }
+	if .Env_IBL not_in skip { l.env_ibl = p.env_ibl }
+	if .Road_Reflection not_in skip { l.road_reflection = p.road_reflection }
+	if .Scene_Specular not_in skip { l.scene_specular = p.scene_specular }
 }
 
 // Parse "key = value" lines (# comments). Starts from base so
@@ -196,6 +208,9 @@ graphics_params_parse :: proc(text: string,
 		case "touch_scale": p.touch_scale = val
 		case "touch_alpha": p.touch_alpha = val
 		case "render_scale": p.render_scale = val
+		case "env_ibl": p.env_ibl = val
+		case "road_reflection": p.road_reflection = val
+		case "scene_specular": p.scene_specular = val
 		case:
 			fmt.eprintf("[graphics] unknown cfg key %q ignored\n", key)
 		}
@@ -231,6 +246,9 @@ graphics_params_parse :: proc(text: string,
 	p.touch_scale = clamp(p.touch_scale, 0.6, 1.6)
 	p.touch_alpha = clamp(p.touch_alpha, 0, 1)
 	p.render_scale = clamp(p.render_scale, 0.5, 1)
+	p.env_ibl = clamp(p.env_ibl, 0, 2)
+	p.road_reflection = clamp(p.road_reflection, 0, 3)
+	p.scene_specular = clamp(p.scene_specular, 0, 3)
 	return p, true
 }
 
