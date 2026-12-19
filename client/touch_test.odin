@@ -136,19 +136,19 @@ test_menu_touch_hit :: proc(t: ^testing.T) {
 	m: Menu_State
 	m.page = .Home
 	cfg: Client_Config
-	// Hover over TRACK SELECT (item 1, NDC y 0.35 -> ny 0.325)
+	// Hover over TRACK SELECT (item 1, NDC x -0.5 y 0.28 -> 0.25,0.36)
 	// highlights it without activating.
-	menu_touch_hover(&m, &cat, 0.5, 0.325)
+	menu_touch_hover(&m, &cat, 0.25, 0.36)
 	testing.expect(t, m.home_cursor == 1 && m.page == .Home)
-	// Tap SETTINGS (item 3, NDC y 0.01 -> ny 0.495) opens it.
-	act := menu_touch_tap(&m, &cat, &cfg, 0.5, 0.495)
+	// Tap SETTINGS (item 3, NDC x -0.5 y -0.04 -> 0.25,0.52) opens it.
+	act := menu_touch_tap(&m, &cat, &cfg, 0.25, 0.52)
 	testing.expect(t, act == .None && m.page == .Settings &&
 		m.home_cursor == 3)
-	// Settings: tap row 2 (NDC y 0.31 -> ny 0.345) selects only;
+	// Settings: tap row 2 (NDC y 0.335 -> ny 0.332) selects only;
 	// tap again on the right half adjusts (+1) and returns action.
-	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.345)
+	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.332)
 	testing.expect(t, m.settings_cursor == 2)
-	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.345)
+	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.332)
 	testing.expect(t, act == .Settings_Window)
 	// Footer tap goes back home.
 	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.97)
@@ -171,16 +171,16 @@ test_touch_ui_mode :: proc(t: ^testing.T) {
 	// Settings row cycles OFF -> AUTO -> ON -> OFF (and back).
 	cfg: Client_Config
 	cfg.lighting.touch_ui = TOUCH_UI_OFF
-	_ = settings_adjust(&cfg, 10, 1)
+	_ = settings_adjust(&cfg, 13, 1)
 	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_AUTO)
-	_ = settings_adjust(&cfg, 10, 1)
+	_ = settings_adjust(&cfg, 13, 1)
 	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_ON)
-	_ = settings_adjust(&cfg, 10, 1)
+	_ = settings_adjust(&cfg, 13, 1)
 	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_OFF)
-	_ = settings_adjust(&cfg, 10, -1)
+	_ = settings_adjust(&cfg, 13, -1)
 	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_ON)
-	testing.expect(t, settings_row_label(10) == "TOUCH UI" &&
-		settings_row_value(&cfg, 10) == "ON")
+	testing.expect(t, settings_row_label(13) == "TOUCH UI" &&
+		settings_row_value(&cfg, 13) == "ON")
 	// graphics.cfg accepts the auto value.
 	base := graphics_params_from_lighting(&cfg.lighting)
 	p, ok := graphics_params_parse("touch_ui = 2\n", base)

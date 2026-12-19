@@ -48,6 +48,10 @@ Graphics_Params :: struct {
 	env_ibl:         f32,
 	road_reflection: f32,
 	scene_specular:  f32,
+	cloud_cover:     f32,
+	cloud_opacity:   f32,
+	cloud_scale:     f32,
+	cloud_softness:  f32,
 }
 
 // Bit per field, marking values the CLI set explicitly (cfg must
@@ -86,6 +90,10 @@ Graphics_Field :: enum {
 	Env_IBL,
 	Road_Reflection,
 	Scene_Specular,
+	Cloud_Cover,
+	Cloud_Opacity,
+	Cloud_Scale,
+	Cloud_Softness,
 }
 
 graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
@@ -123,6 +131,10 @@ graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
 		env_ibl = l.env_ibl,
 		road_reflection = l.road_reflection,
 		scene_specular = l.scene_specular,
+		cloud_cover = l.cloud_cover,
+		cloud_opacity = l.cloud_opacity,
+		cloud_scale = l.cloud_scale,
+		cloud_softness = l.cloud_softness,
 	}
 }
 
@@ -161,6 +173,10 @@ graphics_params_apply :: proc(l: ^Lighting, p: Graphics_Params,
 	if .Env_IBL not_in skip { l.env_ibl = p.env_ibl }
 	if .Road_Reflection not_in skip { l.road_reflection = p.road_reflection }
 	if .Scene_Specular not_in skip { l.scene_specular = p.scene_specular }
+	if .Cloud_Cover not_in skip { l.cloud_cover = p.cloud_cover }
+	if .Cloud_Opacity not_in skip { l.cloud_opacity = p.cloud_opacity }
+	if .Cloud_Scale not_in skip { l.cloud_scale = p.cloud_scale }
+	if .Cloud_Softness not_in skip { l.cloud_softness = p.cloud_softness }
 }
 
 // Parse "key = value" lines (# comments). Starts from base so
@@ -211,6 +227,10 @@ graphics_params_parse :: proc(text: string,
 		case "env_ibl": p.env_ibl = val
 		case "road_reflection": p.road_reflection = val
 		case "scene_specular": p.scene_specular = val
+		case "cloud_cover": p.cloud_cover = val
+		case "cloud_opacity": p.cloud_opacity = val
+		case "cloud_scale": p.cloud_scale = val
+		case "cloud_softness": p.cloud_softness = val
 		case:
 			fmt.eprintf("[graphics] unknown cfg key %q ignored\n", key)
 		}
@@ -249,6 +269,10 @@ graphics_params_parse :: proc(text: string,
 	p.env_ibl = clamp(p.env_ibl, 0, 2)
 	p.road_reflection = clamp(p.road_reflection, 0, 3)
 	p.scene_specular = clamp(p.scene_specular, 0, 3)
+	p.cloud_cover = clamp(p.cloud_cover, 0, 1)
+	p.cloud_opacity = clamp(p.cloud_opacity, 0, 1)
+	p.cloud_scale = clamp(p.cloud_scale, 0.2, 4)
+	p.cloud_softness = clamp(p.cloud_softness, 0.02, 1)
 	return p, true
 }
 

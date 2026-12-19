@@ -71,6 +71,8 @@ build\torcs-odin.exe --menu
 
 驾驶：方向键/WASD、手柄；R 重置、P 暂停、M 菜单、B 切后端、F11 全屏、T 场景、L 光照。菜单：Tab 切列、↑↓ 选择、PgUp/PgDn 翻页、Enter 进入（alpha 主菜单已落地：GT蓝/静态背景/键盘手柄/英文/持久化）。
 
+手柄（DualShock 4 / DualSense / Xbox 360 XInput，SDL3 标准映射，热插拔）：左摇杆/十字键转向，R2/RT 油门、L2/LT 刹车（模拟量，右摇杆上下为备用油门/刹车），R1/RB 升挡、L1/LB 降挡，叉/A 油门、圈/B 手刹、方/X 离合、三角/Y 切视角（近/远/俯视），Options/Start 暂停菜单，Share/Back 重置。菜单：十字键/左摇杆选择，叉/A 确认、圈/B 返回、三角/Y 切页、L1/R1 翻页。死区与转向/踏板灵敏度在 `input.cfg` 调（`pad_deadzone`/`pad_trigger_deadzone`/`pad_steer_sensitivity`/`pad_steer_curve`/`pad_pedal_sensitivity`）；设置页 GAMEPAD 行显示当前手柄类型。
+
 开发准则见 `docs/开发准则.md`。
 
 ## 许可

@@ -1,0 +1,121 @@
+package main
+
+import "core:testing"
+import "../content"
+
+@(test)
+test_menu_wheel :: proc(t: ^testing.T) {
+	cat: content.Catalog
+	for _ in 0 ..< 20 {
+		append(&cat.tracks, content.Track_Info{category = "circuit"})
+	}
+	defer delete(cat.tracks)
+	m: Menu_State
+	m.page = .Home
+	menu_wheel(&m, &cat, -1) // wheel down
+	testing.expect(t, m.home_cursor == 1)
+	menu_wheel(&m, &cat, 1)
+	testing.expect(t, m.home_cursor == 0)
+	m.page = .Tracks
+	m.track_cat = -1
+	menu_wheel(&m, &cat, -1)
+	testing.expect(t, m.sel_track == 3) // 3 rows per notch
+	menu_wheel(&m, &cat, -100)
+	testing.expect(t, m.sel_track == 19) // clamped at end
+	menu_wheel(&m, &cat, 1)
+	testing.expect(t, m.sel_track == 16)
+	m.page = .Settings
+	menu_wheel(&m, &cat, -2)
+	testing.expect(t, m.settings_cursor == 2)
+}
+
+@(test)
+test_quality_preset :: proc(t: ^testing.T) {
+	cfg: Client_Config
+	cfg.lighting = lighting_defaults()
+	// Shipping defaults read as HIGH.
+	testing.expect(t, quality_preset_name(&cfg) == "HIGH")
+	testing.expect(t, settings_row_label(3) == "QUALITY")
+	// +1 -> ULTRA bundle, action recreates renderer.
+	act := settings_adjust(&cfg, 3, 1)
+	testing.expect(t, act == .Settings_Renderer)
+	testing.expect(t, quality_preset_name(&cfg) == "ULTRA")
+	testing.expect(t, cfg.lighting.shadow_size == 2048 &&
+		cfg.lighting.msaa == 8 && cfg.lighting.aniso == 16)
+	// Editing a component row drops to CUSTOM.
+	_ = settings_adjust(&cfg, 5, -1) // MSAA 8 -> 4
+	testing.expect(t, quality_preset_name(&cfg) == "CUSTOM")
+	// From CUSTOM, +1 lands back on HIGH.
+	_ = settings_adjust(&cfg, 3, 1)
+	testing.expect(t, quality_preset_name(&cfg) == "HIGH")
+	// -1 -> MEDIUM, -1 -> LOW SPEC (iGPU 720p30 one-click).
+	_ = settings_adjust(&cfg, 3, -1)
+	testing.expect(t, quality_preset_name(&cfg) == "MEDIUM")
+	act = settings_adjust(&cfg, 3, -1)
+	testing.expect(t, act == .Settings_LowSpec)
+	testing.expect(t, quality_preset_name(&cfg) == "LOW SPEC")
+	testing.expect(t, !cfg.lighting.blob_shadow &&
+		cfg.lighting.reflections == 0 && cfg.lighting.msaa == 0 &&
+		cfg.lighting.aniso == 1 && cfg.lighting.shadow_size == 1024 &&
+		abs(cfg.lighting.render_scale - 0.5) < 0.01 &&
+		cfg.win_w == 1280 && cfg.win_h == 720 && !cfg.fullscreen)
+}
+
+@(test)
+test_settings_ao_render_rows :: proc(t: ^testing.T) {
+	cfg: Client_Config
+	cfg.lighting = lighting_defaults()
+	testing.expect(t, settings_row_label(11) == "CONTACT AO")
+	testing.expect(t, settings_row_value(&cfg, 11) == "ON")
+	act := settings_adjust(&cfg, 11, 1)
+	testing.expect(t, act == .None && !cfg.lighting.blob_shadow)
+	testing.expect(t, settings_row_label(7) == "RENDER SCALE")
+	testing.expect(t, settings_row_value(&cfg, 7) == "100%")
+	act = settings_adjust(&cfg, 7, -1)
+	testing.expect(t, act == .None &&
+		abs(cfg.lighting.render_scale - 0.85) < 0.01)
+	testing.expect(t, settings_row_label(10) == "REFLECTIONS" &&
+		settings_row_label(4) == "SHADOWS")
+}
+
+@(test)
+test_menu_theme_row :: proc(t: ^testing.T) {
+	cfg: Client_Config
+	testing.expect(t, cfg.menu_theme == 0 &&
+		menu_theme_name(cfg.menu_theme) == "XMB")
+	testing.expect(t, settings_row_label(14) == "MENU THEME")
+	_ = settings_adjust(&cfg, 14, 1)
+	testing.expect(t, settings_row_value(&cfg, 14) == "RGUI")
+	_ = settings_adjust(&cfg, 14, 1)
+	testing.expect(t, settings_row_value(&cfg, 14) == "METRO")
+	_ = settings_adjust(&cfg, 14, 1)
+	testing.expect(t, settings_row_value(&cfg, 14) == "XMB")
+	_ = settings_adjust(&cfg, 14, -1)
+	testing.expect(t, menu_theme_key(cfg.menu_theme) == "metro")
+	// Metro tile rects are disjoint-ish and inside the screen.
+	for i in 0 ..< 5 {
+		x0, y0, x1, y1 := menu_home_rect(2, i)
+		testing.expect(t, x0 >= -1 && x1 <= 1 && y0 >= -1 && y1 <= 1 &&
+			x1 > x0 && y1 > y0)
+	}
+}
+
+@(test)
+test_track_car_info_together :: proc(t: ^testing.T) {
+	cat := content.scan()
+	defer content.destroy(cat)
+	m: Menu_State
+	m.track_info_for = -1
+	m.car_info_for = -1
+	for i in 0 ..< len(cat.tracks) {
+		if cat.tracks[i].id == "aalborg" { m.sel_track = i }
+	}
+	for i in 0 ..< len(cat.cars) {
+		if cat.cars[i].id == "sc-cavallo-360" { m.sel_car = i }
+	}
+	menu_track_info(&m, cat)
+	_ = menu_car_info(&m, cat)
+	testing.expect(t, m.track_length > 0 && m.car_hp > 0)
+	testing.expect(t, m.track_outline_n > 10)
+	delete(m.car_info)
+}

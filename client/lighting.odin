@@ -68,6 +68,11 @@ Lighting :: struct {
 	env_ibl:         f32, // scene IBL diffuse strength (0.55)
 	road_reflection: f32, // asphalt sky-reflection scale (1)
 	scene_specular:  f32, // scene specular scale (1)
+	// alpha 1.0.9 procedural clouds (graphics.cfg):
+	cloud_cover:    f32, // sky coverage 0..1 (0.40 clear cumulus)
+	cloud_opacity:  f32, // cloud alpha scale (0.92; 0 = off)
+	cloud_scale:    f32, // puff frequency scale (1)
+	cloud_softness: f32, // edge softness (0.34)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -119,6 +124,10 @@ lighting_defaults :: proc() -> Lighting {
 		env_ibl = 0.55,
 		road_reflection = 1,
 		scene_specular = 1,
+		cloud_cover = 0.40,
+		cloud_opacity = 0.92,
+		cloud_scale = 1,
+		cloud_softness = 0.34,
 	}
 }
 
@@ -350,6 +359,9 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	fu.tune3 = {l.paint_flake, l.clearcoat, l.env_sharpness, l.env_tint}
 	fu.tune4 = {l.enabled ? l.env_ibl : 0, l.road_reflection,
 		l.scene_specular, 0}
+	fu.sky_cloud = {l.cloud_cover,
+		l.enabled ? l.cloud_opacity : 0, l.cloud_scale,
+		l.cloud_softness}
 	fu.frontend = {l.enabled ? l.material_grade : 0, 1,
 		l.weather == "overcast" ? 1 : 0, blob_strength}
 	return fu

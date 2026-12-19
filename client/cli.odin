@@ -40,6 +40,7 @@ Client_Config :: struct {
 	touch_hover:    string, // --touch-hover x,y normalized (menu test)
 	touch_from_settings: bool, // settings.cfg touch_ui beats graphics.cfg
 	render_scale_from_settings: bool, // settings.cfg render_scale beats graphics.cfg
+	menu_theme:     int, // 0 XMB (default) 1 RGUI 2 Metro
 	lighting:       Lighting,
 }
 

@@ -67,7 +67,9 @@ toggle_fullscreen :: proc(window: ^sdl.Window, fullscreen: bool,
 	return false
 }
 
-read_manual_control :: proc(gamepad: ^sdl.Gamepad) -> sim.Control {
+// Keyboard + gamepad (input_gamepad.odin: DualShock 4/DualSense/
+// Xbox 360 XInput positional map, input.cfg dead zone/sensitivity).
+read_manual_control :: proc(pad: ^Pad_State, pad_cfg: ^Pad_Config) -> sim.Control {
 	ctrl: sim.Control
 	keys := sdl.GetKeyboardState(nil)
 	if keys[sdl.Scancode.W] || keys[sdl.Scancode.UP] { ctrl.throttle = 1 }
@@ -75,15 +77,7 @@ read_manual_control :: proc(gamepad: ^sdl.Gamepad) -> sim.Control {
 	if keys[sdl.Scancode.A] || keys[sdl.Scancode.LEFT] { ctrl.steer = 1 }
 	if keys[sdl.Scancode.D] || keys[sdl.Scancode.RIGHT] { ctrl.steer = -1 }
 	if keys[sdl.Scancode.SPACE] { ctrl.ebrake = 1 }
-	if gamepad != nil {
-		ax := f64(sdl.GetGamepadAxis(gamepad, .LEFTX)) / 32768
-		if abs(ax) > 0.08 { ctrl.steer = -ax }
-		rt := f64(sdl.GetGamepadAxis(gamepad, .RIGHT_TRIGGER)) / 32768
-		lt2 := f64(sdl.GetGamepadAxis(gamepad, .LEFT_TRIGGER)) / 32768
-		if rt > 0.02 { ctrl.throttle = rt }
-		if lt2 > 0.02 { ctrl.brake = lt2 }
-	}
-	return ctrl
+	return pad_merge_control(ctrl, pad_control(pad, pad_cfg))
 }
 
 step_physics_inline :: proc(sess: ^Session, n_steps: int, autopilot: bool, ctrl_tmpl: sim.Control) {
@@ -188,21 +182,20 @@ main :: proc() {
 	if !rend_ok { os.exit(1) }
 
 	_ = sdl.InitSubSystem(sdl.INIT_GAMEPAD)
-	gamepad: ^sdl.Gamepad
-	{
-		count: i32
-		ids := sdl.GetGamepads(&count)
-		if ids != nil {
-			defer sdl.free(ids)
-			if count > 0 {
-				gamepad = sdl.OpenGamepad(ids[0])
-				if gamepad != nil {
-					fmt.printf("[client] gamepad: %s\n", sdl.GetGamepadName(gamepad))
-				}
-			}
-		}
+	pad_cfg := pad_config_load()
+	gamepad := pad_open_first()
+	pad_kind := pad_kind_of(gamepad)
+	pad_state: Pad_State
+	pad_tracker: Pad_Tracker
+	if gamepad != nil {
+		fmt.printf("[client] gamepad: %s [%s]\n",
+			sdl.GetGamepadName(gamepad), pad_kind_name(pad_kind))
+		pad_set_display(pad_kind, string(sdl.GetGamepadName(gamepad)))
+	} else {
+		pad_set_display(.None, "")
 	}
 	defer if gamepad != nil { sdl.CloseGamepad(gamepad) }
+	defer delete(pad_display)
 	defer delete(perf.frame_ms)
 
 	sess: Session
@@ -267,8 +260,6 @@ main :: proc() {
 			}
 		}
 	}
-	pad_prev: [8]bool
-	pad_cooldown := 0
 	touch: Touch_State // alpha 1.0.3 virtual buttons
 	touch_seen_finger := false // alpha 1.0.4 auto mode latch
 	win_pts_w, win_pts_h := win_w, win_h // window size in points (mouse coords)
@@ -286,6 +277,36 @@ main :: proc() {
 		ev: sdl.Event
 		for sdl.PollEvent(&ev) {
 			if ev.type == .QUIT { running = false }
+			// Gamepad hotplug: adopt the first pad that appears,
+			// drop + rescan when ours is unplugged.
+			if ev.type == .GAMEPAD_ADDED && gamepad == nil {
+				gamepad = sdl.OpenGamepad(ev.gdevice.which)
+				if gamepad != nil {
+					pad_kind = pad_kind_of(gamepad)
+					pad_tracker = {}
+					fmt.printf("[client] gamepad connected: %s [%s]\n",
+						sdl.GetGamepadName(gamepad), pad_kind_name(pad_kind))
+					pad_set_display(pad_kind,
+						string(sdl.GetGamepadName(gamepad)))
+					menu.dirty = true
+				}
+			}
+			if ev.type == .GAMEPAD_REMOVED && gamepad != nil &&
+			   sdl.GetGamepadID(gamepad) == ev.gdevice.which {
+				fmt.printf("[client] gamepad disconnected: %s\n",
+					sdl.GetGamepadName(gamepad))
+				sdl.CloseGamepad(gamepad)
+				gamepad = pad_open_first()
+				pad_kind = pad_kind_of(gamepad)
+				pad_tracker = {}
+				if gamepad != nil {
+					pad_set_display(pad_kind,
+						string(sdl.GetGamepadName(gamepad)))
+				} else {
+					pad_set_display(.None, "")
+				}
+				menu.dirty = true
+			}
 			// Alpha 1.0.3 touch: SDL fingers (mobile, normalized
 			// coords) and desktop mouse (points -> normalized)
 			// feed the same state machine; in the menu a tap/hover
@@ -463,27 +484,49 @@ main :: proc() {
 			}
 		}
 		if show_menu { touch_reset(&touch) }
-		// Gamepad menu navigation: dpad/A/B edge-triggered, left
-		// stick Y with cooldown.
-		if show_menu && gamepad != nil {
-			buttons := [?]sdl.GamepadButton{.DPAD_UP, .DPAD_DOWN, .DPAD_LEFT, .DPAD_RIGHT, .SOUTH, .EAST}
-			keys := [?]sdl.Keycode{sdl.K_UP, sdl.K_DOWN, sdl.K_LEFT, sdl.K_RIGHT, sdl.K_RETURN, sdl.K_ESCAPE}
-			for b, i in buttons {
-				down := sdl.GetGamepadButton(gamepad, b)
-				if down && !pad_prev[i] {
-					menu_action = menu_handle_key(&menu, cat, &cfg, keys[i])
+		// Gamepad poll every frame (menu + driving share the edge
+		// tracker, input_gamepad.odin): menu = dpad/stick/face
+		// keys; driving = gear/camera/pause/reset edges, analog
+		// steer/pedals read later via pad_state.
+		pad_state = pad_read(gamepad, pad_kind)
+		pad_pressed := pad_poll_edges(&pad_tracker, &pad_state)
+		if show_menu {
+			for b in Pad_Button {
+				if b in pad_pressed {
+					if key := pad_menu_key(b); key != 0 {
+						menu_action = menu_handle_key(&menu, cat, &cfg, key)
+					}
 				}
-				pad_prev[i] = down
 			}
-			if pad_cooldown > 0 { pad_cooldown -= 1 } else {
-				ay := f64(sdl.GetGamepadAxis(gamepad, .LEFTY)) / 32768
-				if ay > 0.6 {
-					menu_action = menu_handle_key(&menu, cat, &cfg, sdl.K_DOWN)
-					pad_cooldown = 12
-				} else if ay < -0.6 {
-					menu_action = menu_handle_key(&menu, cat, &cfg, sdl.K_UP)
-					pad_cooldown = 12
+			if key := pad_menu_stick_key(&pad_tracker); key != 0 {
+				menu_action = menu_handle_key(&menu, cat, &cfg, key)
+			}
+		} else if !cfg.autopilot {
+			evs := pad_drive_events(pad_pressed)
+			if .Gear_Up in evs {
+				if cfg.physics_thread { phys_thread_request(&pt, 1, false) } else { sess.gear = min(sess.gear + 1, sess.gear_max) }
+			}
+			if .Gear_Down in evs {
+				if cfg.physics_thread { phys_thread_request(&pt, -1, false) } else { sess.gear = max(sess.gear - 1, -1) }
+			}
+			if .Camera in evs {
+				// close -> far -> topdown -> close
+				if cfg.topdown {
+					cfg.topdown = false; cfg.camera_close = true
+				} else if cfg.camera_close {
+					cfg.camera_close = false
+				} else {
+					cfg.topdown = true
 				}
+				fmt.printf("[pad] camera %s\n", cfg.topdown ? "topdown" :
+					cfg.camera_close ? "close" : "far")
+			}
+			if .Reset in evs {
+				if cfg.physics_thread { phys_thread_request(&pt, 0, true) } else { session_reset(&sess) }
+			}
+			if .Pause_Menu in evs {
+				show_menu = true; paused = true
+				menu.page = .Home; menu.dirty = true
 			}
 		}
 		sel_track, sel_car = menu.sel_track, menu.sel_car
@@ -520,6 +563,15 @@ main :: proc() {
 				running = false
 			}
 			menu.dirty = true
+		case .Settings_LowSpec:
+			// 720p window first, then renderer recreate below.
+			if fullscreen {
+				fullscreen = toggle_fullscreen(rend.window, fullscreen,
+					&windowed_w, &windowed_h)
+			}
+			sdl.SetWindowSize(rend.window, i32(cfg.win_w), i32(cfg.win_h))
+			windowed_w, windowed_h = cfg.win_w, cfg.win_h
+			fallthrough
 		case .Settings_Renderer:
 			phys_thread_stop(&pt)
 			menu.mesh_ok = false // old device buffers die with it
@@ -617,7 +669,7 @@ main :: proc() {
 			accum -= f64(n_steps) * sim.DT_500HZ
 			ctrl_tmpl: sim.Control
 			if !cfg.autopilot {
-				ctrl_tmpl = read_manual_control(gamepad)
+				ctrl_tmpl = read_manual_control(&pad_state, &pad_cfg)
 				if touch_ui_active(cfg.lighting.touch_ui, touch_seen_finger) {
 					touch_update(&touch, dt_frame)
 					ctrl_tmpl = merge_touch_control(ctrl_tmpl,

@@ -324,7 +324,7 @@ draw_touch_ui :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline,
 
 // ---- menu touch ----
 // Hit regions mirror menu_build's NDC layout (menu.odin): home item
-// i quad x[-0.72,0.72] y[0.52-0.17i-0.115, +0.035]; list row r quad
+// i quad x[-0.94,-0.09] y[0.48-0.16i-0.11, +0.035]; list row r quad
 // x[-0.98,0.10] y[0.52-0.078r-0.062, +0.018] with the same visible
 // window (start) computation; settings row r quad x[-0.98,0.98]
 // y[SETTINGS_TOP-SETTINGS_STEP*r-0.064, +0.018] (menu.odin);
@@ -345,9 +345,8 @@ menu_touch_hover :: proc(m: ^Menu_State, cat: ^content.Catalog,
 	switch m.page {
 	case .Home:
 		for i in 0 ..< len(HOME_ITEMS) {
-			top := 0.52 - f32(i) * 0.17
-			if x >= -0.72 && x <= 0.72 && y <= top + 0.035 &&
-			   y >= top - 0.115 {
+			x0, y0, x1, y1 := menu_home_rect(MENU_THEME_CUR, i)
+			if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
 				if m.home_cursor != i { m.home_cursor = i; m.dirty = true }
 				return
 			}
@@ -405,9 +404,8 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 	switch m.page {
 	case .Home:
 		for i in 0 ..< len(HOME_ITEMS) {
-			top := 0.52 - f32(i) * 0.17
-			if x >= -0.72 && x <= 0.72 && y <= top + 0.035 &&
-			   y >= top - 0.115 {
+			x0, y0, x1, y1 := menu_home_rect(cfg.menu_theme, i)
+			if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
 				m.home_cursor = i
 				fmt.printf("[touch] menu home tap %d %s\n", i, HOME_ITEMS[i])
 				return menu_handle_key(m, cat, cfg, sdl.K_RETURN)
@@ -421,6 +419,13 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 			delta := x < 0.45 ? -1 : 1
 			menu_cycle_category(m, cat, tracks, delta)
 			return .None
+		}
+		// Time/weather chips under the info card (tracks only).
+		if tracks && y >= -0.82 && y <= -0.66 && x >= 0.16 {
+			row := x < 0.58 ? 8 : 9
+			act := settings_adjust(cfg, row, 1)
+			settings_save(cfg)
+			return act
 		}
 		// Info card (x 0.16..0.97, y -0.62..0.52): page up/down.
 		if x >= 0.16 && x <= 0.97 && y >= -0.62 && y <= 0.52 {

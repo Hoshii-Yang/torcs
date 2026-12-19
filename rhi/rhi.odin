@@ -83,7 +83,7 @@ Pipeline :: struct {
 	vao: u32,
 }
 
-// Per-frame lighting block, std140 layout (mat4 + vec4s, 384 bytes).
+// Per-frame lighting block, std140 layout (mat4 + vec4s, 400 bytes).
 // sun_dir.xyz points TOWARD the sun; w = shadow sampling enabled.
 // sun_color.rgb is the diffuse light colour, w = shadow strength 0..1.
 // ambient.rgb ambient light, w = fog enabled. fog_params =
@@ -129,6 +129,10 @@ Frame_Uniforms :: struct {
 	// (IBL diffuse strength, road reflection scale,
 	// scene specular scale, unused).
 	tune4:        [4]f32,
+	// alpha 1.0.9 procedural cloud layer (graphics.cfg): sky_cloud =
+	// (cover 0..1, opacity, scale, softness). Appended at the end so
+	// every earlier offset is unchanged for the other programs.
+	sky_cloud:    [4]f32,
 }
 
 Device :: struct {

@@ -40,7 +40,8 @@ glyph :: proc(ch: rune) -> Glyph {
 	case 'V': return Glyph{segs = {{0,5,2,0},{2,0,3,5},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 2}
 	case 'C': return Glyph{segs = {{3,5,0,5},{0,5,0,0},{0,0,3,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 3}
 	case 'O': return Glyph{segs = {{0,0,3,0},{3,0,3,5},{3,5,0,5},{0,5,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 4}
-	case 'I': return Glyph{segs = {{1,5,2,5},{2,5,2,0},{1,0,3,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 3}
+	case '%': return Glyph{segs = {{0,5,1,5},{1,5,1,4},{1,4,0,4},{0,4,0,5},{3,5,0,0},{2,1,3,1},{3,1,3,0},{3,0,2,0}}, n = 8}
+	case 'I': return Glyph{segs = {{0,5,3,5},{1,5,1,0},{0,0,3,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 3}
 	case 'F': return Glyph{segs = {{3,5,0,5},{0,5,0,0},{0,3,2,3},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 3}
 	case 'W': return Glyph{segs = {{0,5,1,0},{1,0,2,3},{2,3,3,0},{3,0,3,5},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 4}
 	case 'J': return Glyph{segs = {{3,5,3,1},{3,1,1,0},{1,0,0,1},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 3}
@@ -50,6 +51,8 @@ glyph :: proc(ch: rune) -> Glyph {
 	case 'Z': return Glyph{segs = {{0,5,3,5},{3,5,0,0},{0,0,3,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 3}
 	case '>': return Glyph{segs = {{0,5,3,2},{3,2,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 2}
 	case '<': return Glyph{segs = {{3,5,0,2},{0,2,3,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 2}
+	case '*': return Glyph{segs = {{1,5,1,0},{0,4,3,1},{3,4,0,1},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 3}
+	case '=': return Glyph{segs = {{0,4,3,4},{0,1,3,1},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 2}
 	case '+': return Glyph{segs = {{0,2,3,2},{2,5,2,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 2}
 	case '(': return Glyph{segs = {{3,5,1,3},{1,3,3,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 2}
 	case ')': return Glyph{segs = {{0,5,2,3},{2,3,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}, n = 2}
@@ -74,10 +77,20 @@ hud_set_viewport :: proc(win_w, win_h: int) {
 
 // Append HUD text as quads in NDC. x,y = top-left, scale = glyph height in NDC.
 hud_text :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32, text: string, x, y, scale0: f32, color: [3]f32) {
+	hud_text_ex(verts, indices, text, x, y, scale0, color, 0.09)
+}
+
+// Bold variant for the main menu (same 3x5 stroke font, thicker
+// strokes); dashboard/HUD keep the regular weight.
+hud_text_bold :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32, text: string, x, y, scale0: f32, color: [3]f32) {
+	hud_text_ex(verts, indices, text, x, y, scale0, color, 0.13)
+}
+
+hud_text_ex :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32, text: string, x, y, scale0: f32, color: [3]f32, thick_frac: f32) {
 	scale := scale0 * hud_y_shrink
 	xscale := scale0 * hud_x_corr * hud_y_shrink
 	cx := x
-	thick := scale * 0.09
+	thick := scale * thick_frac
 	for ch0 in text {
 		ch := ch0
 		if ch >= 'a' && ch <= 'z' { ch -= 32 }
