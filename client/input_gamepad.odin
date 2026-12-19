@@ -27,6 +27,7 @@ package main
 //   right-stick click         camera cycle (alt)
 // Menu map: dpad + left stick (repeat), SOUTH confirm, EAST back,
 // NORTH = TAB (track/car page flip), L1/R1 = page up/down in lists,
+// WEST = T / L3 = W (track-page TIME / WEATHER chips),
 // START confirm, BACK back.
 //
 // Tuning lives in input.cfg (own file: settings.cfg is rewritten
@@ -346,7 +347,9 @@ pad_menu_key :: proc(b: Pad_Button) -> sdl.Keycode {
 	case .North: return sdl.K_TAB
 	case .Left_Shoulder: return sdl.K_PAGEUP
 	case .Right_Shoulder: return sdl.K_PAGEDOWN
-	case .West, .Guide, .Left_Stick, .Right_Stick, .Touchpad:
+	case .West: return sdl.K_T // Square/X: TIME chip (track page)
+	case .Left_Stick: return sdl.K_W // L3: WEATHER chip (track page)
+	case .Guide, .Right_Stick, .Touchpad:
 	}
 	return 0
 }

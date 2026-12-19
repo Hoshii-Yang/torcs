@@ -22,7 +22,7 @@ import "../track"
 import "../rhi"
 import "../vehicle"
 
-MENU_VERSION :: "ALPHA 1.0.9"
+MENU_VERSION :: "ALPHA 2.0.0"
 SETTINGS_PATH :: "settings.cfg"
 
 Menu_Page :: enum { Home, Tracks, Cars, Settings }
@@ -72,9 +72,9 @@ Menu_State :: struct {
 }
 
 HOME_ITEMS := [?]string{"START DRIVING", "TRACK SELECT", "CAR SELECT", "SETTINGS", "QUIT"}
-SETTINGS_ROWS :: 15
+SETTINGS_ROWS :: 16
 SETTINGS_TOP :: 0.52
-SETTINGS_STEP :: 0.076
+SETTINGS_STEP :: 0.070
 
 menu_init :: proc(m: ^Menu_State, cat: ^content.Catalog, sel_track, sel_car: int) {
 	m.page = .Home
@@ -174,8 +174,32 @@ menu_cycle_category :: proc(m: ^Menu_State, cat: ^content.Catalog, tracks: bool,
 // ---- settings model ----
 
 RES_OPTIONS := [?][2]int{{960, 540}, {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}}
-TIME_OPTIONS := [?]string{"", "morning", "noon", "dusk"}
-WEATHER_OPTIONS := [?]string{"clear", "overcast"}
+TIME_OPTIONS := [?]string{"", "noon", "dusk", "night", "morning"}
+WEATHER_OPTIONS := [?]string{"clear", "overcast", "fog"}
+
+// Display names for the stored time/weather states (plan Phase
+// 3.5: TIME <DAY/DUSK/NIGHT> WEATHER <CLEAR/OVERCAST/FOG>).
+// Stored "noon" displays as DAY and "" as TRACK (track default);
+// "night"/"fog" persist in settings.cfg now, rendering is wired
+// by the lighting line (unknown presets fall back to track env).
+menu_time_name :: proc(preset: string) -> string {
+	switch preset {
+	case "": return "TRACK"
+	case "noon": return "DAY"
+	case "dusk": return "DUSK"
+	case "night": return "NIGHT"
+	case "morning": return "MORNING"
+	}
+	return "TRACK"
+}
+
+menu_weather_name :: proc(weather: string) -> string {
+	switch weather {
+	case "overcast": return "OVERCAST"
+	case "fog": return "FOG"
+	}
+	return "CLEAR"
+}
 
 settings_row_label :: proc(row: int) -> string {
 	switch row {
@@ -194,6 +218,7 @@ settings_row_label :: proc(row: int) -> string {
 	case 12: return "SUN GLOW"
 	case 13: return "TOUCH UI"
 	case 14: return "MENU THEME"
+	case 15: return "GAMEPAD"
 	}
 	return ""
 }
@@ -215,13 +240,14 @@ settings_row_value :: proc(cfg: ^Client_Config, row: int) -> string {
 	case 5: return l.msaa <= 1 ? "OFF" : fmt.tprintf("%dX", l.msaa)
 	case 6: return l.aniso <= 1 ? "OFF" : fmt.tprintf("%.0fX", l.aniso)
 	case 7: return fmt.tprintf("%.0f%%", l.render_scale * 100)
-	case 8: return l.preset == "" ? "TRACK" : strings.to_upper(l.preset, context.temp_allocator)
-	case 9: return l.weather == "overcast" ? "OVERCAST" : "CLEAR"
+	case 8: return menu_time_name(l.preset)
+	case 9: return menu_weather_name(l.weather)
 	case 10: return l.reflections > 0 ? "ON" : "OFF"
 	case 11: return l.blob_shadow ? "ON" : "OFF"
 	case 12: return l.bloom > 0 ? "ON" : "OFF"
 	case 13: return touch_ui_mode_name(l.touch_ui)
 	case 14: return menu_theme_name(cfg.menu_theme)
+	case 15: return pad_display == "" ? "NONE" : pad_display
 	}
 	return ""
 }
@@ -347,7 +373,9 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		l.preset = TIME_OPTIONS[(pos + delta) %% len(TIME_OPTIONS)]
 		return .Settings_Light
 	case 9:
-		l.weather = l.weather == "overcast" ? "clear" : "overcast"
+		pos := 0
+		for v, i in WEATHER_OPTIONS { if v == l.weather { pos = i; break } }
+		l.weather = WEATHER_OPTIONS[(pos + delta) %% len(WEATHER_OPTIONS)]
 		return .Settings_Light
 	case 10:
 		l.reflections = l.reflections > 0 ? 0 : 0.7
@@ -372,6 +400,8 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 	case 14:
 		cfg.menu_theme = (cfg.menu_theme + delta) %% 3
 		return .None // next menu rebuild picks the theme up
+	case 15:
+		return .None // GAMEPAD row is read-only (detected type)
 	}
 	return .None
 }
@@ -423,8 +453,10 @@ settings_load :: proc(cfg: ^Client_Config) {
 		case "msaa": l.msaa, _ = strconv.parse_int(val)
 		case "aniso":
 			v, _ := strconv.parse_f32(val); l.aniso = v
-		case "time": l.preset = strings.clone(val)
-		case "weather": l.weather = strings.clone(val)
+		case "time":
+			for v in TIME_OPTIONS { if v == val { l.preset = strings.clone(val) } }
+		case "weather":
+			for v in WEATHER_OPTIONS { if v == val { l.weather = strings.clone(val) } }
 		case "reflections": l.reflections, _ = strconv.parse_f32(val)
 		case "bloom": l.bloom, _ = strconv.parse_f32(val)
 		case "render_scale":
@@ -559,6 +591,7 @@ MENU_PANEL_TOP := [3]f32{0.07, 0.11, 0.20}
 MENU_BORDER := [3]f32{0.16, 0.30, 0.55}
 MENU_STRIPE := [3]f32{0.045, 0.07, 0.13}
 MENU_THEME_CUR := 0
+MENU_PREVIEW_BG := [3]f32{0.03, 0.06, 0.12}
 
 menu_theme_name :: proc(theme: int) -> string {
 	switch theme {
@@ -588,6 +621,7 @@ menu_apply_theme :: proc(theme: int) {
 		MENU_PANEL_TOP = {0.02, 0.05, 0.02}
 		MENU_BORDER = {0.10, 0.85, 0.25}
 		MENU_STRIPE = {0.03, 0.08, 0.03}
+		MENU_PREVIEW_BG = {0.01, 0.04, 0.01}
 	case 2: // Metro: flat WP blue tiles on near-black
 		GT_BLUE = {0.0, 0.47, 0.84}
 		MENU_ACCENT_LIGHT = {0.20, 0.65, 1.0}
@@ -597,6 +631,7 @@ menu_apply_theme :: proc(theme: int) {
 		MENU_PANEL_TOP = {0.05, 0.05, 0.07}
 		MENU_BORDER = {0.05, 0.05, 0.07}
 		MENU_STRIPE = {0.09, 0.09, 0.11}
+		MENU_PREVIEW_BG = {0.08, 0.08, 0.10}
 	case: // XMB: GT blue gradient (default)
 		GT_BLUE = {0.10, 0.35, 0.85}
 		MENU_ACCENT_LIGHT = {0.25, 0.58, 1.0}
@@ -606,6 +641,7 @@ menu_apply_theme :: proc(theme: int) {
 		MENU_PANEL_TOP = {0.07, 0.11, 0.20}
 		MENU_BORDER = {0.16, 0.30, 0.55}
 		MENU_STRIPE = {0.045, 0.07, 0.13}
+		MENU_PREVIEW_BG = {0.03, 0.06, 0.12}
 	}
 }
 
@@ -805,10 +841,10 @@ menu_draw_car_preview :: proc(m: ^Menu_State, x0, y0, x1, y1: f32) {
 	// glasshouse
 	menu_tri(m, {x0 + 0.40 * w, y0 + 0.52 * h},
 		{x0 + 0.47 * w, y0 + 0.76 * h}, {x0 + 0.56 * w, y0 + 0.76 * h},
-		{0.55, 0.75, 1.0})
+		MENU_ACCENT_LIGHT)
 	menu_tri(m, {x0 + 0.40 * w, y0 + 0.52 * h},
 		{x0 + 0.56 * w, y0 + 0.76 * h}, {x0 + 0.68 * w, y0 + 0.52 * h},
-		{0.55, 0.75, 1.0})
+		MENU_ACCENT_LIGHT)
 	// wheels: octagon discs (ry compensates 16:9 NDC anisotropy)
 	for wx in ([?]f32{0.22, 0.78}) {
 		cx, cy := x0 + wx * w, y0 + 0.16 * h
@@ -830,7 +866,7 @@ menu_draw_car_preview :: proc(m: ^Menu_State, x0, y0, x1, y1: f32) {
 // Label + GT-blue bar (frac clamped 0..1) for car spec preview.
 menu_spec_bar :: proc(m: ^Menu_State, label: string, frac: f32, y: f32) {
 	hud_text_bold(&m.verts, &m.indices, label, 0.22, y, 0.045, MENU_GREY)
-	menu_quad(m, 0.44, y - 0.045, 0.92, y - 0.005, {0.10, 0.14, 0.22})
+	menu_quad(m, 0.44, y - 0.045, 0.92, y - 0.005, MENU_STRIPE)
 	menu_quad(m, 0.44, y - 0.045, 0.44 + 0.48 * clamp(frac, 0, 1),
 		y - 0.005, GT_BLUE)
 }
@@ -852,6 +888,11 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 					{0.05, 0.05, 0.05})
 			}
 		}
+		// RGUI green pixel frame around the whole screen.
+		menu_quad(m, -1, 0.985, 1, 1, GT_BLUE)
+		menu_quad(m, -1, -1, 1, -0.985, GT_BLUE)
+		menu_quad(m, -1, -1, -0.992, 1, GT_BLUE)
+		menu_quad(m, 0.992, -1, 1, 1, GT_BLUE)
 	} else if cfg.menu_theme == 2 {
 		menu_quad(m, -1, -1, 1, 1, {0.04, 0.04, 0.06})
 	} else {
@@ -923,7 +964,11 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 					menu_quad(m, x0, y1 - 0.015, x1, y1, MENU_WHITE)
 				}
 				hud_text_bold(&m.verts, &m.indices, item, x0 + 0.04,
-					y1 - 0.06, i == 0 ? 0.062 : 0.052, MENU_WHITE)
+					y1 - 0.06, i == 0 ? 0.052 : 0.048, MENU_WHITE)
+				tile_icons := [?]string{">", "O", "=", "*", "X"}
+				hud_text_bold(&m.verts, &m.indices, tile_icons[i],
+					x1 - 0.10, y0 + 0.13, 0.075,
+					menu_lerp_color(col, MENU_WHITE, 0.55))
 				if i == 0 {
 					menu_draw_car_preview(m, x0 + 0.05, y0 + 0.22,
 						x1 - 0.05, y0 + 0.48)
@@ -943,9 +988,44 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 						x0 + 0.04, y0 + 0.10, 0.045, MENU_WHITE)
 				}
 			}
-			hud_text_bold(&m.verts, &m.indices, "METRO", -0.97, -0.20, 0.05,
+			// Info tile row filling the lower half: track / car /
+			// scene state (same data as the XMB preview card).
+			info_tiles := [3]struct{label, value: string}{
+				{"TRACK", fmt.tprintf("%.2f KM %d TURNS",
+					m.track_length / 1000, m.track_turns)},
+				{"CAR", fmt.tprintf("%.0f HP %.0f KG", m.car_hp, m.car_mass)},
+				{"SCENE", fmt.tprintf("%s %s", menu_time_name(cfg.lighting.preset),
+					menu_weather_name(cfg.lighting.weather))},
+			}
+			for tile, ti in info_tiles {
+				tx0 := -0.97 + f32(ti) * 0.655
+				menu_quad(m, tx0, -0.52, tx0 + 0.625, -0.16,
+					ti == 2 ? [3]f32{0.10, 0.30, 0.45} : [3]f32{0.13, 0.13, 0.16})
+				hud_text_bold(&m.verts, &m.indices, tile.label,
+					tx0 + 0.04, -0.22, 0.042, MENU_DIM)
+				hud_text_bold(&m.verts, &m.indices, tile.value,
+					tx0 + 0.04, -0.34, 0.048, MENU_WHITE)
+			}
+			hud_text_bold(&m.verts, &m.indices, "METRO", -0.97, -0.64, 0.045,
 				MENU_DIM)
 		} else {
+			if cfg.menu_theme == 0 {
+				// XMB horizontal icon bar: selected icon enlarged
+				// and lit, vertical list below is the sub-menu.
+				bar_icons := [?]string{">", "O", "=", "*", "X"}
+				for icon, i in bar_icons {
+					cx := -0.72 + f32(i) * 0.36
+					sel_i := i == m.home_cursor
+					half := sel_i ? f32(0.075) : f32(0.05)
+					menu_quad(m, cx - half, 0.665 - half * 0.55,
+						cx + half, 0.665 + half * 0.55,
+						sel_i ? MENU_WHITE : MENU_BORDER)
+					hud_text_bold(&m.verts, &m.indices, icon,
+						cx - half * 0.45, 0.665 + half * 0.45,
+						sel_i ? 0.07 : 0.048,
+						sel_i ? GT_BLUE : MENU_WHITE)
+				}
+			}
 			// left menu panel + right selection preview card
 			menu_panel(m, -0.97, -0.62, -0.06, 0.62)
 			for item, i in HOME_ITEMS {
@@ -971,7 +1051,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 						-0.885, y - 0.005, isz,
 						i == m.home_cursor ? GT_BLUE : MENU_WHITE)
 				}
-				hud_text_bold(&m.verts, &m.indices, item, -0.78, y, 0.064,
+				hud_text_bold(&m.verts, &m.indices, item, -0.79, y, 0.056,
 					i == m.home_cursor ? MENU_WHITE : MENU_GREY)
 			}
 			hud_text_bold(&m.verts, &m.indices, "SELECTED", -0.94, -0.42, 0.04,
@@ -991,7 +1071,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 					fmt.tprintf("%.2f KM  %d TURNS", m.track_length / 1000,
 						m.track_turns), 0.08, 0.44, 0.042, MENU_ACCENT_LIGHT)
 			}
-			menu_quad(m, 0.06, 0.02, 0.93, 0.38, {0.03, 0.06, 0.12})
+			menu_quad(m, 0.06, 0.02, 0.93, 0.38, MENU_PREVIEW_BG)
 			menu_draw_track_preview(m, 0.09, 0.05, 0.90, 0.35)
 			cname := sel_c.name
 			if len(cname) > 22 { cname = cname[:22] }
@@ -999,7 +1079,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			hud_text_bold(&m.verts, &m.indices,
 				fmt.tprintf("%.0f HP  %.0f KG", m.car_hp, m.car_mass),
 				0.08, -0.18, 0.042, MENU_ACCENT_LIGHT)
-			menu_quad(m, 0.06, -0.58, 0.93, -0.24, {0.03, 0.06, 0.12})
+			menu_quad(m, 0.06, -0.58, 0.93, -0.24, MENU_PREVIEW_BG)
 			menu_draw_car_preview(m, 0.10, -0.55, 0.89, -0.27)
 		}
 	case .Tracks, .Cars:
@@ -1039,7 +1119,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		}
 		// scrollbar: track + thumb for the visible window
 		if len(list) > MENU_ROWS {
-			menu_quad(m, 0.105, -0.58, 0.12, 0.52, {0.08, 0.13, 0.24})
+			menu_quad(m, 0.105, -0.58, 0.12, 0.52, MENU_STRIPE)
 			frac := f32(MENU_ROWS) / f32(len(list))
 			thumb_h := 1.10 * frac
 			thumb_y := 0.52 - thumb_h -
@@ -1059,13 +1139,13 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			name := sel_t.name
 			if len(name) > 20 { name = name[:20] }
 			hud_text_bold(&m.verts, &m.indices, name, 0.22, 0.42, 0.06, MENU_WHITE)
-			menu_quad(m, 0.20, -0.04, 0.93, 0.32, {0.03, 0.06, 0.12})
+			menu_quad(m, 0.20, -0.04, 0.93, 0.32, MENU_PREVIEW_BG)
 			// preview grid
 			for gi in 1 ..< 4 {
 				gx := 0.20 + f32(gi) * 0.1825
-				menu_quad(m, gx, -0.04, gx + 0.002, 0.32, {0.07, 0.12, 0.22})
+				menu_quad(m, gx, -0.04, gx + 0.002, 0.32, MENU_BORDER)
 				gy := -0.04 + f32(gi) * 0.09
-				menu_quad(m, 0.20, gy, 0.93, gy + 0.003, {0.07, 0.12, 0.22})
+				menu_quad(m, 0.20, gy, 0.93, gy + 0.003, MENU_BORDER)
 			}
 			menu_draw_track_preview(m, 0.23, -0.01, 0.90, 0.29)
 			if m.track_length > 0 {
@@ -1090,10 +1170,10 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			if len(name) > 20 { name = name[:20] }
 			hud_text_bold(&m.verts, &m.indices, name, 0.22, 0.42, 0.06, MENU_WHITE)
 			info := menu_car_info(m, cat)
-			menu_quad(m, 0.20, 0.02, 0.93, 0.32, {0.03, 0.06, 0.12})
+			menu_quad(m, 0.20, 0.02, 0.93, 0.32, MENU_PREVIEW_BG)
 			for gi in 1 ..< 4 {
 				gx := 0.20 + f32(gi) * 0.1825
-				menu_quad(m, gx, 0.02, gx + 0.002, 0.32, {0.07, 0.12, 0.22})
+				menu_quad(m, gx, 0.02, gx + 0.002, 0.32, MENU_BORDER)
 			}
 			menu_draw_car_preview(m, 0.24, 0.05, 0.89, 0.29)
 			hud_text_bold(&m.verts, &m.indices, info, 0.22, -0.06, 0.045, MENU_WHITE)
@@ -1144,12 +1224,19 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			hud_text_bold(&m.verts, &m.indices, settings_row_label(row), -0.92, y, 0.052,
 				row == m.settings_cursor ? MENU_WHITE : MENU_GREY)
 			// value chip
-			chip := [3]f32{0.05, 0.09, 0.17}
-			if row == m.settings_cursor { chip = {0.06, 0.16, 0.38} }
+			chip := MENU_STRIPE
+			if row == m.settings_cursor {
+				chip = menu_lerp_color(MENU_PANEL_TOP, GT_BLUE, 0.45)
+			}
 			menu_quad(m, 0.26, y - 0.058, 0.80, y + 0.012, chip)
 			val := settings_row_value(cfg, row)
-			hud_text_bold(&m.verts, &m.indices,
-				fmt.tprintf("< %s >", val), 0.30, y, 0.052, MENU_WHITE)
+			if row == 15 { // read-only detected pad, may be long
+				hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
+					len(val) > 16 ? 0.034 : 0.052, MENU_WHITE)
+			} else {
+				hud_text_bold(&m.verts, &m.indices,
+					fmt.tprintf("< %s >", val), 0.30, y, 0.052, MENU_WHITE)
+			}
 		}
 		hud_text_bold(&m.verts, &m.indices, "SAVED TO SETTINGS.CFG",
 			-0.94, -0.72, 0.045, MENU_DIM)
@@ -1159,15 +1246,17 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		{"LEFT/RIGHT", "CHANGE"}, {"ENTER", "OK"}, {"ESC", "BACK"}}
 	hx := f32(-0.96)
 	for h in hints {
-		kw := f32(len(h[0])) * 0.027 + 0.02
+		kw := f32(len(h[0])) * 0.024 + 0.02
 		menu_quad(m, hx, -0.975, hx + kw, -0.905,
 			menu_lerp_color({0, 0, 0}, GT_BLUE, 0.55))
-		hud_text_bold(&m.verts, &m.indices, h[0], hx + 0.01, -0.915, 0.034,
+		hud_text_bold(&m.verts, &m.indices, h[0], hx + 0.01, -0.918, 0.030,
 			MENU_WHITE)
-		hx += kw + 0.015
-		hud_text_bold(&m.verts, &m.indices, h[1], hx, -0.915, 0.034, MENU_GREY)
-		hx += f32(len(h[1])) * 0.027 + 0.04
+		hx += kw + 0.012
+		hud_text_bold(&m.verts, &m.indices, h[1], hx, -0.918, 0.030, MENU_GREY)
+		hx += f32(len(h[1])) * 0.024 + 0.032
 	}
+	hud_text_bold(&m.verts, &m.indices, MENU_VERSION, 0.74, -0.918, 0.030,
+		MENU_DIM)
 }
 
 draw_main_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,

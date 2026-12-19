@@ -136,6 +136,8 @@ test_pad_menu_and_drive_edges :: proc(t: ^testing.T) {
 	testing.expect(t, pad_menu_key(.Left_Shoulder) == sdl.K_PAGEUP)
 	testing.expect(t, pad_menu_key(.Right_Shoulder) == sdl.K_PAGEDOWN)
 	testing.expect(t, pad_menu_key(.Start) == sdl.K_RETURN)
+	testing.expect(t, pad_menu_key(.West) == sdl.K_T)      // Square/X: TIME chip
+	testing.expect(t, pad_menu_key(.Left_Stick) == sdl.K_W) // L3: WEATHER chip
 	// Driving events: shoulders/dpad shift, Triangle/Y camera,
 	// Options/Start pause, Share/Back reset.
 	ev := pad_drive_events({.Right_Shoulder})

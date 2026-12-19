@@ -423,7 +423,8 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		// Time/weather chips under the info card (tracks only).
 		if tracks && y >= -0.82 && y <= -0.66 && x >= 0.16 {
 			row := x < 0.58 ? 8 : 9
-			act := settings_adjust(cfg, row, 1)
+			mid := row == 8 ? f32(0.355) : f32(0.775)
+			act := settings_adjust(cfg, row, x < mid ? -1 : 1)
 			settings_save(cfg)
 			return act
 		}

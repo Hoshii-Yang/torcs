@@ -119,3 +119,46 @@ test_track_car_info_together :: proc(t: ^testing.T) {
 	testing.expect(t, m.track_outline_n > 10)
 	delete(m.car_info)
 }
+
+@(test)
+test_time_weather_rows :: proc(t: ^testing.T) {
+	cfg: Client_Config
+	cfg.lighting = lighting_defaults()
+	// TIME cycles TRACK -> DAY(noon) -> DUSK -> NIGHT -> MORNING.
+	testing.expect(t, settings_row_value(&cfg, 8) == "TRACK")
+	_ = settings_adjust(&cfg, 8, 1)
+	testing.expect(t, cfg.lighting.preset == "noon" &&
+		settings_row_value(&cfg, 8) == "DAY")
+	_ = settings_adjust(&cfg, 8, 1)
+	testing.expect(t, settings_row_value(&cfg, 8) == "DUSK")
+	act := settings_adjust(&cfg, 8, 1)
+	testing.expect(t, act == .Settings_Light &&
+		cfg.lighting.preset == "night" &&
+		settings_row_value(&cfg, 8) == "NIGHT")
+	_ = settings_adjust(&cfg, 8, -1)
+	testing.expect(t, settings_row_value(&cfg, 8) == "DUSK")
+	// WEATHER cycles CLEAR -> OVERCAST -> FOG -> CLEAR.
+	testing.expect(t, settings_row_value(&cfg, 9) == "CLEAR")
+	_ = settings_adjust(&cfg, 9, 1)
+	testing.expect(t, settings_row_value(&cfg, 9) == "OVERCAST")
+	_ = settings_adjust(&cfg, 9, 1)
+	testing.expect(t, cfg.lighting.weather == "fog" &&
+		settings_row_value(&cfg, 9) == "FOG")
+	_ = settings_adjust(&cfg, 9, 1)
+	testing.expect(t, settings_row_value(&cfg, 9) == "CLEAR")
+	_ = settings_adjust(&cfg, 9, -1)
+	testing.expect(t, settings_row_value(&cfg, 9) == "FOG")
+}
+
+@(test)
+test_gamepad_settings_row :: proc(t: ^testing.T) {
+	cfg: Client_Config
+	testing.expect(t, SETTINGS_ROWS == 16 &&
+		settings_row_label(15) == "GAMEPAD")
+	testing.expect(t, settings_row_value(&cfg, 15) == "NONE")
+	// Read-only: adjusting changes nothing, no reload action.
+	testing.expect(t, settings_adjust(&cfg, 15, 1) == .None)
+	// Last row still fits the settings panel (bottom -0.62).
+	y := SETTINGS_TOP - f32(SETTINGS_ROWS - 1) * SETTINGS_STEP
+	testing.expect(t, y - 0.064 > -0.62)
+}
