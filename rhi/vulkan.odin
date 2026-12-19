@@ -61,9 +61,10 @@ Vk_Program :: struct {
 	fs: vk.ShaderModule,
 	// push-constant block, mirrors vulkan_spirv.odin layout
 	push: struct {
-		mvp:     [16]f32,
-		use_tex: i32,
-		_pad:    [3]i32,
+		mvp:        [16]f32,
+		use_tex:    i32,
+		alpha_test: i32,
+		_pad:       [2]i32,
 	},
 }
 
@@ -1039,8 +1040,12 @@ vk_uniform_mat4 :: proc(dev: ^Device, prog: Program, name: cstring, m: ^[16]f32)
 
 @(private)
 vk_uniform_i32 :: proc(dev: ^Device, prog: Program, name: cstring, v: i32) {
-	if string(name) != "u_use_tex" { return }
-	if p := vk_program(dev, prog); p != nil { p.push.use_tex = v }
+	p := vk_program(dev, prog)
+	if p == nil { return }
+	switch string(name) {
+	case "u_use_tex": p.push.use_tex = v
+	case "u_alpha_test": p.push.alpha_test = v
+	}
 }
 
 @(private)

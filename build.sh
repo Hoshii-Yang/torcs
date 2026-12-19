@@ -28,6 +28,11 @@ build_sweep() {
 	echo "[build] build/sweep"
 }
 
+build_vkprobe() {
+	"$ODIN" build "$ROOT/tools/vkprobe" -out:"$ROOT/build/vkprobe" -extra-linker-flags:"-L$HOME/workspace/tools/sdl3/lib -Wl,-rpath,$HOME/workspace/tools/sdl3/lib"
+	echo "[build] build/vkprobe"
+}
+
 build_golden() {
 	"$ODIN" build "$ROOT/tools/golden" -out:"$ROOT/build/golden"
 	echo "[build] build/golden"
@@ -50,6 +55,7 @@ case "$MODE" in
 	release) build_release ;;
 	test) build_test ;;
 	golden) build_golden ;;
+	vkprobe) build_vkprobe ;;
 	sweep) build_sweep ;;
 	game) build_game ;;
 	host) build_host ;;
