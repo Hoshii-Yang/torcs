@@ -233,8 +233,7 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		// touch; glass keeps its colour. (No taillight exclusion:
 		// pink/red paint texels match the taillight heuristic.)
 		if (is_car && glass < 0.5) {
-			albedo = saturate3(albedo * 0.86,
-				1.0 - 0.55 * grade_amt * u_tune.w);
+			albedo *= 0.92; // GT4: brightness only, saturation left to grade
 		}
 	}
 	float3 c;
@@ -280,7 +279,7 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float3 ibl = n.z >= 0.0 ?
 				lerp(u_sky_horizon.xyz, u_sky_zenith.xyz * 1.15, n.z) :
 				lerp(u_sky_horizon.xyz, ground, -n.z);
-			amb_light += ibl * (u_tune4.x * 0.32 * (is_car ? 0.55 : 1.0));
+			amb_light += ibl * (u_tune4.x * 0.32 * (is_car ? 0.0 : 1.0));
 		}
 		float diff_term = pow(ndl, 1.30) + 0.08 * wrap;
 		c = albedo * (u_mat_emis_flags.xyz +

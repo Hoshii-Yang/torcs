@@ -213,8 +213,7 @@ void main() {
 		// touch; glass keeps its colour. (No taillight exclusion:
 		// pink/red paint texels match the taillight heuristic.)
 		if (is_car && glass < 0.5) {
-			albedo = saturate3(albedo * 0.86,
-				1.0 - 0.55 * grade_amt * u_tune.w);
+			albedo *= 0.92; // GT4: brightness only, saturation left to grade
 		}
 	}
 	vec3 c;
@@ -279,7 +278,7 @@ void main() {
 			vec3 ibl = n.z >= 0.0 ?
 				mix(u_sky_horizon.rgb, u_sky_zenith.rgb * 1.15, n.z) :
 				mix(u_sky_horizon.rgb, ground, -n.z);
-			amb_light += ibl * (u_tune4.x * 0.32 * (is_car ? 0.55 : 1.0)); // paint-film: car diffuse IBL halved
+			amb_light += ibl * (u_tune4.x * 0.32 * (is_car ? 0.0 : 1.0)); // GT4: car takes no IBL wash, scene only
 		}
 		float diff_term = pow(ndl, 1.30) + 0.08 * wrap;
 		c = albedo * (u_mat_emis_flags.rgb +
