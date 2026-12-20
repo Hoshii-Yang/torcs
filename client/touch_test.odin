@@ -144,12 +144,18 @@ test_menu_touch_hit :: proc(t: ^testing.T) {
 	act := menu_touch_tap(&m, &cat, &cfg, 0.25, 0.52)
 	testing.expect(t, act == .None && m.page == .Settings &&
 		m.home_cursor == 3)
-	// Settings: tap row 2 (NDC y 0.335 -> ny 0.332) selects only;
-	// tap again on the right half adjusts (+1) and returns action.
-	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.332)
+	// Settings: tap row 2 (NDC y 0.415 -> ny 0.2925, 17-row
+	// geometry) selects only; tap again right half adjusts (+1).
+	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.2925)
 	testing.expect(t, m.settings_cursor == 2)
-	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.332)
+	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.2925)
 	testing.expect(t, act == .Settings_Window)
+	// CONTENT DOWNLOAD row 16 (NDC y -0.425 -> ny 0.7125): tap
+	// selects, tap again triggers the download action.
+	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.7125)
+	testing.expect(t, m.settings_cursor == 16)
+	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.7125)
+	testing.expect(t, act == .Content_Download)
 	// Footer tap goes back home.
 	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.97)
 	testing.expect(t, m.page == .Home)

@@ -193,6 +193,7 @@ test_content_download_row :: proc(t: ^testing.T) {
 	testing.expect(t, content_fmt_eta(161) == "02:41")
 	testing.expect(t, content_fmt_eta(-1) == "--:--")
 	testing.expect(t, content_fmt_eta(3661) == "1:01:01")
+	delete(content_dl.current)
 	content_dl = {}
 }
 
