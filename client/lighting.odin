@@ -134,7 +134,7 @@ lighting_defaults :: proc() -> Lighting {
 		touch_alpha = 0.35,
 		render_scale = 1,
 		env_ibl = 0.35,
-		road_reflection = 0.35,
+		road_reflection = 0, // GT4/RR3 matte asphalt default; slider can add
 		scene_specular = 0.45,
 		cloud_cover = 0.40,
 		cloud_opacity = 0.92,
@@ -144,7 +144,7 @@ lighting_defaults :: proc() -> Lighting {
 		ambient_floor = 0.08,
 		ao_strength = 1.15,
 		coat_strength = 0, // deprecated alpha2.1.1: coat shell deleted (GT4 three layers); cfg key kept, ignored
-		scene_reflection = 0.5,
+		scene_reflection = 0.25, // GT4 phase5: no x2 hidden gain
 		env_neutral = 0, // deprecated alpha2.1.1: desat deleted; blue handled by env bake/tint
 		saturation = 0.92,
 		camera_back = 6.8,

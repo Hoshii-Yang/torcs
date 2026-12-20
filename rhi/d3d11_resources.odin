@@ -300,8 +300,6 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 				// GT4/RR3: one spec lobe only (see GLSL twin).
 				spec *= glass_pass ? 0.45 : 1.0 + glass * 1.6;
 			}
-				if ((flags & 64) != 0)
-				spec += pow(ndh, 42.0) * 0.08 * u_tune4.y;
 			if ((flags & 128) != 0) {
 				float fres_g = pow(1.0 - max(dot(n, v), 0.0), 3.0);
 				spec += fres_g * 0.25 * u_tune4.z;
@@ -322,9 +320,8 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 		float refl = glass_pass ? u_tune.z * 0.55 :
 			max(u_mat_spec.w, glass * 0.95);
 		bool is_road = (flags & 64) != 0;
-		if (is_road) refl = max(refl, 0.22 * u_tune4.y);
-		if ((flags & 128) != 0) refl = max(refl, 0.36 * u_tune5.x);
-		if (!is_car && !is_road) refl = min(refl, 0.25) * u_tune5.x * 2.0;
+		if (is_road) refl += 0.22 * u_tune4.y; // default 0 matte; ROAD REFL slider adds back
+		if (!is_car && !is_road) refl = min(refl, 0.25) * u_tune5.x;
 		if (u_env_params.x > 0.0 && refl > 0.0) {
 			float3 rdir = reflect(-v, n);
 			float2 euv = float2(atan2(rdir.y, rdir.x) * 0.15915494 + 0.5,
@@ -337,8 +334,7 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 				max(lod, 0.0)).rgb;
 			env *= lerp(0.42, 1.06, rdir.z * 0.5 + 0.5);
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-			float f = is_road ? 0.05 + 0.55 * fres
-				: lerp(fres, 1.0, refl * (is_car ? u_tune.y : 0.38));
+			float f = lerp(fres, 1.0, refl * (is_car ? u_tune.y : 0.38));
 			float3 tint = lerp(float3(1, 1, 1), albedo * 1.6,
 				clamp(refl * (is_car ? 0.68 * u_tune3.w : 0.35),
 					0.0, 1.0));
