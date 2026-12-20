@@ -147,9 +147,9 @@ lighting_defaults :: proc() -> Lighting {
 		scene_reflection = 0.25, // GT4 phase5: no x2 hidden gain
 		env_neutral = 0, // deprecated alpha2.1.1: desat deleted; blue handled by env bake/tint
 		saturation = 0.92,
-		camera_back = 6.8,
-		camera_height = 2.55,
-		camera_ahead = 8.5,
+		camera_back = 5.8, // RR3 chase: low, close behind/above roof
+		camera_height = 1.7,
+		camera_ahead = 9.5,
 	}
 }
 
