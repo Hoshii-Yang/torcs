@@ -451,11 +451,11 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 				}
 				menu_quad(m, x0, y0, x1, y1, col)
 				hud_text_bold(&m.verts, &m.indices,
-					settings_row_label(row), x0 + 0.035, y1 - 0.035,
-					0.036, menu_lerp_color(col, MENU_WHITE, 0.65))
+					settings_row_label(row), x0 + 0.035, y1 - 0.030,
+					0.030, menu_lerp_color(col, MENU_WHITE, 0.65))
 				val := settings_row_value(cfg, row)
 				hud_text_bold(&m.verts, &m.indices, val, x0 + 0.035,
-					y1 - 0.092, len(val) > 14 ? 0.038 : 0.052, MENU_WHITE)
+					y1 - 0.075, len(val) > 14 ? 0.030 : 0.040, MENU_WHITE)
 			}
 		} else {
 			// XMB panel list / RGUI plain terminal list (same rows).
@@ -467,19 +467,19 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 				sel_r := row == m.settings_cursor
 				if cfg.menu_theme == 1 {
 					if sel_r {
-						menu_quad(m, -0.98, y - 0.052, 0.98, y + 0.014,
+						menu_quad(m, -0.98, y - 0.040, 0.98, y + 0.012,
 							{0.02, 0.14, 0.04})
 						hud_text(&m.verts, &m.indices, ">", -0.97, y,
 							0.046, MENU_ACCENT_LIGHT)
 					}
 					hud_text(&m.verts, &m.indices,
-						settings_row_label(row), -0.90, y, 0.044,
+						settings_row_label(row), -0.90, y, 0.027,
 						sel_r ? MENU_ACCENT_LIGHT : MENU_WHITE)
 					val := settings_row_value(cfg, row)
 					text := (row == 15 || row == 16) ? val :
 						fmt.tprintf("< %s >", val)
 					hud_text(&m.verts, &m.indices, text, 0.30, y,
-						len(text) > 18 ? 0.034 : 0.044, GT_BLUE)
+						len(text) > 18 ? 0.023 : 0.027, GT_BLUE)
 				} else {
 					if sel_r {
 						menu_grad_quad(m, -0.98, y - 0.052, 0.98,
@@ -495,7 +495,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 							y + 0.005, MENU_ACCENT_LIGHT)
 					}
 					hud_text_bold(&m.verts, &m.indices,
-						settings_row_label(row), -0.92, y, 0.044,
+						settings_row_label(row), -0.92, y, 0.027,
 						sel_r ? MENU_WHITE : MENU_GREY)
 					chip := MENU_STRIPE
 					if sel_r {
@@ -505,13 +505,13 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 					val := settings_row_value(cfg, row)
 					if row == 15 {
 						hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
-							len(val) > 16 ? 0.034 : 0.044, MENU_WHITE)
+							len(val) > 16 ? 0.027 : 0.027, MENU_WHITE)
 					} else if row == 16 {
 						hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
-							0.044, MENU_WHITE)
+							0.027, MENU_WHITE)
 					} else {
 						hud_text_bold(&m.verts, &m.indices,
-							fmt.tprintf("< %s >", val), 0.30, y, 0.044,
+							fmt.tprintf("< %s >", val), 0.30, y, 0.027,
 							MENU_WHITE)
 					}
 				}
@@ -520,9 +520,9 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		// Content-download progress under the rows/tiles.
 		detail_col := MENU_ACCENT_LIGHT
 		if content_dl.state == .Failed { detail_col = {0.92, 0.38, 0.32} }
-		detail_y := cfg.menu_theme == 2 ? f32(-0.60) : f32(-0.498)
-		bar_y0 := cfg.menu_theme == 2 ? f32(-0.70) : f32(-0.594)
-		bar_y1 := cfg.menu_theme == 2 ? f32(-0.665) : f32(-0.562)
+		detail_y := cfg.menu_theme == 2 ? f32(-0.72) : f32(-0.498)
+		bar_y0 := cfg.menu_theme == 2 ? f32(-0.82) : f32(-0.594)
+		bar_y1 := cfg.menu_theme == 2 ? f32(-0.785) : f32(-0.562)
 		if cfg.menu_theme == 1 {
 			hud_text(&m.verts, &m.indices, content_dl_detail(),
 				-0.92, detail_y, 0.036, detail_col)

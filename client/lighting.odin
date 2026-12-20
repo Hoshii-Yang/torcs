@@ -77,7 +77,13 @@ Lighting :: struct {
 	sun_strength:    f32, // direct sun diffuse weight (1.35; env.w)
 	ambient_floor:   f32, // track ambient lower bound (0.08, CPU)
 	ao_strength:     f32, // contact AO scale (1; tune4.w)
-	coat_strength:   f32, // clearcoat fresnel shell (1; frontend.y)
+	coat_strength:   f32, // clearcoat fresnel shell (0.45; frontend.y)
+	// GT4 muted pass (graphics.cfg + settings sliders):
+	scene_reflection: f32, // scene-item env reflection scale (0.5; tune5.x)
+	saturation:      f32, // final grade saturation (0.92; tune5.y)
+	camera_back:     f32, // chase cam distance m (6.8)
+	camera_height:   f32, // chase cam height m (2.55)
+	camera_ahead:    f32, // chase look-ahead m (8.5)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -93,32 +99,32 @@ lighting_defaults :: proc() -> Lighting {
 		fog_end = 2600,
 		shadow_strength = 0.97,
 		tonemap = true,
-		exposure = 0.95,
-		temperature = 0.15,
+		exposure = 0.88,
+		temperature = 0.05,
 		height_fog = 0.35,
 		aniso = 8,
 		msaa = 4,
-		bloom = 0.55,
+		bloom = 0.30,
 		cascades = true,
-		reflections = 0.7,
-		sky_saturation = 2.0,
+		reflections = 0.45,
+		sky_saturation = 1.7,
 		blob_shadow = true,
 		material_grade = 1,
-		refl_car_weight = 1.10,
-		fresnel_mix = 0.44,
-		glass_factor = 0.55,
+		refl_car_weight = 0.75,
+		fresnel_mix = 0.30,
+		glass_factor = 0.40,
 		car_saturation = 1,
 		blob_scale = 1,
-		blob_alpha = 0.55, // alpha 1.0.7: 再回调 (1.0.6 0.85 仍太强, 车底灰度 26->50)
+		blob_alpha = 0.72, // GT4 pass: 0.55 read floating, 0.85 was too black
 		blob_offset = 1,
 		blob_softness = 0.65,
-		paint_flake = 0.35,
-		clearcoat = 1,
-		env_sharpness = 0.7,
+		paint_flake = 0.18,
+		clearcoat = 0.55,
+		env_sharpness = 0.3,
 		taillight_glow = 1,
 		blob_margin_x = 1.55,
 		blob_margin_y = 1.95,
-		env_tint = 2.5,
+		env_tint = 1.0,
 		dashboard = 1,
 		dashboard_scale = 1,
 		dashboard_alpha = 0.6,
@@ -126,17 +132,22 @@ lighting_defaults :: proc() -> Lighting {
 		touch_scale = 1,
 		touch_alpha = 0.35,
 		render_scale = 1,
-		env_ibl = 0.55,
-		road_reflection = 1,
-		scene_specular = 1,
+		env_ibl = 0.35,
+		road_reflection = 0.35,
+		scene_specular = 0.45,
 		cloud_cover = 0.40,
 		cloud_opacity = 0.92,
 		cloud_scale = 1,
 		cloud_softness = 0.34,
-		sun_strength = 1.35,
+		sun_strength = 1.12,
 		ambient_floor = 0.08,
-		ao_strength = 1,
-		coat_strength = 1,
+		ao_strength = 1.15,
+		coat_strength = 0.45,
+		scene_reflection = 0.5,
+		saturation = 0.92,
+		camera_back = 6.8,
+		camera_height = 2.55,
+		camera_ahead = 8.5,
 	}
 }
 
@@ -378,6 +389,8 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	// frontend.y = alpha2 coat_strength (was constant 1 car boost).
 	fu.frontend = {l.enabled ? l.material_grade : 0, l.coat_strength,
 		l.weather == "overcast" ? 1 : 0, blob_strength}
+	// tune5 = GT4 muted pass: scene reflection scale, grade saturation.
+	fu.tune5 = {l.scene_reflection, l.saturation, 0, 0}
 	return fu
 }
 
@@ -450,8 +463,8 @@ set_material :: proc(dev: ^rhi.Device, prog: rhi.Program,
 // the env map. Translucent batches (glass/water) get a floor.
 scene_reflectivity :: proc(spec: [3]f32, blend: bool) -> f32 {
 	m := max(spec.x, max(spec.y, spec.z))
-	r := clamp(0.04 + m * 0.8, 0.04, 0.5)
-	if blend { r = max(r, 0.55) }
+	r := clamp(0.03 + m * 0.45, 0.03, 0.25) // GT4 cap: scene items low
+	if blend { r = max(r, 0.30) }
 	return r
 }
 

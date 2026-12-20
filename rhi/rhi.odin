@@ -133,6 +133,9 @@ Frame_Uniforms :: struct {
 	// (cover 0..1, opacity, scale, softness). Appended at the end so
 	// every earlier offset is unchanged for the other programs.
 	sky_cloud:    [4]f32,
+	// GT4 muted pass: tune5 = (scene reflection scale, grade
+	// saturation, unused, unused). Appended; offsets unchanged.
+	tune5:        [4]f32,
 }
 
 Device :: struct {

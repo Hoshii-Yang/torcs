@@ -70,9 +70,9 @@ Menu_State :: struct {
 }
 
 HOME_ITEMS := [?]string{"START DRIVING", "TRACK SELECT", "CAR SELECT", "SETTINGS", "QUIT"}
-SETTINGS_ROWS :: 17
-SETTINGS_TOP :: 0.535
-SETTINGS_STEP :: 0.060
+SETTINGS_ROWS :: 22
+SETTINGS_TOP :: 0.560
+SETTINGS_STEP :: 0.047
 
 menu_init :: proc(m: ^Menu_State, cat: ^content.Catalog, sel_track, sel_car: int) {
 	m.page = .Home
@@ -213,6 +213,11 @@ settings_row_label :: proc(row: int) -> string {
 	case 14: return "MENU THEME"
 	case 15: return "GAMEPAD"
 	case 16: return "CONTENT DOWNLOAD"
+	case 17: return "REFLECTION"
+	case 18: return "ROAD REFL"
+	case 19: return "SHADOW"
+	case 20: return "EXPOSURE"
+	case 21: return "SATURATION"
 	}
 	return ""
 }
@@ -243,8 +248,29 @@ settings_row_value :: proc(cfg: ^Client_Config, row: int) -> string {
 	case 14: return menu_theme_name(cfg.menu_theme)
 	case 15: return pad_display == "" ? "NONE" : pad_display
 	case 16: return content_dl_value()
+	case 17: return slider_value(l.reflections, 0, 1)
+	case 18: return slider_value(l.road_reflection, 0, 1)
+	case 19: return slider_value(l.blob_alpha, 0, 1.2)
+	case 20: return slider_value(l.exposure, 0.5, 1.3)
+	case 21: return slider_value(l.saturation, 0.5, 1.3)
 	}
 	return ""
+}
+
+// GT4 tune sliders (rows 17-21): 10-cell bar + percent of range,
+// left/right steps 5% of range, persisted to settings.cfg and
+// applied live (per-frame uniform read, no reload). Same values
+// are hot-reloadable in graphics.cfg for fine tuning.
+slider_value :: proc(v, lo, hi: f32) -> string {
+	t := clamp((v - lo) / (hi - lo), 0, 1)
+	cells := int(t * 10 + 0.5)
+	bar := ""
+	for i in 0 ..< 10 { bar = fmt.tprintf("%s%s", bar, i < cells ? "#" : "-") }
+	return fmt.tprintf("%s %.0f%%", bar, t * 100)
+}
+
+slider_step :: proc(v: ^f32, lo, hi: f32, delta: int) {
+	v^ = clamp(v^ + f32(delta) * (hi - lo) * 0.05, lo, hi)
 }
 
 cycle_int :: proc(cur: int, options: []int, delta: int) -> int {
@@ -273,9 +299,9 @@ Quality_Preset :: struct {
 
 QUALITY_PRESETS := [?]Quality_Preset{
 	{"LOW SPEC", 1024, 0, 1, 0.5, 0, 0, false}, // iGPU 720p30: see apply
-	{"MEDIUM", 1024, 2, 4, 0.85, 0.7, 0.55, true},
-	{"HIGH", 1024, 4, 8, 1, 0.7, 0.55, true},
-	{"ULTRA", 2048, 8, 16, 1, 0.7, 0.55, true},
+	{"MEDIUM", 1024, 2, 4, 0.85, 0.45, 0.30, true},
+	{"HIGH", 1024, 4, 8, 1, 0.45, 0.30, true},
+	{"ULTRA", 2048, 8, 16, 1, 0.45, 0.30, true},
 }
 
 quality_preset_index :: proc(cfg: ^Client_Config) -> int {
@@ -373,7 +399,7 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		l.weather = WEATHER_OPTIONS[(pos + delta) %% len(WEATHER_OPTIONS)]
 		return .Settings_Light
 	case 10:
-		l.reflections = l.reflections > 0 ? 0 : 0.7
+		l.reflections = l.reflections > 0 ? 0 : 0.45
 		return .Settings_Light
 	case 11:
 		// Contact AO = blob shadow under the car (per-frame read).
@@ -381,7 +407,7 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		l.blob_shadow = !l.blob_shadow
 		return .None
 	case 12:
-		l.bloom = l.bloom > 0 ? 0 : 0.55
+		l.bloom = l.bloom > 0 ? 0 : 0.30
 		return .Settings_Light
 	case 13:
 		// OFF -> AUTO -> ON cycle; takes effect next frame
@@ -397,6 +423,21 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		return .None // next menu rebuild picks the theme up
 	case 15:
 		return .None // GAMEPAD row is read-only (detected type)
+	case 17:
+		slider_step(&l.reflections, 0, 1, delta)
+		return .None
+	case 18:
+		slider_step(&l.road_reflection, 0, 1, delta)
+		return .None
+	case 19:
+		slider_step(&l.blob_alpha, 0, 1.2, delta)
+		return .None
+	case 20:
+		slider_step(&l.exposure, 0.5, 1.3, delta)
+		return .None
+	case 21:
+		slider_step(&l.saturation, 0.5, 1.3, delta)
+		return .None
 	case 16:
 		// Any direction / Enter starts (or resumes) the content
 		// download; main spawns the fetcher, progress renders
@@ -412,7 +453,8 @@ settings_save :: proc(cfg: ^Client_Config) {
 	text := fmt.tprintf(
 		"# torcs-odin settings (alpha main menu); CLI flags override\n" +
 		"backend=%s\nres=%dx%d\nfullscreen=%s\nshadows=%d\nmsaa=%d\naniso=%.0f\n" +
-		"time=%s\nweather=%s\nreflections=%.2f\nbloom=%.2f\nrender_scale=%.2f\ncontact_ao=%s\ntouch_ui=%s\nmenu_theme=%s\ntrack=%s\ncar=%s\n",
+		"time=%s\nweather=%s\nreflections=%.2f\nbloom=%.2f\nrender_scale=%.2f\ncontact_ao=%s\ntouch_ui=%s\nmenu_theme=%s\ntrack=%s\ncar=%s\n" +
+		"road_reflection=%.2f\nblob_alpha=%.2f\nexposure=%.2f\nsaturation=%.2f\n",
 		rhi.backend_name(cfg.backend), cfg.win_w, cfg.win_h,
 		cfg.fullscreen ? "on" : "off", l.shadow_size, l.msaa, l.aniso,
 		l.preset, l.weather == "" ? "clear" : l.weather,
@@ -420,7 +462,8 @@ settings_save :: proc(cfg: ^Client_Config) {
 		l.blob_shadow ? "on" : "off",
 		l.touch_ui > 1.5 ? "auto" : l.touch_ui > 0.5 ? "on" : "off",
 		menu_theme_key(cfg.menu_theme),
-		cfg.track_key, cfg.car_key)
+		cfg.track_key, cfg.car_key,
+		l.road_reflection, l.blob_alpha, l.exposure, l.saturation)
 	if err := os.write_entire_file(SETTINGS_PATH, transmute([]byte)text); err != nil {
 		fmt.eprintf("[menu] settings save failed: %v\n", err)
 	}
@@ -480,6 +523,14 @@ settings_load :: proc(cfg: ^Client_Config) {
 			case "metro": cfg.menu_theme = 2
 			case: cfg.menu_theme = 0
 			}
+		case "road_reflection":
+			v, _ := strconv.parse_f32(val); l.road_reflection = clamp(v, 0, 1)
+		case "blob_alpha":
+			v, _ := strconv.parse_f32(val); l.blob_alpha = clamp(v, 0, 1.2)
+		case "exposure":
+			v, _ := strconv.parse_f32(val); l.exposure = clamp(v, 0.5, 1.3)
+		case "saturation":
+			v, _ := strconv.parse_f32(val); l.saturation = clamp(v, 0.5, 1.3)
 		case "track": cfg.track_key = strings.clone(val)
 		case "car": cfg.car_key = strings.clone(val)
 		}

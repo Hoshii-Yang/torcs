@@ -160,7 +160,7 @@ test_time_weather_rows :: proc(t: ^testing.T) {
 @(test)
 test_gamepad_settings_row :: proc(t: ^testing.T) {
 	cfg: Client_Config
-	testing.expect(t, SETTINGS_ROWS == 17 &&
+	testing.expect(t, SETTINGS_ROWS == 22 &&
 		settings_row_label(15) == "GAMEPAD")
 	testing.expect(t, settings_row_value(&cfg, 15) == "NONE")
 	// Read-only: adjusting changes nothing, no reload action.
@@ -174,7 +174,7 @@ test_gamepad_settings_row :: proc(t: ^testing.T) {
 test_content_download_row :: proc(t: ^testing.T) {
 	cfg: Client_Config
 	cfg.lighting = lighting_defaults()
-	testing.expect(t, SETTINGS_ROWS == 17)
+	testing.expect(t, SETTINGS_ROWS == 22)
 	testing.expect(t, settings_row_label(16) == "CONTENT DOWNLOAD")
 	// Any direction triggers the download action.
 	testing.expect(t, settings_adjust(&cfg, 16, 1) == .Content_Download)
@@ -209,4 +209,21 @@ test_content_progress_json :: proc(t: ^testing.T) {
 	testing.expect(t, content_json_str(text, "state") == "running")
 	_, ok = content_json_num(text, "nope")
 	testing.expect(t, !ok)
+}
+
+@(test)
+test_gt4_tune_sliders :: proc(t: ^testing.T) {
+	cfg: Client_Config
+	cfg.lighting = lighting_defaults()
+	testing.expect(t, settings_row_label(17) == "REFLECTION")
+	testing.expect(t, settings_row_label(21) == "SATURATION")
+	before := cfg.lighting.road_reflection
+	testing.expect(t, settings_adjust(&cfg, 18, 1) == .None)
+	testing.expect(t, cfg.lighting.road_reflection > before)
+	// Clamps at range ends, never wraps.
+	for _ in 0 ..< 40 { _ = settings_adjust(&cfg, 18, 1) }
+	testing.expect(t, cfg.lighting.road_reflection == 1)
+	for _ in 0 ..< 40 { _ = settings_adjust(&cfg, 20, -1) }
+	testing.expect(t, cfg.lighting.exposure == 0.5)
+	testing.expect(t, len(settings_row_value(&cfg, 17)) > 10)
 }

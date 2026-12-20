@@ -301,14 +301,14 @@ parse_args :: proc(args: []string) -> Client_Config {
 			if i + 1 < len(args) { cfg.lighting.height_fog, _ = strconv.parse_f32(args[i+1]); i += 1 }
 		case "--bloom": cfg.cli_graphics += {.Bloom}
 			if i + 1 < len(args) {
-				if args[i+1] == "off" { cfg.lighting.bloom = 0 } else if args[i+1] == "on" { cfg.lighting.bloom = 0.55 } else { cfg.lighting.bloom, _ = strconv.parse_f32(args[i+1]) }
+				if args[i+1] == "off" { cfg.lighting.bloom = 0 } else if args[i+1] == "on" { cfg.lighting.bloom = 0.30 } else { cfg.lighting.bloom, _ = strconv.parse_f32(args[i+1]) }
 				i += 1
 			}
 		case "--cascades":
 			if i + 1 < len(args) { cfg.lighting.cascades = args[i+1] != "off"; i += 1 }
 		case "--reflections": cfg.cli_graphics += {.Reflections}
 			if i + 1 < len(args) {
-				if args[i+1] == "off" { cfg.lighting.reflections = 0 } else if args[i+1] == "on" { cfg.lighting.reflections = 0.7 } else { cfg.lighting.reflections, _ = strconv.parse_f32(args[i+1]) }
+				if args[i+1] == "off" { cfg.lighting.reflections = 0 } else if args[i+1] == "on" { cfg.lighting.reflections = 0.45 } else { cfg.lighting.reflections, _ = strconv.parse_f32(args[i+1]) }
 				i += 1
 			}
 		case "--sky-saturation": cfg.cli_graphics += {.Sky_Saturation}
@@ -520,7 +520,7 @@ scene_apply_overlay :: proc(l: ^Lighting, cli_skip: bit_set[Graphics_Field]) {
 		set(cli_skip, .Cloud_Cover, &l.cloud_cover, 0.85)
 		set(cli_skip, .Cloud_Opacity, &l.cloud_opacity, 0.95)
 		set(cli_skip, .Env_IBL, &l.env_ibl, 0.35)
-		set(cli_skip, .Road_Reflection, &l.road_reflection, 1.6)
+		set(cli_skip, .Road_Reflection, &l.road_reflection, 0.9) // fog wet sheen, GT4-muted
 	}
 }
 
@@ -575,6 +575,16 @@ settings_scene_extras :: proc(cfg: ^Client_Config) {
 		case "dynamic_res":
 			cfg.dyn_res = val == "on"
 			cfg.dyn_explicit = true
+		case "reflections":
+			cfg.cli_graphics += {.Reflections}
+		case "road_reflection":
+			cfg.cli_graphics += {.Road_Reflection}
+		case "blob_alpha":
+			cfg.cli_graphics += {.Blob_Alpha}
+		case "exposure":
+			cfg.cli_graphics += {.Exposure}
+		case "saturation":
+			cfg.cli_graphics += {.Saturation}
 		case "dyn_target_ms":
 			if v, vok := strconv.parse_f32(val); vok && v >= 8 && v <= 100 {
 				cfg.dyn_target_ms = v

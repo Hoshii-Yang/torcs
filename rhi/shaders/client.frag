@@ -26,6 +26,8 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 u_tune2;
 	vec4 u_tune3;
 	vec4 u_tune4;
+	vec4 u_sky_cloud;
+	vec4 u_tune5;
 } frame;
 layout(set = 1, binding = 1) uniform sampler2D u_shadow;
 layout(set = 1, binding = 2) uniform sampler2D u_shadow_far;
@@ -43,7 +45,7 @@ vec3 apply_grade(vec3 c) {
 	if (frame.u_grade.x < 0.5) return c;
 	c *= max(frame.u_grade.y, 0.01);
 	float gl = dot(c, vec3(0.2126, 0.7152, 0.0722));
-	c = mix(vec3(gl), c, 1.12);
+	c = mix(vec3(gl), c, frame.u_tune5.y > 0.0 ? frame.u_tune5.y : 0.92);
 	c *= vec3(1.0 + 0.08 * frame.u_grade.z, 1.0, 1.0 - 0.08 * frame.u_grade.z);
 	c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
 	return c;
@@ -199,7 +201,7 @@ void main() {
 			albedo = mix(albedo, dark, grade_amt);
 		}
 		if ((flags & 512) != 0) { // curb red/white vivid (upstream)
-			albedo = saturate3(albedo * 1.10, 1.0 + 0.38 * grade_amt);
+			albedo = saturate3(albedo, 1.0 + 0.12 * grade_amt);
 		}
 		// 0.1.1_74: paint one step less vivid than the track
 		// grade (still too garish at parity), brightness down a
@@ -305,10 +307,10 @@ void main() {
 			spec *= glass_pass ? 0.45 : 1.0 + glass * 1.6;
 		}
 		if ((flags & 64) != 0) // asphalt sun sheen hotspot
-			spec += pow(ndh, 42.0) * 0.22 * frame.u_tune4.y;
+			spec += pow(ndh, 42.0) * 0.08 * frame.u_tune4.y;
 		if ((flags & 128) != 0) {
 			float fres_g = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0);
-			spec += fres_g * 0.55 * frame.u_tune4.z;
+			spec += fres_g * 0.25 * frame.u_tune4.z;
 		}
 		if (!is_car) spec *= frame.u_tune4.z;
 		c += push.u_mat_spec.rgb * frame.u_sun_color.rgb * (spec * shadow * step(0.0, ndl) * mix(1.0, sun_k, 0.5));
@@ -329,7 +331,8 @@ void main() {
 			max(push.u_mat_spec.w, glass * 0.95);
 		bool is_road = (flags & 64) != 0;
 		if (is_road) refl = max(refl, 0.22 * frame.u_tune4.y);
-		if ((flags & 128) != 0) refl = max(refl, 0.45);
+		if ((flags & 128) != 0) refl = max(refl, 0.36 * frame.u_tune5.x);
+		if (!is_car && !is_road) refl = min(refl, 0.25) * frame.u_tune5.x * 2.0;
 		if (frame.u_env_params.x > 0.0 && refl > 0.0) {
 			vec3 rdir = reflect(-view_dir, n);
 			vec2 euv = vec2(atan(rdir.y, rdir.x) * 0.15915494 + 0.5,
@@ -348,7 +351,7 @@ void main() {
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
 			// Road reflection is a grazing sheen: weak head-on,
 			// strong at shallow angles. Car/scene keep the mix.
-			float f = is_road ? 0.22 + 0.78 * fres
+			float f = is_road ? 0.05 + 0.55 * fres
 				: mix(fres, 1.0, refl * (is_car ? frame.u_tune.y : 0.38));
 			vec3 tint = mix(vec3(1.0), albedo * 1.6,
 				clamp(refl * (is_car ? 0.20 * frame.u_tune3.w : 0.35),

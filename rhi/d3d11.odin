@@ -180,7 +180,7 @@ init_d3d11 :: proc(dev: ^Device) -> bool {
 		d3d_shutdown_state(st); return false
 	}
 	frame_cb_desc := d3d11.BUFFER_DESC{
-		ByteWidth = 400, // size_of(Frame_Uniforms) incl. sky_cloud
+		ByteWidth = 416, // size_of(Frame_Uniforms) incl. tune5
 		Usage = .DYNAMIC,
 		BindFlags = {.CONSTANT_BUFFER},
 		CPUAccessFlags = {.WRITE},

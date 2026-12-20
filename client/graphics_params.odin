@@ -56,6 +56,11 @@ Graphics_Params :: struct {
 	ambient_floor:   f32,
 	ao_strength:     f32,
 	coat_strength:   f32,
+	scene_reflection: f32,
+	saturation:      f32,
+	camera_back:     f32,
+	camera_height:   f32,
+	camera_ahead:    f32,
 }
 
 // Bit per field, marking values the CLI set explicitly (cfg must
@@ -102,6 +107,11 @@ Graphics_Field :: enum {
 	Ambient_Floor,
 	AO_Strength,
 	Coat_Strength,
+	Scene_Reflection,
+	Saturation,
+	Camera_Back,
+	Camera_Height,
+	Camera_Ahead,
 }
 
 graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
@@ -147,6 +157,11 @@ graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
 		ambient_floor = l.ambient_floor,
 		ao_strength = l.ao_strength,
 		coat_strength = l.coat_strength,
+		scene_reflection = l.scene_reflection,
+		saturation = l.saturation,
+		camera_back = l.camera_back,
+		camera_height = l.camera_height,
+		camera_ahead = l.camera_ahead,
 	}
 }
 
@@ -193,6 +208,11 @@ graphics_params_apply :: proc(l: ^Lighting, p: Graphics_Params,
 	if .Ambient_Floor not_in skip { l.ambient_floor = p.ambient_floor }
 	if .AO_Strength not_in skip { l.ao_strength = p.ao_strength }
 	if .Coat_Strength not_in skip { l.coat_strength = p.coat_strength }
+	if .Scene_Reflection not_in skip { l.scene_reflection = p.scene_reflection }
+	if .Saturation not_in skip { l.saturation = p.saturation }
+	if .Camera_Back not_in skip { l.camera_back = p.camera_back }
+	if .Camera_Height not_in skip { l.camera_height = p.camera_height }
+	if .Camera_Ahead not_in skip { l.camera_ahead = p.camera_ahead }
 }
 
 // Parse "key = value" lines (# comments). Starts from base so
@@ -251,6 +271,11 @@ graphics_params_parse :: proc(text: string,
 		case "ambient_floor": p.ambient_floor = val
 		case "ao_strength": p.ao_strength = val
 		case "coat_strength": p.coat_strength = val
+		case "scene_reflection": p.scene_reflection = val
+		case "saturation": p.saturation = val
+		case "camera_back": p.camera_back = val
+		case "camera_height": p.camera_height = val
+		case "camera_ahead": p.camera_ahead = val
 		case:
 			fmt.eprintf("[graphics] unknown cfg key %q ignored\n", key)
 		}
@@ -297,6 +322,11 @@ graphics_params_parse :: proc(text: string,
 	p.ambient_floor = clamp(p.ambient_floor, 0, 0.5)
 	p.ao_strength = clamp(p.ao_strength, 0.05, 2)
 	p.coat_strength = clamp(p.coat_strength, 0, 2)
+	p.scene_reflection = clamp(p.scene_reflection, 0, 2)
+	p.saturation = clamp(p.saturation, 0, 2)
+	p.camera_back = clamp(p.camera_back, 3, 14)
+	p.camera_height = clamp(p.camera_height, 1, 6)
+	p.camera_ahead = clamp(p.camera_ahead, 2, 20)
 	return p, true
 }
 

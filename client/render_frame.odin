@@ -63,9 +63,12 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		h := f32(rst.yaw)
 		// GT4-style chase framing (Phase 17): car large in the
 		// lower centre, roof/wing and ground shadow readable.
-		back: f32 = rp.camera_close ? 6.2 : 8.5
-		eye_h: f32 = rp.camera_close ? 2.3 : 3.2
-		ahead: f32 = rp.camera_close ? 7 : 11
+		// GT4 chase (graphics.cfg camera_*): slightly farther/
+		// higher than the old 6.2/2.3/7 so the car sits lower-
+		// centre with more road ahead, GT4 reference framing.
+		back: f32 = rp.camera_close ? lighting.camera_back : 8.5
+		eye_h: f32 = rp.camera_close ? lighting.camera_height : 3.2
+		ahead: f32 = rp.camera_close ? lighting.camera_ahead : 11
 		eye = {f32(rst.pos.x) - math.cos(h)*back, f32(rst.pos.y) - math.sin(h)*back, f32(rst.pos.z) + eye_h}
 		tgt := [3]f32{f32(rst.pos.x) + math.cos(h)*ahead, f32(rst.pos.y) + math.sin(h)*ahead, f32(rst.pos.z) + 1}
 		view = mat_look_at(eye, tgt, {0, 0, 1})

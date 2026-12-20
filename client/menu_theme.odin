@@ -183,11 +183,11 @@ menu_settings_rect :: proc(theme, row: int) -> (f32, f32, f32, f32) {
 		col := row % 3
 		r := row / 3
 		x0 := -0.97 + f32(col) * 0.655
-		y1 := 0.55 - f32(r) * 0.182
-		return x0, y1 - 0.155, x0 + 0.625, y1
+		y1 := 0.55 - f32(r) * 0.155
+		return x0, y1 - 0.130, x0 + 0.625, y1
 	}
 	y := SETTINGS_TOP - f32(row) * SETTINGS_STEP
-	return -0.98, y - 0.052, 0.98, y + 0.014
+	return -0.98, y - 0.040, 0.98, y + 0.012
 }
 
 // Touch/mouse BACK button on every sub-page (top-left, all themes;
@@ -283,6 +283,11 @@ menu_rgui_description :: proc(m: ^Menu_State, cat: ^content.Catalog) -> string {
 		case 14: return "MENU THEME: XMB, RGUI OR METRO."
 		case 15: return "DETECTED GAMEPAD TYPE (READ ONLY)."
 		case 16: return "DOWNLOAD 75 TRACKS + 93 CARS. SHA256, RESUMABLE."
+		case 17: return "REFLECTION STRENGTH. LEFT/RIGHT TUNE LIVE."
+		case 18: return "ROAD REFLECTION. GT4 MATTE = LOW."
+		case 19: return "CONTACT SHADOW UNDER THE CAR."
+		case 20: return "EXPOSURE. GT4 MUTED = LOWER."
+		case 21: return "COLOUR SATURATION. GT4 = DESATURATED."
 		}
 	}
 	return ""
