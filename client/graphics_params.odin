@@ -57,6 +57,7 @@ Graphics_Params :: struct {
 	ao_strength:     f32,
 	coat_strength:   f32,
 	scene_reflection: f32,
+	env_neutral:     f32,
 	saturation:      f32,
 	camera_back:     f32,
 	camera_height:   f32,
@@ -108,6 +109,7 @@ Graphics_Field :: enum {
 	AO_Strength,
 	Coat_Strength,
 	Scene_Reflection,
+	Env_Neutral,
 	Saturation,
 	Camera_Back,
 	Camera_Height,
@@ -158,6 +160,7 @@ graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
 		ao_strength = l.ao_strength,
 		coat_strength = l.coat_strength,
 		scene_reflection = l.scene_reflection,
+		env_neutral = l.env_neutral,
 		saturation = l.saturation,
 		camera_back = l.camera_back,
 		camera_height = l.camera_height,
@@ -209,6 +212,7 @@ graphics_params_apply :: proc(l: ^Lighting, p: Graphics_Params,
 	if .AO_Strength not_in skip { l.ao_strength = p.ao_strength }
 	if .Coat_Strength not_in skip { l.coat_strength = p.coat_strength }
 	if .Scene_Reflection not_in skip { l.scene_reflection = p.scene_reflection }
+	if .Env_Neutral not_in skip { l.env_neutral = p.env_neutral }
 	if .Saturation not_in skip { l.saturation = p.saturation }
 	if .Camera_Back not_in skip { l.camera_back = p.camera_back }
 	if .Camera_Height not_in skip { l.camera_height = p.camera_height }
@@ -272,6 +276,7 @@ graphics_params_parse :: proc(text: string,
 		case "ao_strength": p.ao_strength = val
 		case "coat_strength": p.coat_strength = val
 		case "scene_reflection": p.scene_reflection = val
+		case "env_neutral": p.env_neutral = val
 		case "saturation": p.saturation = val
 		case "camera_back": p.camera_back = val
 		case "camera_height": p.camera_height = val
@@ -323,6 +328,7 @@ graphics_params_parse :: proc(text: string,
 	p.ao_strength = clamp(p.ao_strength, 0.05, 2)
 	p.coat_strength = clamp(p.coat_strength, 0, 2)
 	p.scene_reflection = clamp(p.scene_reflection, 0, 2)
+	p.env_neutral = clamp(p.env_neutral, 0, 1)
 	p.saturation = clamp(p.saturation, 0, 2)
 	p.camera_back = clamp(p.camera_back, 3, 14)
 	p.camera_height = clamp(p.camera_height, 1, 6)

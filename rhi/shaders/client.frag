@@ -266,6 +266,9 @@ void main() {
 				mix(frame.u_sky_horizon.rgb,
 					frame.u_sky_zenith.rgb * 1.15, n.z) :
 				mix(frame.u_sky_horizon.rgb, ground, -n.z);
+			if (is_car) ibl = mix(ibl, vec3(dot(ibl,
+				vec3(0.299, 0.587, 0.114))),
+				clamp(frame.u_tune5.z, 0.0, 1.0) * 0.7);
 			amb_light += ibl * (frame.u_tune4.x * 0.32);
 		}
 		float diff_term = pow(ndl, 1.30) + 0.08 * wrap;
@@ -348,13 +351,18 @@ void main() {
 			// alpha2 env hierarchy: reflected sky stays bright,
 			// reflected ground falls dark (not a flat wash).
 			env *= mix(0.68, 1.14, rdir.z * 0.5 + 0.5);
+			// Blue-cast pass (env_neutral, tune5.z; GL twin).
+			if (is_car && glass < 0.5)
+				env = mix(env, vec3(dot(env,
+					vec3(0.299, 0.587, 0.114))),
+					clamp(frame.u_tune5.z, 0.0, 1.0));
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
 			// Road reflection is a grazing sheen: weak head-on,
 			// strong at shallow angles. Car/scene keep the mix.
 			float f = is_road ? 0.05 + 0.55 * fres
 				: mix(fres, 1.0, refl * (is_car ? frame.u_tune.y : 0.38));
 			vec3 tint = mix(vec3(1.0), albedo * 1.6,
-				clamp(refl * (is_car ? 0.20 * frame.u_tune3.w : 0.35),
+				clamp(refl * (is_car ? 0.50 * frame.u_tune3.w : 0.35),
 					0.0, 1.0));
 			c += env * tint * (frame.u_env_params.x * refl * f *
 				(is_car ? frame.u_tune.x : 1.0) *

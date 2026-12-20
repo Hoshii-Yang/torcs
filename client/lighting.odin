@@ -80,6 +80,7 @@ Lighting :: struct {
 	coat_strength:   f32, // clearcoat fresnel shell (0.45; frontend.y)
 	// GT4 muted pass (graphics.cfg + settings sliders):
 	scene_reflection: f32, // scene-item env reflection scale (0.5; tune5.x)
+	env_neutral:     f32, // car env reflection desaturation 0..1 (0.75; tune5.z) kills blue sky cast on paint
 	saturation:      f32, // final grade saturation (0.92; tune5.y)
 	camera_back:     f32, // chase cam distance m (6.8)
 	camera_height:   f32, // chase cam height m (2.55)
@@ -110,7 +111,7 @@ lighting_defaults :: proc() -> Lighting {
 		sky_saturation = 1.7,
 		blob_shadow = true,
 		material_grade = 1,
-		refl_car_weight = 0.75,
+		refl_car_weight = 0.62, // blue-cast pass: sky reflection weight down
 		fresnel_mix = 0.30,
 		glass_factor = 0.40,
 		car_saturation = 1,
@@ -142,8 +143,9 @@ lighting_defaults :: proc() -> Lighting {
 		sun_strength = 1.12,
 		ambient_floor = 0.08,
 		ao_strength = 1.15,
-		coat_strength = 0.45,
+		coat_strength = 0.35, // blue-cast pass: untinted coat shell down
 		scene_reflection = 0.5,
+		env_neutral = 0.75,
 		saturation = 0.92,
 		camera_back = 6.8,
 		camera_height = 2.55,
@@ -390,7 +392,7 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	fu.frontend = {l.enabled ? l.material_grade : 0, l.coat_strength,
 		l.weather == "overcast" ? 1 : 0, blob_strength}
 	// tune5 = GT4 muted pass: scene reflection scale, grade saturation.
-	fu.tune5 = {l.scene_reflection, l.saturation, 0, 0}
+	fu.tune5 = {l.scene_reflection, l.saturation, l.env_neutral, 0}
 	return fu
 }
 
