@@ -1067,7 +1067,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			MENU_ACCENT_LIGHT)
 		hud_text(&m.verts, &m.indices,
 			fmt.tprintf("%s  %02d:%02d  RGUI", MENU_VERSION, hh, mm),
-			0.28, 0.93, 0.042, GT_BLUE)
+			0.16, 0.93, 0.042, GT_BLUE)
 		menu_quad(m, -0.94, 0.845, 0.94, 0.852, GT_BLUE)
 	} else {
 		menu_grad_quad(m, -1, 0.78, 1, 1, MENU_PANEL_BOT, MENU_PANEL_TOP)
@@ -1171,27 +1171,27 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			}
 			line := fmt.tprintf("TRACK: %s", sel_t.name)
 			if len(line) > 34 { line = line[:34] }
-			hud_text(&m.verts, &m.indices, line, 0.38, 0.50, 0.042, MENU_WHITE)
+			hud_text(&m.verts, &m.indices, line, 0.34, 0.50, 0.038, MENU_WHITE)
 			line = fmt.tprintf("CAR:   %s", sel_c.name)
 			if len(line) > 34 { line = line[:34] }
-			hud_text(&m.verts, &m.indices, line, 0.38, 0.40, 0.042, MENU_WHITE)
+			hud_text(&m.verts, &m.indices, line, 0.34, 0.40, 0.038, MENU_WHITE)
 			hud_text(&m.verts, &m.indices,
 				fmt.tprintf("TIME:  %s   WEATHER: %s",
 					menu_time_name(cfg.lighting.preset),
 					menu_weather_name(cfg.lighting.weather)),
-				0.38, 0.30, 0.042, GT_BLUE)
+				0.34, 0.30, 0.036, GT_BLUE)
 			hud_text(&m.verts, &m.indices,
 				fmt.tprintf("CONTENT: %d TRACKS / %d CARS",
 					len(cat.tracks), len(cat.cars)),
-				0.38, 0.20, 0.042, GT_BLUE)
+				0.34, 0.20, 0.036, GT_BLUE)
 		} else {
 			if cfg.menu_theme == 0 {
 				// XMB horizontal icon flow (selected enlarged +
 				// label), vertical submenu panel below.
-				menu_xmb_icon_flow(m, m.home_cursor, 0.665)
+				menu_xmb_icon_flow(m, m.home_cursor, 0.70)
 			}
 			// left menu panel + right selection preview card
-			menu_panel(m, -0.97, -0.62, -0.06, 0.62)
+			menu_panel(m, -0.97, -0.62, -0.06, 0.56)
 			for item, i in HOME_ITEMS {
 				y := 0.48 - f32(i) * 0.16
 				if i == m.home_cursor {
@@ -1224,7 +1224,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			if len(line) > 30 { line = line[:30] }
 			hud_text_bold(&m.verts, &m.indices, line, -0.94, -0.52, 0.045, MENU_GREY)
 			// preview card: track outline over car silhouette
-			menu_panel(m, 0.02, -0.62, 0.97, 0.62)
+			menu_panel(m, 0.02, -0.62, 0.97, 0.56)
 			menu_track_info(m, cat)
 			_ = menu_car_info(m, cat)
 			tname := sel_t.name
@@ -1551,7 +1551,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		hud_text(&m.verts, &m.indices,
 			"UP/DN SELECT   LEFT/RIGHT CHANGE   ENTER OK   ESC BACK",
 			-0.94, -0.928, 0.034, GT_BLUE)
-		hud_text(&m.verts, &m.indices, MENU_VERSION, 0.80, -0.928, 0.032,
+		hud_text(&m.verts, &m.indices, MENU_VERSION, 0.70, -0.928, 0.032,
 			MENU_DIM)
 		return
 	}
