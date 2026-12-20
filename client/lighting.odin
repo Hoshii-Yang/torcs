@@ -116,7 +116,7 @@ lighting_defaults :: proc() -> Lighting {
 		glass_factor = 0.40,
 		car_saturation = 1,
 		blob_scale = 1,
-		blob_alpha = 0.72, // GT4 pass: 0.55 read floating, 0.85 was too black
+		blob_alpha = 0.55, // RR3 soft contact shadow: sampled gray 41 (0.72 gave 26 dead black with CSM+AO stacked)
 		blob_offset = 1,
 		blob_softness = 0.65,
 		paint_flake = 0, // deprecated alpha2.1.1: flake deleted, cfg key ignored
