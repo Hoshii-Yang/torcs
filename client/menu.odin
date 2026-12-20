@@ -1067,7 +1067,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			MENU_ACCENT_LIGHT)
 		hud_text(&m.verts, &m.indices,
 			fmt.tprintf("%s  %02d:%02d  RGUI", MENU_VERSION, hh, mm),
-			0.42, 0.93, 0.042, GT_BLUE)
+			0.28, 0.93, 0.042, GT_BLUE)
 		menu_quad(m, -0.94, 0.845, 0.94, 0.852, GT_BLUE)
 	} else {
 		menu_grad_quad(m, -1, 0.78, 1, 1, MENU_PANEL_BOT, MENU_PANEL_TOP)
@@ -1423,9 +1423,9 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 				0.070, MENU_WHITE)
 			menu_quad(m, -0.70, 0.60, -0.20, 0.61, GT_BLUE)
 			hud_text_bold(&m.verts, &m.indices,
-				cfg.menu_theme == 2 ? "TAP TILE, TAP AGAIN TO CHANGE" :
+				cfg.menu_theme == 2 ? "TAP TILE TWICE = CHANGE" :
 				"QUALITY + SWITCHES",
-				0.30, 0.735, 0.040, MENU_ACCENT_LIGHT)
+				0.42, 0.735, 0.040, MENU_ACCENT_LIGHT)
 		}
 		if cfg.menu_theme == 2 {
 			// Metro settings: 3-col solid tile grid, big values.
@@ -1447,7 +1447,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 					0.036, menu_lerp_color(col, MENU_WHITE, 0.65))
 				val := settings_row_value(cfg, row)
 				hud_text_bold(&m.verts, &m.indices, val, x0 + 0.035,
-					y1 - 0.105, len(val) > 14 ? 0.038 : 0.052, MENU_WHITE)
+					y1 - 0.092, len(val) > 14 ? 0.038 : 0.052, MENU_WHITE)
 			}
 		} else {
 			// XMB panel list / RGUI plain terminal list (same rows).
@@ -1547,11 +1547,11 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		// RGUI footer: green description line + plain key hints.
 		menu_quad(m, -0.94, -0.845, 0.94, -0.838, GT_BLUE)
 		hud_text(&m.verts, &m.indices, menu_rgui_description(m, cat),
-			-0.94, -0.885, 0.038, MENU_ACCENT_LIGHT)
+			-0.94, -0.878, 0.036, MENU_ACCENT_LIGHT)
 		hud_text(&m.verts, &m.indices,
 			"UP/DN SELECT   LEFT/RIGHT CHANGE   ENTER OK   ESC BACK",
-			-0.94, -0.945, 0.036, GT_BLUE)
-		hud_text(&m.verts, &m.indices, MENU_VERSION, 0.74, -0.945, 0.036,
+			-0.94, -0.928, 0.034, GT_BLUE)
+		hud_text(&m.verts, &m.indices, MENU_VERSION, 0.80, -0.928, 0.032,
 			MENU_DIM)
 		return
 	}

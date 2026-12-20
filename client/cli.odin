@@ -193,7 +193,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 			cfg.menu_page = "settings"
 		case "--content-download-demo":
 			cfg.show_menu = true
-			cfg.menu_page = "settings"
+			if cfg.menu_page == "" { cfg.menu_page = "settings" }
 			cfg.content_dl_demo = 42
 			if i + 1 < len(args) {
 				if v, vok := strconv.parse_f32(args[i+1]); vok {
