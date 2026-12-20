@@ -42,6 +42,8 @@ Client_Config :: struct {
 	touch_from_settings: bool, // settings.cfg touch_ui beats graphics.cfg
 	render_scale_from_settings: bool, // settings.cfg render_scale beats graphics.cfg
 	menu_theme:     int, // 0 XMB (default) 1 RGUI 2 Metro
+	content_download: bool, // --content-download: start fetch at boot
+	content_dl_demo: f32, // --content-download-demo PCT (-1 off)
 	dyn_res:        bool, // alpha2 Phase5 dynamic resolution
 	dyn_explicit:   bool, // --dynamic-res / settings set it (preset low must not stomp)
 	dyn_target_ms:  f32, // 0 = auto (low preset 33.3, else 16.7)
@@ -141,6 +143,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 		game_lib_path  = "build/game.so",
 		graphics_cfg   = "graphics.cfg",
 		accept_freeze  = 60,
+		content_dl_demo = -1,
 		// 0.1.1: close GT4 chase framing is the default (user kept
 		// the frontend-close composition); --camera far restores 8.5m.
 		camera_close   = true,
@@ -174,6 +177,30 @@ parse_args :: proc(args: []string) -> Client_Config {
 		case "--menu-page":
 			cfg.show_menu = true
 			if i + 1 < len(args) { cfg.menu_page = args[i+1]; i += 1 }
+		case "--menu-theme":
+			if i + 1 < len(args) {
+				switch args[i+1] {
+				case "xmb": cfg.menu_theme = 0
+				case "rgui": cfg.menu_theme = 1
+				case "metro": cfg.menu_theme = 2
+				case: fmt.eprintf("[client] unknown --menu-theme %q (xmb|rgui|metro)\n", args[i+1])
+				}
+				i += 1
+			}
+		case "--content-download":
+			cfg.content_download = true
+			cfg.show_menu = true
+			cfg.menu_page = "settings"
+		case "--content-download-demo":
+			cfg.show_menu = true
+			cfg.menu_page = "settings"
+			cfg.content_dl_demo = 42
+			if i + 1 < len(args) {
+				if v, vok := strconv.parse_f32(args[i+1]); vok {
+					cfg.content_dl_demo = clamp(v, 0, 100)
+					i += 1
+				}
+			}
 		case "--menu-script":
 			cfg.show_menu = true
 			if i + 1 < len(args) { cfg.menu_script = args[i+1]; i += 1 }

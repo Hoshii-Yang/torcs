@@ -162,3 +162,43 @@ test_gamepad_settings_row :: proc(t: ^testing.T) {
 	y := SETTINGS_TOP - f32(SETTINGS_ROWS - 1) * SETTINGS_STEP
 	testing.expect(t, y - 0.064 > -0.62)
 }
+
+@(test)
+test_content_download_row :: proc(t: ^testing.T) {
+	cfg: Client_Config
+	cfg.lighting = lighting_defaults()
+	testing.expect(t, SETTINGS_ROWS == 17)
+	testing.expect(t, settings_row_label(16) == "CONTENT DOWNLOAD")
+	// Any direction triggers the download action.
+	testing.expect(t, settings_adjust(&cfg, 16, 1) == .Content_Download)
+	testing.expect(t, settings_adjust(&cfg, 16, -1) == .Content_Download)
+	// Idle, small catalog -> offer the full set.
+	content_dl = {}
+	content_dl_set_catalog(1, 1)
+	testing.expect(t, settings_row_value(&cfg, 16) == "GET 75T+93C")
+	content_dl_set_catalog(75, 93)
+	testing.expect(t, settings_row_value(&cfg, 16) == "READY 75T 93C")
+	// Demo mid-download: percent chip + detail with speed/ETA/items.
+	content_dl_demo(42)
+	testing.expect(t, settings_row_value(&cfg, 16) == "42%")
+	detail := content_dl_detail()
+	testing.expect(t, len(detail) > 20)
+	testing.expect(t, content_fmt_eta(161) == "02:41")
+	testing.expect(t, content_fmt_eta(-1) == "--:--")
+	testing.expect(t, content_fmt_eta(3661) == "1:01:01")
+	content_dl = {}
+}
+
+@(test)
+test_content_progress_json :: proc(t: ^testing.T) {
+	text := `{"state": "running", "percent": 42.5, "done_bytes": 1444656477, "total_bytes": 3439643994, "done_items": 69, "total_items": 166, "current": "tracks:nordschleife", "speed_bps": 18500000, "eta_s": 108, "failed": 0, "message": ""}`
+	v, ok := content_json_num(text, "percent")
+	testing.expect(t, ok && abs(v - 42.5) < 0.001)
+	v, ok = content_json_num(text, "total_bytes")
+	testing.expect(t, ok && i64(v) == 3439643994)
+	testing.expect(t, content_json_str(text, "current") ==
+		"tracks:nordschleife")
+	testing.expect(t, content_json_str(text, "state") == "running")
+	_, ok = content_json_num(text, "nope")
+	testing.expect(t, !ok)
+}

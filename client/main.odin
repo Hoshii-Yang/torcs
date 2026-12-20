@@ -266,6 +266,14 @@ main :: proc() {
 	case "cars": menu.page = .Cars
 	case "settings": menu.page = .Settings
 	}
+	content_dl_set_catalog(len(cat.tracks), len(cat.cars))
+	if cfg.content_dl_demo >= 0 {
+		content_dl_demo(cfg.content_dl_demo)
+		menu.settings_cursor = 16
+	} else if cfg.content_download {
+		menu.settings_cursor = 16
+		content_dl_start()
+	}
 	script_keys: [dynamic]sdl.Keycode
 	defer delete(script_keys)
 	if cfg.menu_script != "" {
@@ -552,11 +560,48 @@ main :: proc() {
 				menu.page = .Home; menu.dirty = true
 			}
 		}
+		if content_dl_poll() {
+			// Download finished: rescan so the new tracks/cars are
+			// selectable immediately (no restart), preserving the
+			// current selection + loaded session by id.
+			sel_t_id := cat.tracks[menu.sel_track].id
+			sel_c_id := cat.cars[menu.sel_car].id
+			load_t_id := cat.tracks[loaded_track].id
+			load_c_id := cat.cars[loaded_car].id
+			new_cat := content.scan()
+			if len(new_cat.tracks) > 0 && len(new_cat.cars) > 0 {
+				content.destroy(cat)
+				cat = new_cat
+				for t, i in cat.tracks {
+					if t.id == sel_t_id { menu.sel_track = i }
+					if t.id == load_t_id { loaded_track = i }
+				}
+				for c, i in cat.cars {
+					if c.id == sel_c_id { menu.sel_car = i }
+					if c.id == load_c_id { loaded_car = i }
+				}
+				page, cursor := menu.page, menu.settings_cursor
+				st, sc := menu.sel_track, menu.sel_car
+				menu_destroy(&rend.dev, &menu)
+				menu_init(&menu, cat, st, sc)
+				menu.page = page
+				menu.settings_cursor = cursor
+				content_dl_set_catalog(len(cat.tracks), len(cat.cars))
+				fmt.printf("[content] catalog rescanned: %d tracks %d cars\n",
+					len(cat.tracks), len(cat.cars))
+			} else {
+				content.destroy(new_cat)
+			}
+			menu.dirty = true
+		}
 		sel_track, sel_car = menu.sel_track, menu.sel_car
 		switch menu_action {
 		case .None:
 		case .Quit:
 			running = false
+		case .Content_Download:
+			content_dl_start() // no-op while already running
+			menu.dirty = true
 		case .Start:
 			phys_thread_stop(&pt)
 			if session_load(&rend.dev, &sess, &cat.tracks[sel_track], &cat.cars[sel_car], &cfg.lighting) {

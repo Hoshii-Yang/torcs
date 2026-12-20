@@ -36,6 +36,7 @@ Menu_Action :: enum {
 	Settings_Renderer, // backend/msaa/aniso: recreate renderer
 	Settings_Window, // resolution/fullscreen
 	Settings_LowSpec, // LOW SPEC preset: 720p window + renderer
+	Content_Download, // settings row 16: fetch full content set
 }
 
 Menu_State :: struct {
@@ -72,9 +73,9 @@ Menu_State :: struct {
 }
 
 HOME_ITEMS := [?]string{"START DRIVING", "TRACK SELECT", "CAR SELECT", "SETTINGS", "QUIT"}
-SETTINGS_ROWS :: 16
-SETTINGS_TOP :: 0.52
-SETTINGS_STEP :: 0.070
+SETTINGS_ROWS :: 17
+SETTINGS_TOP :: 0.535
+SETTINGS_STEP :: 0.060
 
 menu_init :: proc(m: ^Menu_State, cat: ^content.Catalog, sel_track, sel_car: int) {
 	m.page = .Home
@@ -219,6 +220,7 @@ settings_row_label :: proc(row: int) -> string {
 	case 13: return "TOUCH UI"
 	case 14: return "MENU THEME"
 	case 15: return "GAMEPAD"
+	case 16: return "CONTENT DOWNLOAD"
 	}
 	return ""
 }
@@ -248,6 +250,7 @@ settings_row_value :: proc(cfg: ^Client_Config, row: int) -> string {
 	case 13: return touch_ui_mode_name(l.touch_ui)
 	case 14: return menu_theme_name(cfg.menu_theme)
 	case 15: return pad_display == "" ? "NONE" : pad_display
+	case 16: return content_dl_value()
 	}
 	return ""
 }
@@ -402,6 +405,11 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		return .None // next menu rebuild picks the theme up
 	case 15:
 		return .None // GAMEPAD row is read-only (detected type)
+	case 16:
+		// Any direction / Enter starts (or resumes) the content
+		// download; main spawns the fetcher, progress renders
+		// under the settings rows (content_download.odin).
+		return .Content_Download
 	}
 	return .None
 }
@@ -1214,34 +1222,53 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		for row in 0 ..< SETTINGS_ROWS {
 			y := SETTINGS_TOP - f32(row) * SETTINGS_STEP
 			if row == m.settings_cursor {
-				menu_grad_quad(m, -0.98, y - 0.064, 0.98, y + 0.018,
+				menu_grad_quad(m, -0.98, y - 0.052, 0.98, y + 0.014,
 					GT_BLUE, sel_color)
-				menu_quad(m, -0.98, y - 0.064, -0.965, y + 0.018, MENU_WHITE)
+				menu_quad(m, -0.98, y - 0.052, -0.965, y + 0.014, MENU_WHITE)
 			} else if row % 2 == 0 {
-				menu_quad(m, -0.98, y - 0.064, 0.98, y + 0.018,
+				menu_quad(m, -0.98, y - 0.052, 0.98, y + 0.014,
 					MENU_STRIPE)
 			}
 			if row == 3 { // QUALITY accent tick
 				menu_quad(m, -0.955, y - 0.05, -0.945, y + 0.005,
 					MENU_ACCENT_LIGHT)
 			}
-			hud_text_bold(&m.verts, &m.indices, settings_row_label(row), -0.92, y, 0.046,
+			hud_text_bold(&m.verts, &m.indices, settings_row_label(row), -0.92, y, 0.044,
 				row == m.settings_cursor ? MENU_WHITE : MENU_GREY)
 			// value chip
 			chip := MENU_STRIPE
 			if row == m.settings_cursor {
 				chip = menu_lerp_color(MENU_PANEL_TOP, GT_BLUE, 0.45)
 			}
-			menu_quad(m, 0.26, y - 0.058, 0.80, y + 0.012, chip)
+			menu_quad(m, 0.26, y - 0.048, 0.80, y + 0.010, chip)
 			val := settings_row_value(cfg, row)
 			if row == 15 { // read-only detected pad, may be long
 				hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
-					len(val) > 16 ? 0.034 : 0.046, MENU_WHITE)
+					len(val) > 16 ? 0.034 : 0.044, MENU_WHITE)
+			} else if row == 16 { // action row, no < > cycling
+				hud_text_bold(&m.verts, &m.indices, val, 0.30, y, 0.044,
+					MENU_WHITE)
 			} else {
 				hud_text_bold(&m.verts, &m.indices,
-					fmt.tprintf("< %s >", val), 0.30, y, 0.046, MENU_WHITE)
+					fmt.tprintf("< %s >", val), 0.30, y, 0.044, MENU_WHITE)
 			}
 		}
+		// Content-download progress: detail line + bar under the
+		// rows, theme palette (XMB/RGUI/Metro share GT_BLUE et al).
+		detail_col := MENU_ACCENT_LIGHT
+		if content_dl.state == .Failed { detail_col = {0.92, 0.38, 0.32} }
+		hud_text_bold(&m.verts, &m.indices, content_dl_detail(),
+			-0.92, -0.512, 0.036, detail_col)
+		menu_quad(m, -0.92, -0.592, 0.92, -0.556, MENU_STRIPE)
+		frac := clamp(content_dl.percent / 100, 0, 1)
+		if content_dl.state == .Done { frac = 1 }
+		if frac > 0 {
+			bar_col := sel_color
+			if content_dl.state == .Failed { bar_col = {0.85, 0.25, 0.20} }
+			menu_grad_quad(m, -0.92, -0.592, -0.92 + 1.84 * frac, -0.556,
+				GT_BLUE, bar_col)
+		}
+		menu_quad(m, -0.92, -0.556, 0.92, -0.552, MENU_BORDER)
 		hud_text_bold(&m.verts, &m.indices, "SAVED TO SETTINGS.CFG",
 			-0.94, -0.72, 0.045, MENU_DIM)
 	}
