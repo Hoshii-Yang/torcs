@@ -21,6 +21,7 @@ import "core:c"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import android "core:sys/android"
 import sdl "vendor:sdl3"
 
 // Odin's Android checker requires native_app_glue to be imported for
@@ -39,9 +40,55 @@ ANDROID_DEFAULT_ARGS := [?]string{
 	"--dynamic-res", "on",
 }
 
+// core:os /android_asset paths need an AssetManager registered via
+// android.asset_set_manager. native_app_glue does that inside
+// ANativeActivity_onCreate, which SDLActivity never calls -- without
+// this every asset read fails, content unpacks nothing, the catalog
+// is empty and main() exits instantly (alpha2.0.0_107 flash-crash on
+// device). Register it here through SDL's JNI handles instead.
+android_register_asset_manager :: proc() -> bool {
+	env := (^android.JNIEnv)(sdl.GetAndroidJNIEnv())
+	activity := android.jobject(sdl.GetAndroidActivity())
+	if env == nil || activity == nil {
+		fmt.eprintf("[android] no JNI env/activity from SDL\n")
+		return false
+	}
+	call :: proc(env: ^android.JNIEnv, object: android.jobject, name, signature: cstring) -> android.jobject {
+		class := env->GetObjectClass(object)
+		defer env->DeleteLocalRef(class)
+		method := env->GetMethodID(class, name, signature)
+		if method == nil {
+			env->ExceptionClear()
+			return nil
+		}
+		result := env->CallObjectMethodA(object, method, nil)
+		if env->ExceptionCheck() != android.JNI_FALSE {
+			env->ExceptionClear()
+			return nil
+		}
+		return result
+	}
+	app_context := call(env, activity, "getApplicationContext", "()Landroid/content/Context;")
+	if app_context == nil {
+		fmt.eprintf("[android] getApplicationContext failed\n")
+		return false
+	}
+	defer env->DeleteLocalRef(app_context)
+	assets := call(env, app_context, "getAssets", "()Landroid/content/res/AssetManager;")
+	if assets == nil {
+		fmt.eprintf("[android] getAssets failed\n")
+		return false
+	}
+	defer env->DeleteLocalRef(assets)
+	ok := android.asset_set_manager(env, assets)
+	fmt.printf("[android] asset manager registered: %v\n", ok)
+	return ok
+}
+
 @(export)
 SDL_main :: proc "c" (argc: c.int, argv: [^]cstring) -> c.int {
 	context = runtime.default_context()
+	android_register_asset_manager()
 	android_prepare_files()
 	os.args = ANDROID_DEFAULT_ARGS[:]
 	main()

@@ -4,8 +4,8 @@
      sources + d8 + aapt2 + zipalign + apksigner. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
 	package="org.hoshii.torcs"
-	android:versionCode="100"
-	android:versionName="2.0.0_100-android"
+	android:versionCode="109"
+	android:versionName="2.0.0_109-android"
 	android:installLocation="auto">
 
 	<!-- Vulkan is the only renderer on Android (no desktop GL 4.6);
