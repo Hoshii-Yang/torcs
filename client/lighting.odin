@@ -111,8 +111,8 @@ lighting_defaults :: proc() -> Lighting {
 		sky_saturation = 1.7,
 		blob_shadow = true,
 		material_grade = 1,
-		refl_car_weight = 0.62, // blue-cast pass: sky reflection weight down
-		fresnel_mix = 0.30,
+		refl_car_weight = 0.50, // paint-film pass: base colour dominates, env assists
+		fresnel_mix = 0.18, // head-on wash down, grazing sheen kept
 		glass_factor = 0.40,
 		car_saturation = 1,
 		blob_scale = 1,
@@ -121,7 +121,7 @@ lighting_defaults :: proc() -> Lighting {
 		blob_softness = 0.65,
 		paint_flake = 0.18,
 		clearcoat = 0.55,
-		env_sharpness = 0.3,
+		env_sharpness = 0.85, // sharp horizon layer like pre-alpha2 (0.7), no blurred film
 		taillight_glow = 1,
 		blob_margin_x = 1.55,
 		blob_margin_y = 1.95,
@@ -143,9 +143,9 @@ lighting_defaults :: proc() -> Lighting {
 		sun_strength = 1.12,
 		ambient_floor = 0.08,
 		ao_strength = 1.15,
-		coat_strength = 0.35, // blue-cast pass: untinted coat shell down
+		coat_strength = 0.06, // paint-film pass: coat shell near-off (was the milky film); cfg tunable
 		scene_reflection = 0.5,
-		env_neutral = 0.75,
+		env_neutral = 0.35, // partial only: full desat made grey-pink film; tint handles blue
 		saturation = 0.92,
 		camera_back = 6.8,
 		camera_height = 2.55,

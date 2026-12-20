@@ -283,8 +283,8 @@ void main() {
 			// (sky zenith blue was washing the paint purple).
 			if (is_car) ibl = mix(ibl, vec3(dot(ibl,
 				vec3(0.299, 0.587, 0.114))),
-				clamp(u_tune5.z, 0.0, 1.0) * 0.7);
-			amb_light += ibl * (u_tune4.x * 0.32);
+				clamp(u_tune5.z, 0.0, 1.0) * 0.4);
+			amb_light += ibl * (u_tune4.x * 0.32 * (is_car ? 0.55 : 1.0)); // paint-film: car diffuse IBL halved
 		}
 		float diff_term = pow(ndl, 1.30) + 0.08 * wrap;
 		c = albedo * (u_mat_emis_flags.rgb +
@@ -359,7 +359,7 @@ void main() {
 			vec3 env = textureLod(u_env, euv, max(lod, 0.0)).rgb;
 			// alpha2 env hierarchy: reflected sky stays bright,
 			// reflected ground falls dark (not a flat wash).
-			env *= mix(0.68, 1.14, rdir.z * 0.5 + 0.5);
+			env *= mix(0.42, 1.06, rdir.z * 0.5 + 0.5);
 			// Blue-cast pass (env_neutral, tune5.z): desaturate
 			// the env sample on paint/coat toward luminance so
 			// reflected sky reads neutral GT4 sheen, not blue.
@@ -374,7 +374,7 @@ void main() {
 			float f = is_road ? 0.05 + 0.55 * fres
 				: mix(fres, 1.0, refl * (is_car ? u_tune.y : 0.38));
 			vec3 tint = mix(vec3(1.0), albedo * 1.6,
-				clamp(refl * (is_car ? 0.50 * u_tune3.w : 0.35),
+				clamp(refl * (is_car ? 0.68 * u_tune3.w : 0.35),
 					0.0, 1.0));
 			c += env * tint * (u_env_params.x * refl * f *
 				(is_car ? u_tune.x : 1.0) *

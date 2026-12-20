@@ -282,8 +282,8 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 				lerp(u_sky_horizon.xyz, ground, -n.z);
 			if (is_car) ibl = lerp(ibl, dot(ibl,
 				float3(0.299, 0.587, 0.114)).xxx,
-				clamp(u_tune5.z, 0.0, 1.0) * 0.7);
-			amb_light += ibl * (u_tune4.x * 0.32);
+				clamp(u_tune5.z, 0.0, 1.0) * 0.4);
+			amb_light += ibl * (u_tune4.x * 0.32 * (is_car ? 0.55 : 1.0));
 		}
 		float diff_term = pow(ndl, 1.30) + 0.08 * wrap;
 		c = albedo * (u_mat_emis_flags.xyz +
@@ -354,7 +354,7 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 				(is_car ? u_tune3.z : 0.0);
 			float3 env = u_env.SampleLevel(u_env_samp, euv,
 				max(lod, 0.0)).rgb;
-			env *= lerp(0.68, 1.14, rdir.z * 0.5 + 0.5);
+			env *= lerp(0.42, 1.06, rdir.z * 0.5 + 0.5);
 			if (is_car && glass < 0.5)
 				env = lerp(env, dot(env,
 					float3(0.299, 0.587, 0.114)).xxx,
@@ -363,7 +363,7 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float f = is_road ? 0.05 + 0.55 * fres
 				: lerp(fres, 1.0, refl * (is_car ? u_tune.y : 0.38));
 			float3 tint = lerp(float3(1, 1, 1), albedo * 1.6,
-				clamp(refl * (is_car ? 0.50 * u_tune3.w : 0.35),
+				clamp(refl * (is_car ? 0.68 * u_tune3.w : 0.35),
 					0.0, 1.0));
 			c += env * tint * (u_env_params.x * refl * f *
 				(is_car ? u_tune.x : 1.0) * lerp(0.32, 1.0, vis));
