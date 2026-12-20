@@ -175,23 +175,18 @@ menu_cycle_category :: proc(m: ^Menu_State, cat: ^content.Catalog, tracks: bool,
 // ---- settings model ----
 
 RES_OPTIONS := [?][2]int{{960, 540}, {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}}
-TIME_OPTIONS := [?]string{"", "noon", "dusk", "night", "morning"}
+// Night cut for this release (user 2026-12-20): TIME is DAY/DUSK
+// only. DAY = "" (track daytime env, the tuned default look);
+// night rendering code stays in lighting/scene overlay, just
+// unreachable from UI/CLI/settings/acceptance.
+TIME_OPTIONS := [?]string{"", "dusk"}
 WEATHER_OPTIONS := [?]string{"clear", "overcast", "fog"}
 
-// Display names for the stored time/weather states (plan Phase
-// 3.5: TIME <DAY/DUSK/NIGHT> WEATHER <CLEAR/OVERCAST/FOG>).
-// Stored "noon" displays as DAY and "" as TRACK (track default);
-// "night"/"fog" persist in settings.cfg now, rendering is wired
-// by the lighting line (unknown presets fall back to track env).
+// Display names: TIME <DAY/DUSK> WEATHER <CLEAR/OVERCAST/FOG>.
+// Anything not dusk displays DAY (legacy night/morning/noon/track
+// canonicalise to "" at load, cli.odin scene_time_canonical).
 menu_time_name :: proc(preset: string) -> string {
-	switch preset {
-	case "": return "TRACK"
-	case "noon": return "DAY"
-	case "dusk": return "DUSK"
-	case "night": return "NIGHT"
-	case "morning": return "MORNING"
-	}
-	return "TRACK"
+	return preset == "dusk" ? "DUSK" : "DAY"
 }
 
 menu_weather_name :: proc(weather: string) -> string {
@@ -462,7 +457,10 @@ settings_load :: proc(cfg: ^Client_Config) {
 		case "aniso":
 			v, _ := strconv.parse_f32(val); l.aniso = v
 		case "time":
-			for v in TIME_OPTIONS { if v == val { l.preset = strings.clone(val) } }
+			// Legacy night/morning/noon/track fall back to DAY.
+			if v, ok := scene_time_canonical(val); ok {
+				l.preset = strings.clone(v)
+			}
 		case "weather":
 			for v in WEATHER_OPTIONS { if v == val { l.weather = strings.clone(val) } }
 		case "reflections": l.reflections, _ = strconv.parse_f32(val)

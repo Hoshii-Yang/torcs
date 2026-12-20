@@ -124,19 +124,26 @@ test_track_car_info_together :: proc(t: ^testing.T) {
 test_time_weather_rows :: proc(t: ^testing.T) {
 	cfg: Client_Config
 	cfg.lighting = lighting_defaults()
-	// TIME cycles TRACK -> DAY(noon) -> DUSK -> NIGHT -> MORNING.
-	testing.expect(t, settings_row_value(&cfg, 8) == "TRACK")
-	_ = settings_adjust(&cfg, 8, 1)
-	testing.expect(t, cfg.lighting.preset == "noon" &&
-		settings_row_value(&cfg, 8) == "DAY")
-	_ = settings_adjust(&cfg, 8, 1)
-	testing.expect(t, settings_row_value(&cfg, 8) == "DUSK")
+	// TIME cycles DAY -> DUSK -> DAY only (night cut 2026-12-20,
+	// code retained; legacy values canonicalise to DAY).
+	testing.expect(t, settings_row_value(&cfg, 8) == "DAY")
 	act := settings_adjust(&cfg, 8, 1)
 	testing.expect(t, act == .Settings_Light &&
-		cfg.lighting.preset == "night" &&
-		settings_row_value(&cfg, 8) == "NIGHT")
+		cfg.lighting.preset == "dusk" &&
+		settings_row_value(&cfg, 8) == "DUSK")
+	_ = settings_adjust(&cfg, 8, 1)
+	testing.expect(t, cfg.lighting.preset == "" &&
+		settings_row_value(&cfg, 8) == "DAY")
 	_ = settings_adjust(&cfg, 8, -1)
 	testing.expect(t, settings_row_value(&cfg, 8) == "DUSK")
+	for legacy in ([?]string{"night", "morning", "noon", "track", "day", ""}) {
+		v, ok := scene_time_canonical(legacy)
+		testing.expect(t, ok && v == "")
+	}
+	v, ok := scene_time_canonical("dusk")
+	testing.expect(t, ok && v == "dusk")
+	_, ok = scene_time_canonical("bogus")
+	testing.expect(t, !ok)
 	// WEATHER cycles CLEAR -> OVERCAST -> FOG -> CLEAR.
 	testing.expect(t, settings_row_value(&cfg, 9) == "CLEAR")
 	_ = settings_adjust(&cfg, 9, 1)
@@ -153,7 +160,7 @@ test_time_weather_rows :: proc(t: ^testing.T) {
 @(test)
 test_gamepad_settings_row :: proc(t: ^testing.T) {
 	cfg: Client_Config
-	testing.expect(t, SETTINGS_ROWS == 16 &&
+	testing.expect(t, SETTINGS_ROWS == 17 &&
 		settings_row_label(15) == "GAMEPAD")
 	testing.expect(t, settings_row_value(&cfg, 15) == "NONE")
 	// Read-only: adjusting changes nothing, no reload action.

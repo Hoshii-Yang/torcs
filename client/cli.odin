@@ -155,7 +155,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 	if v, ok := scene_time_canonical(cfg.lighting.preset); ok {
 		cfg.lighting.preset = v
 	} else {
-		fmt.eprintf("[client] unknown settings time %q, using track\n", cfg.lighting.preset)
+		fmt.eprintf("[client] unknown settings time %q, using day\n", cfg.lighting.preset)
 		cfg.lighting.preset = ""
 	}
 	if v, ok := scene_weather_canonical(cfg.lighting.weather); ok {
@@ -336,10 +336,14 @@ parse_args :: proc(args: []string) -> Client_Config {
 			if i + 1 < len(args) { cfg.camera_close = args[i+1] != "far" && args[i+1] != "chase"; i += 1 }
 		case "--time":
 			if i + 1 < len(args) {
+				if args[i+1] == "night" || args[i+1] == "morning" {
+					fmt.eprintf("[client] --time %s disabled this release, using day\n",
+						args[i+1])
+				}
 				if v, ok := scene_time_canonical(args[i+1]); ok {
 					cfg.lighting.preset = v
 				} else {
-					fmt.eprintf("[client] unknown --time %q (track|day|morning|noon|dusk|night), keeping %q\n",
+					fmt.eprintf("[client] unknown --time %q (day|dusk), keeping %q\n",
 						args[i+1], cfg.lighting.preset)
 				}
 				i += 1
@@ -432,9 +436,9 @@ parse_args :: proc(args: []string) -> Client_Config {
 // main-side re-apply + extra env rebake).
 scene_time_canonical :: proc(s: string) -> (string, bool) {
 	switch s {
-	case "", "track": return "", true
-	case "day", "noon": return "noon", true
-	case "morning", "dusk", "night": return s, true
+	case "dusk": return "dusk", true
+	case "", "track", "day", "noon", "morning", "night":
+		return "", true // DAY (night/morning disabled -> fallback)
 	}
 	return "", false
 }

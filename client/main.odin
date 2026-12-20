@@ -8,7 +8,7 @@
 //               [--screenshot out.ppm] [--topdown]
 //               [--scene on|off]  official ACC scene vs procedural ribbon (T toggles)
 //               [--lighting on|off] [--shadows on|off|low|high]
-//               [--sun az,el] [--time track|day|morning|noon|dusk|night]
+//               [--sun az,el] [--time day|dusk] (night disabled this release)
 //               [--weather clear|overcast|fog]  (L toggles lighting;
 //                               time/weather persist in settings.cfg)
 //               [--res WxH]  windowed size (default 960x540)

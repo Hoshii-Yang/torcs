@@ -156,7 +156,12 @@ acceptance_serve :: proc(a: ^Acceptance, dev: ^rhi.Device, sess: ^Session,
 				fmt.eprintf("[accept] bad set %q, keeping params\n", cmd.arg)
 			}
 		case .Time:
-			cfg.lighting.preset = cmd.arg == "track" ? "" : strings.clone(cmd.arg)
+			if v, ok := scene_time_canonical(cmd.arg); ok {
+				cfg.lighting.preset = strings.clone(v)
+			} else {
+				fmt.eprintf("[accept] bad time %q (day|dusk), keeping %q\n",
+					cmd.arg, cfg.lighting.preset)
+			}
 			lighting_apply_track(&cfg.lighting, sess.tr)
 			session_rebake_env(dev, sess, &cfg.lighting)
 			fmt.printf("[accept] time %s\n", cmd.arg)

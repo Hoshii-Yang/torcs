@@ -22,7 +22,7 @@
 - 自研 RHI 三后端：OpenGL 4.6 / Vulkan / D3D11 同数学，GL↔Vulkan 运行时 B 键切换
 - 烘焙环境反射（静态 env map + Fresnel + 金属漆片 + 清漆高光带），非实时反射
 - 双级联 CSM 阴影 + Blob 柔影（随太阳仰角联动，正午偏深、黄昏柔灰）
-- 天空全景/渐变 + 太阳辉光 + 高度雾，场景档：时段（白天/清晨/黄昏/黑夜）× 天气（晴/阴/雾），菜单与 `--time day|dusk|night --weather clear|overcast|fog` 可调、settings.cfg 持久化（黑夜车头锥光待 shader，尾灯辉光已增强）
+- 天空全景/渐变 + 太阳辉光 + 高度雾，场景档：时段（白天/黄昏；黑夜本版隐藏，代码保留）× 天气（晴/阴/雾），菜单与 `--time day|dusk --weather clear|overcast|fog` 可调、settings.cfg 持久化（旧 night 值自动回退白天）
 - ACES 色调映射、MSAA 4x、各向异性 8x、程序化路面细节、烘焙 AO
 - 车窗浅黑半透明、尾灯自发光、材质分级（草地橄榄绿/护栏高光条/路肩提鲜）
 - 近景尾追默认机位，分辨率/全屏 F11
@@ -63,7 +63,7 @@
 ./build/torcs-odin --menu
 ./build/torcs-odin --res 1920x1080 --backend gl --shadows low --msaa 4 --aniso 8
 ./build/torcs-odin --track corkscrew --car 36gp-milano-12c36
-./build/torcs-odin --time night --weather fog
+./build/torcs-odin --time dusk --weather fog
 ./build/torcs-odin --preset low
 ```
 
