@@ -297,25 +297,10 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float ndh = max(dot(n, h), 0.0);
 			float spec = pow(ndh, max(u_mat_amb.w, 1.0));
 			if (is_car) {
-				// 0.2.1 RR3 metallic paint (see GLSL twin).
-				spec += 0.26 * pow(ndh, max(u_mat_amb.w * 0.16, 2.0));
-				spec += u_tune3.y * 0.55 *
-					pow(ndh, max(u_mat_amb.w * 2.2, 8.0));
-				if (glass < 0.5 && u_tune3.x > 0.0) {
-					float3 lp = i.world - u_model_pos_yaw.xyz;
-					float cy = cos(u_model_pos_yaw.w);
-					float sy = sin(u_model_pos_yaw.w);
-					float3 local = float3(cy * lp.x + sy * lp.y,
-						-sy * lp.x + cy * lp.y, lp.z);
-					float flake = hash13(floor(local * 90.0));
-					float glint = smoothstep(0.90, 0.99, flake) *
-						pow(ndh, 24.0);
-					spec += u_tune3.x * glint * 1.6;
-					c *= 1.0 + u_tune3.x * (flake - 0.5) * 0.10;
-				}
+				// GT4/RR3: one spec lobe only (see GLSL twin).
 				spec *= glass_pass ? 0.45 : 1.0 + glass * 1.6;
 			}
-			if ((flags & 64) != 0)
+				if ((flags & 64) != 0)
 				spec += pow(ndh, 42.0) * 0.08 * u_tune4.y;
 			if ((flags & 128) != 0) {
 				float fres_g = pow(1.0 - max(dot(n, v), 0.0), 3.0);

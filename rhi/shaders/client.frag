@@ -284,25 +284,7 @@ void main() {
 		float ndh = max(dot(n, h), 0.0);
 		float spec = pow(ndh, max(push.u_mat_amb.w, 1.0));
 		if (is_car) {
-			// 0.2.1 RR3 metallic paint: broad lobe narrowed,
-			// tight clearcoat band (u_tune3.y) flows along the
-			// bodywork; metallic flakes (u_tune3.x) glint in
-			// car-local cells so they stick to the paint.
-			spec += 0.26 * pow(ndh, max(push.u_mat_amb.w * 0.16, 2.0));
-			spec += frame.u_tune3.y * 0.55 *
-				pow(ndh, max(push.u_mat_amb.w * 2.2, 8.0));
-			if (glass < 0.5 && frame.u_tune3.x > 0.0) {
-				vec3 lp = v_world_pos - push.u_model_pos_yaw.xyz;
-				float cy = cos(push.u_model_pos_yaw.w);
-				float sy = sin(push.u_model_pos_yaw.w);
-				vec3 local = vec3(cy * lp.x + sy * lp.y,
-					-sy * lp.x + cy * lp.y, lp.z);
-				float flake = hash13(floor(local * 90.0));
-				float glint = smoothstep(0.90, 0.99, flake) *
-					pow(ndh, 24.0);
-				spec += frame.u_tune3.x * glint * 1.6;
-				c *= 1.0 + frame.u_tune3.x * (flake - 0.5) * 0.10;
-			}
+			// GT4/RR3: one spec lobe only (wide/clearcoat/flake deleted).
 			spec *= glass_pass ? 0.45 : 1.0 + glass * 1.6;
 		}
 		if ((flags & 64) != 0) // asphalt sun sheen hotspot

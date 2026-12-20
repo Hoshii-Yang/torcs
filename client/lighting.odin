@@ -119,8 +119,8 @@ lighting_defaults :: proc() -> Lighting {
 		blob_alpha = 0.72, // GT4 pass: 0.55 read floating, 0.85 was too black
 		blob_offset = 1,
 		blob_softness = 0.65,
-		paint_flake = 0.18,
-		clearcoat = 0.55,
+		paint_flake = 0, // deprecated alpha2.1.1: flake deleted, cfg key ignored
+		clearcoat = 0, // deprecated alpha2.1.1: clearcoat lobe deleted
 		env_sharpness = 0.85, // sharp horizon layer like pre-alpha2 (0.7), no blurred film
 		taillight_glow = 1,
 		blob_margin_x = 1.55,
@@ -381,7 +381,7 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	soft_eff := clamp(l.blob_softness * (1.18 - l.sun_dir.z * 0.58), 0, 1)
 	if l.weather == "overcast" { soft_eff = 1 }
 	fu.tune2 = {l.blob_scale, l.blob_alpha, l.blob_offset, soft_eff}
-	fu.tune3 = {l.paint_flake, l.clearcoat, l.env_sharpness, l.env_tint}
+	fu.tune3 = {0, 0, l.env_sharpness, l.env_tint} // .x/.y deprecated flake/clearcoat slots
 	// tune4.w = alpha2 ao_strength (was unused slot).
 	fu.tune4 = {l.enabled ? l.env_ibl : 0, l.road_reflection,
 		l.scene_specular, l.ao_strength}

@@ -31,8 +31,8 @@ Graphics_Params :: struct {
 	height_fog:      f32,
 	bloom:           f32,
 	material_grade:  f32,
-	paint_flake:     f32,
-	clearcoat:       f32,
+	paint_flake:     f32, // deprecated: parsed, ignored
+	clearcoat:       f32, // deprecated: parsed, ignored
 	env_sharpness:   f32,
 	taillight_glow:  f32,
 	blob_margin_x:   f32,
