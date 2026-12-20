@@ -53,7 +53,7 @@ $sdlLine
 README.md             full docs (build, run, parameters)
 tools/fetch_content.* downloads the content set into .\data (needs Python 3)
 $baseLine
-data/                 NOT included (~5.1 GB): run tools\fetch_content.bat
+data/                 NOT included (~5.1 GB): in game SETTINGS -> CONTENT DOWNLOAD
                       once; it fetches 74 tracks + 92 cars with sha256
                       checks into .\data next to the exe.
 
@@ -71,7 +71,8 @@ Runtime requirements (Windows x64):
 TORCS-Odin - quick start (Windows)
 ==================================
 1. Get the content (once, ~3.4 GB download / ~5.1 GB on disk):
-     tools\fetch_content.bat
+     run the game -> SETTINGS -> CONTENT DOWNLOAD (progress bar,
+     sha256, resumable; needs Python 3 on PATH). Or tools\fetch_content.bat
    This fills .\data with 74 tracks + 92 cars. Without it the game
    falls back to the base Jarama + Cavallo if reference\ is present.
 2. Run from this folder (paths are relative to the working directory):

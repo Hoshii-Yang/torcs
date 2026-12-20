@@ -67,10 +67,15 @@
 ./build/torcs-odin --preset low
 ```
 
+内容资源（75 赛道 + 93 车，下载约 3.4GB）不随本体小包分发：进游戏
+**SETTINGS → CONTENT DOWNLOAD** 点选拉取，进度条显示百分比/速度/剩余时间，
+sha256 校验、断点续传（`.part` + Range），完成后自动可用、无需重启
+（需 Python 3 在 PATH，游戏调用 `tools/fetch_content.py`）。也可手动跑
+`tools/fetch_content.py` / `tools\fetch_content.bat`。
+
 Windows：VS Build Tools（C++ 桌面）+ Odin dev-2026-12-nightly + SDL3 3.2.28 + Python 3：
 
 ```bat
-tools\fetch_content.bat
 build.bat release
 build\torcs-odin.exe --menu
 ```
