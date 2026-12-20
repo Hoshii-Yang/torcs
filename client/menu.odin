@@ -956,7 +956,7 @@ menu_xmb_icon_flow :: proc(m: ^Menu_State, selected: int, cy: f32) {
 			sel_i ? GT_BLUE : MENU_WHITE)
 		if sel_i {
 			hud_text_bold(&m.verts, &m.indices, HOME_ITEMS[i],
-				cx - 0.16, cy - half * 0.75 - 0.055, 0.036, MENU_WHITE)
+				cx - 0.16, cy - half * 0.75 - 0.042, 0.032, MENU_WHITE)
 		}
 	}
 }
@@ -1176,12 +1176,12 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			if len(line) > 34 { line = line[:34] }
 			hud_text(&m.verts, &m.indices, line, 0.34, 0.40, 0.038, MENU_WHITE)
 			hud_text(&m.verts, &m.indices,
-				fmt.tprintf("TIME:  %s   WEATHER: %s",
+				fmt.tprintf("TIME: %s / %s",
 					menu_time_name(cfg.lighting.preset),
 					menu_weather_name(cfg.lighting.weather)),
 				0.34, 0.30, 0.036, GT_BLUE)
 			hud_text(&m.verts, &m.indices,
-				fmt.tprintf("CONTENT: %d TRACKS / %d CARS",
+				fmt.tprintf("CONTENT: %dT / %dC",
 					len(cat.tracks), len(cat.cars)),
 				0.34, 0.20, 0.036, GT_BLUE)
 		} else {
