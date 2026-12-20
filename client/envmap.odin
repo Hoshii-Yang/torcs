@@ -66,7 +66,7 @@ env_sample_gradient :: proc(l: ^Lighting, dir: [3]f32,
 		t := math.pow(clamp(dir.z, 0, 1), 0.55)
 		return env_mix3(l.sky_horizon, l.sky_zenith, t)
 	}
-	t := clamp(-dir.z * 2.2, 0, 1)
+	t := clamp(-dir.z * 4.0, 0, 1) // GT4: thin sharp horizon band
 	return env_mix3(l.sky_horizon, ground, t)
 }
 
@@ -78,10 +78,12 @@ build_env_map :: proc(dev: ^rhi.Device, l: ^Lighting,
 		sky: ^Sky_Pixels) -> rhi.Texture {
 	use_pano := sky != nil && sky.w > 0 && l.preset == "" && l.weather != "overcast"
 	// Ground hemisphere: fog colour darkened toward asphalt grey.
+	// GT4 phase4: darker ground hemisphere (asphalt/grass bounce
+	// is dark); sharper horizon layer on the paint.
 	ground := [3]f32{
-		l.fog_color.x * 0.32 + 0.05,
-		l.fog_color.y * 0.30 + 0.05,
-		l.fog_color.z * 0.28 + 0.05,
+		l.fog_color.x * 0.18 + 0.02,
+		l.fog_color.y * 0.18 + 0.02,
+		l.fog_color.z * 0.18 + 0.02,
 	}
 	pixels := make([]u8, ENV_W * ENV_H * 4)
 	defer delete(pixels)
@@ -102,7 +104,7 @@ build_env_map :: proc(dev: ^rhi.Device, l: ^Lighting,
 				// panorama bottom is scenery at eye level, not the
 				// surface under the car.
 				if dir.z < 0 {
-					t := clamp(-dir.z * 2.5, 0, 1)
+					t := clamp(-dir.z * 4.0, 0, 1) // GT4: thin sharp horizon band
 					c = env_mix3(c, ground, t * 0.85)
 				}
 			} else {
