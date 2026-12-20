@@ -143,9 +143,9 @@ lighting_defaults :: proc() -> Lighting {
 		sun_strength = 1.12,
 		ambient_floor = 0.08,
 		ao_strength = 1.15,
-		coat_strength = 0.06, // paint-film pass: coat shell near-off (was the milky film); cfg tunable
+		coat_strength = 0, // deprecated alpha2.1.1: coat shell deleted (GT4 three layers); cfg key kept, ignored
 		scene_reflection = 0.5,
-		env_neutral = 0.35, // partial only: full desat made grey-pink film; tint handles blue
+		env_neutral = 0, // deprecated alpha2.1.1: desat deleted; blue handled by env bake/tint
 		saturation = 0.92,
 		camera_back = 6.8,
 		camera_height = 2.55,
@@ -388,11 +388,11 @@ lighting_frame_uniforms :: proc(l: ^Lighting, light_vp: Mat4,
 	fu.sky_cloud = {l.cloud_cover,
 		l.enabled ? l.cloud_opacity : 0, l.cloud_scale,
 		l.cloud_softness}
-	// frontend.y = alpha2 coat_strength (was constant 1 car boost).
-	fu.frontend = {l.enabled ? l.material_grade : 0, l.coat_strength,
+	// frontend.y deprecated (coat shell deleted alpha2.1.1), slot kept 0.
+	fu.frontend = {l.enabled ? l.material_grade : 0, 0, // .y deprecated coat slot
 		l.weather == "overcast" ? 1 : 0, blob_strength}
 	// tune5 = GT4 muted pass: scene reflection scale, grade saturation.
-	fu.tune5 = {l.scene_reflection, l.saturation, l.env_neutral, 0}
+	fu.tune5 = {l.scene_reflection, l.saturation, 0, 0} // .z deprecated env_neutral slot
 	return fu
 }
 

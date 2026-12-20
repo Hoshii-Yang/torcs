@@ -280,9 +280,6 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float3 ibl = n.z >= 0.0 ?
 				lerp(u_sky_horizon.xyz, u_sky_zenith.xyz * 1.15, n.z) :
 				lerp(u_sky_horizon.xyz, ground, -n.z);
-			if (is_car) ibl = lerp(ibl, dot(ibl,
-				float3(0.299, 0.587, 0.114)).xxx,
-				clamp(u_tune5.z, 0.0, 1.0) * 0.4);
 			amb_light += ibl * (u_tune4.x * 0.32 * (is_car ? 0.55 : 1.0));
 		}
 		float diff_term = pow(ndl, 1.30) + 0.08 * wrap;
@@ -355,10 +352,6 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float3 env = u_env.SampleLevel(u_env_samp, euv,
 				max(lod, 0.0)).rgb;
 			env *= lerp(0.42, 1.06, rdir.z * 0.5 + 0.5);
-			if (is_car && glass < 0.5)
-				env = lerp(env, dot(env,
-					float3(0.299, 0.587, 0.114)).xxx,
-					clamp(u_tune5.z, 0.0, 1.0));
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
 			float f = is_road ? 0.05 + 0.55 * fres
 				: lerp(fres, 1.0, refl * (is_car ? u_tune.y : 0.38));
@@ -367,11 +360,8 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 					0.0, 1.0));
 			c += env * tint * (u_env_params.x * refl * f *
 				(is_car ? u_tune.x : 1.0) * lerp(0.32, 1.0, vis));
-			if (is_car && glass < 0.5) {
-				// alpha2 clearcoat shell (GLSL twin).
-				c += env * (fres * u_frontend.y * 0.38 *
-					u_env_params.x * lerp(0.35, 1.0, vis));
-			}
+			// GT4 three layers only: base + baked env + one spec lobe.
+			// (coat shell + env_neutral desat removed, alpha2.1.1)
 		}
 	} else {
 		c = albedo;

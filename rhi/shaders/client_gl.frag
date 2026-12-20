@@ -279,11 +279,6 @@ void main() {
 			vec3 ibl = n.z >= 0.0 ?
 				mix(u_sky_horizon.rgb, u_sky_zenith.rgb * 1.15, n.z) :
 				mix(u_sky_horizon.rgb, ground, -n.z);
-			// Blue-cast pass: car IBL ambient neutralised too
-			// (sky zenith blue was washing the paint purple).
-			if (is_car) ibl = mix(ibl, vec3(dot(ibl,
-				vec3(0.299, 0.587, 0.114))),
-				clamp(u_tune5.z, 0.0, 1.0) * 0.4);
 			amb_light += ibl * (u_tune4.x * 0.32 * (is_car ? 0.55 : 1.0)); // paint-film: car diffuse IBL halved
 		}
 		float diff_term = pow(ndl, 1.30) + 0.08 * wrap;
@@ -360,14 +355,6 @@ void main() {
 			// alpha2 env hierarchy: reflected sky stays bright,
 			// reflected ground falls dark (not a flat wash).
 			env *= mix(0.42, 1.06, rdir.z * 0.5 + 0.5);
-			// Blue-cast pass (env_neutral, tune5.z): desaturate
-			// the env sample on paint/coat toward luminance so
-			// reflected sky reads neutral GT4 sheen, not blue.
-			// Glass keeps its natural sky tint.
-			if (is_car && glass < 0.5)
-				env = mix(env, vec3(dot(env,
-					vec3(0.299, 0.587, 0.114))),
-					clamp(u_tune5.z, 0.0, 1.0));
 			float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
 			// Road reflection is a grazing sheen: weak head-on,
 			// strong at shallow angles. Car/scene keep the mix.
@@ -379,13 +366,8 @@ void main() {
 			c += env * tint * (u_env_params.x * refl * f *
 				(is_car ? u_tune.x : 1.0) *
 				mix(0.32, 1.0, vis));
-			if (is_car && glass < 0.5) {
-				// alpha2 clearcoat "car coat": untinted fresnel
-				// env shell over the paint (frontend.y =
-				// coat_strength); reuses the env sample above.
-				c += env * (fres * u_frontend.y * 0.38 *
-					u_env_params.x * mix(0.35, 1.0, vis));
-			}
+			// GT4 three layers only: base + baked env + one spec lobe.
+			// (coat shell + env_neutral desat removed, alpha2.1.1)
 		}
 		if (u_ambient.w > 0.5) {
 			float dist = length(u_cam_pos.xyz - v_world_pos);

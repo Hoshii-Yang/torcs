@@ -55,9 +55,9 @@ Graphics_Params :: struct {
 	sun_strength:    f32,
 	ambient_floor:   f32,
 	ao_strength:     f32,
-	coat_strength:   f32,
+	coat_strength:   f32, // deprecated: parsed, ignored
 	scene_reflection: f32,
-	env_neutral:     f32,
+	env_neutral:     f32, // deprecated: parsed, ignored
 	saturation:      f32,
 	camera_back:     f32,
 	camera_height:   f32,
