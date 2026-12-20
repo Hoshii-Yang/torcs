@@ -1258,17 +1258,17 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		detail_col := MENU_ACCENT_LIGHT
 		if content_dl.state == .Failed { detail_col = {0.92, 0.38, 0.32} }
 		hud_text_bold(&m.verts, &m.indices, content_dl_detail(),
-			-0.92, -0.512, 0.036, detail_col)
-		menu_quad(m, -0.92, -0.592, 0.92, -0.556, MENU_STRIPE)
+			-0.92, -0.498, 0.036, detail_col)
+		menu_quad(m, -0.92, -0.594, 0.92, -0.562, MENU_STRIPE)
 		frac := clamp(content_dl.percent / 100, 0, 1)
 		if content_dl.state == .Done { frac = 1 }
 		if frac > 0 {
 			bar_col := sel_color
 			if content_dl.state == .Failed { bar_col = {0.85, 0.25, 0.20} }
-			menu_grad_quad(m, -0.92, -0.592, -0.92 + 1.84 * frac, -0.556,
+			menu_grad_quad(m, -0.92, -0.594, -0.92 + 1.84 * frac, -0.562,
 				GT_BLUE, bar_col)
 		}
-		menu_quad(m, -0.92, -0.556, 0.92, -0.552, MENU_BORDER)
+		menu_quad(m, -0.92, -0.562, 0.92, -0.558, MENU_BORDER)
 		hud_text_bold(&m.verts, &m.indices, "SAVED TO SETTINGS.CFG",
 			-0.94, -0.72, 0.045, MENU_DIM)
 	}

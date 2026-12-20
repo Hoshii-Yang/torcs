@@ -78,7 +78,7 @@ content_fmt_bytes :: proc(b: i64) -> string {
 	case b >= 1_000_000_000:
 		return fmt.tprintf("%.2fGB", f64(b) / 1e9)
 	case b >= 1_000_000:
-		return fmt.tprintf("%.0fMB", f64(b) / 1e6)
+		return fmt.tprintf("%.1fMB", f64(b) / 1e6)
 	case b >= 1000:
 		return fmt.tprintf("%.0fKB", f64(b) / 1e3)
 	case:
