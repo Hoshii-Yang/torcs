@@ -342,6 +342,13 @@ menu_ndc :: proc(nx, ny: f32) -> (f32, f32) {
 menu_touch_hover :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		nx, ny: f32) {
 	x, y := menu_ndc(nx, ny)
+	// BACK button hover (sub-pages, top-left, all themes).
+	if m.page != .Home {
+		bx0, by0, bx1, by1 := menu_back_rect()
+		hover := x >= bx0 && x <= bx1 && y >= by0 && y <= by1
+		if hover != m.back_hover { m.back_hover = hover; m.dirty = true }
+		if hover { return }
+	}
 	switch m.page {
 	case .Home:
 		for i in 0 ..< len(HOME_ITEMS) {
@@ -353,8 +360,8 @@ menu_touch_hover :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		}
 	case .Settings:
 		for row in 0 ..< SETTINGS_ROWS {
-			top := SETTINGS_TOP - f32(row) * SETTINGS_STEP
-			if y <= top + 0.014 && y >= top - 0.052 {
+			x0, y0, x1, y1 := menu_settings_rect(MENU_THEME_CUR, row)
+			if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
 				if m.settings_cursor != row {
 					m.settings_cursor = row; m.dirty = true
 				}
@@ -397,6 +404,15 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		cfg: ^Client_Config, nx, ny: f32) -> Menu_Action {
 	x, y := menu_ndc(nx, ny)
 	m.dirty = true
+	// BACK button (top-left, all sub-pages/themes) = ESC.
+	if m.page != .Home {
+		bx0, by0, bx1, by1 := menu_back_rect()
+		if x >= bx0 && x <= bx1 && y >= by0 && y <= by1 {
+			m.back_hover = false
+			fmt.printf("[touch] menu BACK tap\n")
+			return menu_handle_key(m, cat, cfg, sdl.K_ESCAPE)
+		}
+	}
 	// Footer bar = back on sub-pages.
 	if y < -0.88 && m.page != .Home {
 		return menu_handle_key(m, cat, cfg, sdl.K_ESCAPE)
@@ -415,7 +431,7 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		tracks := m.page == .Tracks
 		// Category label "< CAT >" around x 0.28..0.95, y 0.60..0.72:
 		// left third cycles -1, rest +1.
-		if y >= 0.58 && y <= 0.74 && x >= 0.20 {
+		if y >= 0.62 && y <= 0.78 && x >= 0.20 {
 			delta := x < 0.45 ? -1 : 1
 			menu_cycle_category(m, cat, tracks, delta)
 			return .None
@@ -440,14 +456,17 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		}
 	case .Settings:
 		for row in 0 ..< SETTINGS_ROWS {
-			top := SETTINGS_TOP - f32(row) * SETTINGS_STEP
-			if y <= top + 0.014 && y >= top - 0.052 {
+			x0, y0, x1, y1 := menu_settings_rect(cfg.menu_theme, row)
+			if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
 				if m.settings_cursor != row {
 					m.settings_cursor = row
 					return .None
 				}
+				// Tap again: left half -1, right half +1 (tile
+				// centre in Metro, screen centre in list themes).
+				mid := cfg.menu_theme == 2 ? (x0 + x1) / 2 : 0
 				return menu_handle_key(m, cat, cfg,
-					x < 0 ? sdl.K_LEFT : sdl.K_RIGHT)
+					x < mid ? sdl.K_LEFT : sdl.K_RIGHT)
 			}
 		}
 	}

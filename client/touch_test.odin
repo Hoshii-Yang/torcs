@@ -192,3 +192,34 @@ test_touch_ui_mode :: proc(t: ^testing.T) {
 	p, ok := graphics_params_parse("touch_ui = 2\n", base)
 	testing.expect(t, ok && p.touch_ui == 2)
 }
+
+@(test)
+test_menu_back_button :: proc(t: ^testing.T) {
+	cat: content.Catalog
+	cfg: Client_Config
+	// BACK rect centre NDC (-0.855, 0.725) -> normalized.
+	bx0, by0, bx1, by1 := menu_back_rect()
+	nx := ((bx0 + bx1) / 2 + 1) / 2
+	ny := (1 - (by0 + by1) / 2) / 2
+	for theme in 0 ..< 3 {
+		cfg.menu_theme = theme
+		for page in ([?]Menu_Page{.Tracks, .Cars, .Settings}) {
+			m: Menu_State
+			m.page = page
+			_ = menu_touch_tap(&m, &cat, &cfg, nx, ny)
+			testing.expect(t, m.page == .Home)
+		}
+	}
+	// Metro settings tile hit: row 16 tile centre selects, tap
+	// again on right half triggers CONTENT DOWNLOAD.
+	cfg.menu_theme = 2
+	m: Menu_State
+	m.page = .Settings
+	x0, y0, x1, y1 := menu_settings_rect(2, 16)
+	tnx := ((x0 + x1) / 2 + 1) / 2
+	tny := (1 - (y0 + y1) / 2) / 2
+	_ = menu_touch_tap(&m, &cat, &cfg, tnx, tny)
+	testing.expect(t, m.settings_cursor == 16)
+	act := menu_touch_tap(&m, &cat, &cfg, tnx + 0.05, tny)
+	testing.expect(t, act == .Content_Download)
+}

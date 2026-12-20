@@ -64,6 +64,7 @@ Menu_State :: struct {
 	track_outline_n: int,
 	track_bbox:     [2]f32, // m
 	dirty:          bool,
+	back_hover:     bool, // pointer over BACK button (sub-pages)
 	anim:           int, // frame counter: selection pulse
 	verts:          [dynamic]Vertex,
 	indices:        [dynamic]u32,
@@ -877,6 +878,128 @@ menu_spec_bar :: proc(m: ^Menu_State, label: string, frac: f32, y: f32) {
 		y - 0.005, GT_BLUE)
 }
 
+
+// ---- theme paradigms (2026-12-20: true paradigm, not recolour) ----
+// XMB: blue gradient + wave ribbons, horizontal icon flow (selected
+// enlarged), vertical submenu under it. RGUI: retro terminal - black
+// checkerboard, green pixel frame, plain pixel text, ">" cursor,
+// green description line at the bottom, no panels/gradients/chips.
+// Metro: solid tile grid, big flat labels. All share Menu_State;
+// only layout/rendering branches on cfg.menu_theme.
+
+MENU_ICONS := [?]string{">", "O", "=", "*", "X"}
+
+// Settings row hit/draw rect per theme (touch.odin shares this).
+menu_settings_rect :: proc(theme, row: int) -> (f32, f32, f32, f32) {
+	if theme == 2 {
+		col := row % 3
+		r := row / 3
+		x0 := -0.97 + f32(col) * 0.655
+		y1 := 0.55 - f32(r) * 0.182
+		return x0, y1 - 0.155, x0 + 0.625, y1
+	}
+	y := SETTINGS_TOP - f32(row) * SETTINGS_STEP
+	return -0.98, y - 0.052, 0.98, y + 0.014
+}
+
+// Touch/mouse BACK button on every sub-page (top-left, all themes;
+// touch.odin shares the rect). Keyboard/gamepad ESC/B unchanged.
+menu_back_rect :: proc() -> (f32, f32, f32, f32) {
+	return -0.97, 0.685, -0.74, 0.765
+}
+
+menu_draw_back :: proc(m: ^Menu_State, theme: int) {
+	if m.page == .Home { return }
+	x0, y0, x1, y1 := menu_back_rect()
+	switch theme {
+	case 1: // RGUI: green pixel box, plain text
+		if m.back_hover { menu_quad(m, x0, y0, x1, y1, {0.02, 0.14, 0.04}) }
+		col := m.back_hover ? MENU_ACCENT_LIGHT : GT_BLUE
+		menu_quad(m, x0, y1 - 0.006, x1, y1, col)
+		menu_quad(m, x0, y0, x1, y0 + 0.006, col)
+		menu_quad(m, x0, y0, x0 + 0.005, y1, col)
+		menu_quad(m, x1 - 0.005, y0, x1, y1, col)
+		hud_text(&m.verts, &m.indices, "< BACK", x0 + 0.035, y1 - 0.022,
+			0.042, col)
+	case 2: // Metro: solid tile, big flat label
+		col := m.back_hover ? MENU_ACCENT_LIGHT : GT_BLUE
+		menu_quad(m, x0, y0, x1, y1, col)
+		hud_text_bold(&m.verts, &m.indices, "< BACK", x0 + 0.03,
+			y1 - 0.02, 0.045, MENU_WHITE)
+	case: // XMB: blue gradient pill with white edge
+		menu_grad_quad(m, x0, y0, x1, y1, GT_BLUE,
+			m.back_hover ? MENU_ACCENT_LIGHT : MENU_BORDER)
+		menu_quad(m, x0, y0, x0 + 0.008, y1, MENU_WHITE)
+		hud_text_bold(&m.verts, &m.indices, "< BACK", x0 + 0.035,
+			y1 - 0.02, 0.045, MENU_WHITE)
+	}
+}
+
+// XMB horizontal icon flow: categories left-to-right, selected
+// enlarged + lit with its label under it (PS3 XMB paradigm).
+menu_xmb_icon_flow :: proc(m: ^Menu_State, selected: int, cy: f32) {
+	for icon, i in MENU_ICONS {
+		cx := -0.72 + f32(i) * 0.36
+		sel_i := i == selected
+		half := sel_i ? f32(0.075) : f32(0.045)
+		if sel_i {
+			menu_quad(m, cx - half - 0.012, cy - half * 0.75 - 0.01,
+				cx + half + 0.012, cy + half * 0.75 + 0.01,
+				MENU_ACCENT_LIGHT)
+		}
+		menu_quad(m, cx - half, cy - half * 0.75,
+			cx + half, cy + half * 0.75,
+			sel_i ? MENU_WHITE : MENU_BORDER)
+		hud_text_bold(&m.verts, &m.indices, icon,
+			cx - half * 0.45, cy + half * 0.45,
+			sel_i ? 0.075 : 0.05,
+			sel_i ? GT_BLUE : MENU_WHITE)
+		if sel_i {
+			hud_text_bold(&m.verts, &m.indices, HOME_ITEMS[i],
+				cx - 0.16, cy - half * 0.75 - 0.055, 0.036, MENU_WHITE)
+		}
+	}
+}
+
+// RGUI bottom description line text for the current selection.
+menu_rgui_description :: proc(m: ^Menu_State, cat: ^content.Catalog) -> string {
+	switch m.page {
+	case .Home:
+		switch m.home_cursor {
+		case 0: return "START THE RACE WITH THE SELECTED TRACK AND CAR."
+		case 1: return "CHOOSE A TRACK. LEFT/RIGHT: CATEGORY, T: TIME, W: WEATHER."
+		case 2: return "CHOOSE A CAR. LEFT/RIGHT: CATEGORY."
+		case 3: return "GRAPHICS, MENU THEME AND CONTENT DOWNLOAD."
+		case 4: return "EXIT TORCS-ODIN."
+		}
+	case .Tracks:
+		return "UP/DN: TRACK  LEFT/RIGHT: CATEGORY  T: DAY/DUSK  W: WEATHER"
+	case .Cars:
+		return "UP/DN: CAR  LEFT/RIGHT: CATEGORY  ENTER: CONFIRM"
+	case .Settings:
+		switch m.settings_cursor {
+		case 0: return "RENDERER BACKEND. GL IS THE SAFE DEFAULT."
+		case 1: return "WINDOW RESOLUTION."
+		case 2: return "BORDERLESS FULLSCREEN TOGGLE. F11 ALSO WORKS."
+		case 3: return "QUALITY PRESET BUNDLE. LOW SPEC = IGPU 720P30."
+		case 4: return "SHADOW MAP SIZE. OFF IS FASTEST."
+		case 5: return "MULTISAMPLE ANTIALIASING."
+		case 6: return "ANISOTROPIC TEXTURE FILTERING."
+		case 7: return "3D RENDER SCALE. UI STAYS NATIVE."
+		case 8: return "TIME OF DAY: DAY OR DUSK."
+		case 9: return "WEATHER: CLEAR, OVERCAST OR FOG."
+		case 10: return "CAR PAINT ENVIRONMENT REFLECTIONS."
+		case 11: return "CONTACT SHADOW UNDER THE CAR."
+		case 12: return "SUN GLOW / BLOOM."
+		case 13: return "ON-SCREEN TOUCH CONTROLS."
+		case 14: return "MENU THEME: XMB, RGUI OR METRO."
+		case 15: return "DETECTED GAMEPAD TYPE (READ ONLY)."
+		case 16: return "DOWNLOAD 75 TRACKS + 93 CARS. SHA256, RESUMABLE."
+		}
+	}
+	return ""
+}
+
 menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 	clear(&m.verts)
 	clear(&m.indices)
@@ -931,23 +1054,37 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			}
 		}
 	}
-	menu_grad_quad(m, -1, 0.78, 1, 1, MENU_PANEL_BOT, MENU_PANEL_TOP)
-	menu_grad_quad(m, -1, 0.755, 1, 0.78, GT_BLUE, MENU_ACCENT_LIGHT)
-	menu_grad_quad(m, -1, -1, 1, -0.88, MENU_PANEL_BOT, MENU_PANEL_TOP)
-	menu_quad(m, -1, -0.885, 1, -0.88, GT_BLUE)
-	// logo with drop shadow + slanted GT block
-	menu_tri(m, {-1, 0.78}, {-0.18, 0.78}, {-0.30, 1}, GT_BLUE)
-	menu_tri(m, {-1, 0.78}, {-0.30, 1}, {-1, 1}, GT_BLUE)
-	hud_text_bold(&m.verts, &m.indices, "TORCS-ODIN", -0.955, 0.945, 0.10,
-		{0.02, 0.05, 0.12})
-	hud_text_bold(&m.verts, &m.indices, "TORCS-ODIN", -0.96, 0.95, 0.10, MENU_WHITE)
-	hud_text_bold(&m.verts, &m.indices, MENU_VERSION, 0.46, 0.95, 0.05,
-		MENU_ACCENT_LIGHT)
 	now := time.now()
 	hh, mm, _ := time.clock_from_time(now)
-	hud_text_bold(&m.verts, &m.indices,
-		fmt.tprintf("%02d:%02d  %s", hh, mm, menu_theme_name(cfg.menu_theme)),
-		0.46, 0.875, 0.038, MENU_DIM)
+	if cfg.menu_theme == 1 {
+		// RGUI header: plain green pixel text, double pixel frame,
+		// no logo block / gradient bars (retro terminal).
+		menu_quad(m, -0.985, 0.965, 0.985, 0.972, GT_BLUE)
+		menu_quad(m, -0.985, -0.972, 0.985, -0.965, GT_BLUE)
+		menu_quad(m, -0.985, -0.972, -0.978, 0.972, GT_BLUE)
+		menu_quad(m, 0.978, -0.972, 0.985, 0.972, GT_BLUE)
+		hud_text(&m.verts, &m.indices, "TORCS-ODIN", -0.94, 0.93, 0.055,
+			MENU_ACCENT_LIGHT)
+		hud_text(&m.verts, &m.indices,
+			fmt.tprintf("%s  %02d:%02d  RGUI", MENU_VERSION, hh, mm),
+			0.42, 0.93, 0.042, GT_BLUE)
+		menu_quad(m, -0.94, 0.845, 0.94, 0.852, GT_BLUE)
+	} else {
+		menu_grad_quad(m, -1, 0.78, 1, 1, MENU_PANEL_BOT, MENU_PANEL_TOP)
+		menu_grad_quad(m, -1, 0.755, 1, 0.78, GT_BLUE, MENU_ACCENT_LIGHT)
+		menu_grad_quad(m, -1, -1, 1, -0.88, MENU_PANEL_BOT, MENU_PANEL_TOP)
+		menu_quad(m, -1, -0.885, 1, -0.88, GT_BLUE)
+		menu_tri(m, {-1, 0.78}, {-0.18, 0.78}, {-0.30, 1}, GT_BLUE)
+		menu_tri(m, {-1, 0.78}, {-0.30, 1}, {-1, 1}, GT_BLUE)
+		hud_text_bold(&m.verts, &m.indices, "TORCS-ODIN", -0.955, 0.945, 0.10,
+			{0.02, 0.05, 0.12})
+		hud_text_bold(&m.verts, &m.indices, "TORCS-ODIN", -0.96, 0.95, 0.10, MENU_WHITE)
+		hud_text_bold(&m.verts, &m.indices, MENU_VERSION, 0.46, 0.95, 0.05,
+			MENU_ACCENT_LIGHT)
+		hud_text_bold(&m.verts, &m.indices,
+			fmt.tprintf("%02d:%02d  %s", hh, mm, menu_theme_name(cfg.menu_theme)),
+			0.46, 0.875, 0.038, MENU_DIM)
+	}
 	sel_t := cat.tracks[m.sel_track]
 	sel_c := cat.cars[m.sel_car]
 
@@ -1014,23 +1151,44 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			}
 			hud_text_bold(&m.verts, &m.indices, "METRO", -0.97, -0.64, 0.045,
 				MENU_DIM)
+		} else if cfg.menu_theme == 1 {
+			// RGUI home: plain pixel list, ">" cursor, no panel or
+			// preview card; selection summary as terminal text.
+			hud_text(&m.verts, &m.indices, "MAIN MENU", -0.88, 0.72,
+				0.05, MENU_ACCENT_LIGHT)
+			menu_quad(m, -0.88, 0.645, 0.88, 0.652, GT_BLUE)
+			for item, i in HOME_ITEMS {
+				y := 0.50 - f32(i) * 0.17
+				sel_i := i == m.home_cursor
+				if sel_i {
+					menu_quad(m, -0.90, y - 0.085, 0.30, y + 0.035,
+						{0.02, 0.14, 0.04})
+					hud_text(&m.verts, &m.indices, ">", -0.88, y,
+						0.06, MENU_ACCENT_LIGHT)
+				}
+				hud_text(&m.verts, &m.indices, item, -0.78, y, 0.055,
+					sel_i ? MENU_ACCENT_LIGHT : MENU_WHITE)
+			}
+			line := fmt.tprintf("TRACK: %s", sel_t.name)
+			if len(line) > 34 { line = line[:34] }
+			hud_text(&m.verts, &m.indices, line, 0.38, 0.50, 0.042, MENU_WHITE)
+			line = fmt.tprintf("CAR:   %s", sel_c.name)
+			if len(line) > 34 { line = line[:34] }
+			hud_text(&m.verts, &m.indices, line, 0.38, 0.40, 0.042, MENU_WHITE)
+			hud_text(&m.verts, &m.indices,
+				fmt.tprintf("TIME:  %s   WEATHER: %s",
+					menu_time_name(cfg.lighting.preset),
+					menu_weather_name(cfg.lighting.weather)),
+				0.38, 0.30, 0.042, GT_BLUE)
+			hud_text(&m.verts, &m.indices,
+				fmt.tprintf("CONTENT: %d TRACKS / %d CARS",
+					len(cat.tracks), len(cat.cars)),
+				0.38, 0.20, 0.042, GT_BLUE)
 		} else {
 			if cfg.menu_theme == 0 {
-				// XMB horizontal icon bar: selected icon enlarged
-				// and lit, vertical list below is the sub-menu.
-				bar_icons := [?]string{">", "O", "=", "*", "X"}
-				for icon, i in bar_icons {
-					cx := -0.72 + f32(i) * 0.36
-					sel_i := i == m.home_cursor
-					half := sel_i ? f32(0.055) : f32(0.038)
-					menu_quad(m, cx - half, 0.665 - half * 0.75,
-						cx + half, 0.665 + half * 0.75,
-						sel_i ? MENU_WHITE : MENU_BORDER)
-					hud_text_bold(&m.verts, &m.indices, icon,
-						cx - half * 0.45, 0.665 + half * 0.45,
-						sel_i ? 0.058 : 0.042,
-						sel_i ? GT_BLUE : MENU_WHITE)
-				}
+				// XMB horizontal icon flow (selected enlarged +
+				// label), vertical submenu panel below.
+				menu_xmb_icon_flow(m, m.home_cursor, 0.665)
 			}
 			// left menu panel + right selection preview card
 			menu_panel(m, -0.97, -0.62, -0.06, 0.62)
@@ -1096,13 +1254,24 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		sel := tracks ? m.sel_track : m.sel_car
 		list := menu_filtered(m, cat, tracks)
 		title := tracks ? "TRACK SELECT" : "CAR SELECT"
-		hud_text_bold(&m.verts, &m.indices, title, -0.96, 0.68, 0.075, MENU_WHITE)
-		menu_quad(m, -0.96, 0.565, -0.30, 0.575, GT_BLUE)
+		if cfg.menu_theme == 1 {
+			hud_text(&m.verts, &m.indices, title, -0.70, 0.735, 0.055,
+				MENU_ACCENT_LIGHT)
+			menu_quad(m, -0.70, 0.645, 0.94, 0.652, GT_BLUE)
+		} else {
+			hud_text_bold(&m.verts, &m.indices, title, -0.70, 0.735, 0.070,
+				MENU_WHITE)
+			menu_quad(m, -0.70, 0.60, -0.10, 0.61, GT_BLUE)
+		}
 		cat_name := sel_cat < 0 ? "ALL" : cats[sel_cat]
 		hud_text_bold(&m.verts, &m.indices,
 			fmt.tprintf("< %s >", strings.to_upper(cat_name, context.temp_allocator)),
-			0.28, 0.68, 0.06, MENU_ACCENT_LIGHT)
-		menu_panel(m, -0.99, -0.62, 0.13, 0.55)
+			0.28, 0.735, 0.055, MENU_ACCENT_LIGHT)
+		if cfg.menu_theme == 0 {
+			menu_panel(m, -0.99, -0.62, 0.13, 0.55)
+		} else if cfg.menu_theme == 2 {
+			menu_quad(m, -0.99, -0.62, 0.13, 0.55, {0.07, 0.07, 0.09})
+		} // RGUI: no panel, plain list on checkerboard
 		pos := 0
 		for v, i in list { if v == sel { pos = i; break } }
 		start := clamp(pos - MENU_ROWS / 2, 0, max(len(list) - MENU_ROWS, 0))
@@ -1110,7 +1279,23 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			if start + row >= len(list) { break }
 			idx := list[start + row]
 			y := 0.52 - f32(row) * 0.078
-			if idx == sel {
+			if cfg.menu_theme == 1 {
+				if idx == sel {
+					menu_quad(m, -0.98, y - 0.058, 0.10, y + 0.014,
+						{0.02, 0.14, 0.04})
+					hud_text(&m.verts, &m.indices, ">", -0.97, y,
+						0.052, MENU_ACCENT_LIGHT)
+				}
+			} else if cfg.menu_theme == 2 {
+				col := idx == sel ? GT_BLUE :
+					(row % 2 == 0 ? [3]f32{0.13, 0.13, 0.16} :
+					[3]f32{0.09, 0.09, 0.11})
+				menu_quad(m, -0.97, y - 0.058, 0.09, y + 0.014, col)
+				if idx == sel {
+					menu_quad(m, -0.97, y + 0.008, 0.09, y + 0.014,
+						MENU_WHITE)
+				}
+			} else if idx == sel {
 				menu_grad_quad(m, -0.98, y - 0.062, 0.10, y + 0.018,
 					GT_BLUE, sel_color)
 				menu_quad(m, -0.98, y - 0.062, -0.965, y + 0.018, MENU_WHITE)
@@ -1120,8 +1305,13 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			}
 			text := labels[idx]
 			if len(text) > 26 { text = text[:26] }
-			hud_text_bold(&m.verts, &m.indices, text, -0.94, y, 0.052,
-				idx == sel ? MENU_WHITE : MENU_GREY)
+			if cfg.menu_theme == 1 {
+				hud_text(&m.verts, &m.indices, text, -0.90, y, 0.048,
+					idx == sel ? MENU_ACCENT_LIGHT : MENU_WHITE)
+			} else {
+				hud_text_bold(&m.verts, &m.indices, text, -0.94, y, 0.052,
+					idx == sel ? MENU_WHITE : MENU_GREY)
+			}
 		}
 		// scrollbar: track + thumb for the visible window
 		if len(list) > MENU_ROWS {
@@ -1137,9 +1327,16 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			MENU_ACCENT_LIGHT)
 		hud_text_bold(&m.verts, &m.indices, "PGUP/PGDN SCROLL",
 			-0.55, -0.72, 0.038, MENU_DIM)
-		// info card (right)
-		menu_panel(m, 0.16, -0.62, 0.97, 0.52)
-		menu_grad_quad(m, 0.16, 0.47, 0.97, 0.52, GT_BLUE, sel_color)
+		// info card (right): XMB panel / Metro solid tile / RGUI plain
+		if cfg.menu_theme == 0 {
+			menu_panel(m, 0.16, -0.62, 0.97, 0.52)
+			menu_grad_quad(m, 0.16, 0.47, 0.97, 0.52, GT_BLUE, sel_color)
+		} else if cfg.menu_theme == 2 {
+			menu_quad(m, 0.16, -0.62, 0.97, 0.52, {0.10, 0.10, 0.13})
+			menu_quad(m, 0.16, 0.47, 0.97, 0.52, GT_BLUE)
+		} else {
+			menu_quad(m, 0.16, 0.47, 0.97, 0.477, GT_BLUE)
+		}
 		if tracks {
 			menu_track_info(m, cat)
 			name := sel_t.name
@@ -1201,7 +1398,12 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			// settings rows, J-line extends TIME_OPTIONS).
 			for chip in 0 ..< 2 {
 				cx0 := chip == 0 ? f32(0.16) : f32(0.58)
-				menu_panel(m, cx0, -0.82, cx0 + 0.39, -0.66)
+				if cfg.menu_theme == 0 {
+					menu_panel(m, cx0, -0.82, cx0 + 0.39, -0.66)
+				} else if cfg.menu_theme == 2 {
+					menu_quad(m, cx0, -0.82, cx0 + 0.39, -0.66,
+						chip == 0 ? GT_BLUE : [3]f32{0.13, 0.13, 0.16})
+				} // RGUI: plain text chips, no box
 				label := chip == 0 ? "TIME" : "WEATHER"
 				val := settings_row_value(cfg, chip == 0 ? 8 : 9)
 				hud_text_bold(&m.verts, &m.indices, label, cx0 + 0.03,
@@ -1212,63 +1414,146 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			}
 		}
 	case .Settings:
-		hud_text_bold(&m.verts, &m.indices, "SETTINGS", -0.96, 0.68, 0.075, MENU_WHITE)
-		menu_quad(m, -0.96, 0.565, -0.55, 0.575, GT_BLUE)
-		hud_text_bold(&m.verts, &m.indices, "QUALITY + SWITCHES",
-			0.42, 0.68, 0.042, MENU_ACCENT_LIGHT)
-		menu_panel(m, -0.99, -0.62, 0.99, 0.55)
-		for row in 0 ..< SETTINGS_ROWS {
-			y := SETTINGS_TOP - f32(row) * SETTINGS_STEP
-			if row == m.settings_cursor {
-				menu_grad_quad(m, -0.98, y - 0.052, 0.98, y + 0.014,
-					GT_BLUE, sel_color)
-				menu_quad(m, -0.98, y - 0.052, -0.965, y + 0.014, MENU_WHITE)
-			} else if row % 2 == 0 {
-				menu_quad(m, -0.98, y - 0.052, 0.98, y + 0.014,
-					MENU_STRIPE)
-			}
-			if row == 3 { // QUALITY accent tick
-				menu_quad(m, -0.955, y - 0.05, -0.945, y + 0.005,
-					MENU_ACCENT_LIGHT)
-			}
-			hud_text_bold(&m.verts, &m.indices, settings_row_label(row), -0.92, y, 0.044,
-				row == m.settings_cursor ? MENU_WHITE : MENU_GREY)
-			// value chip
-			chip := MENU_STRIPE
-			if row == m.settings_cursor {
-				chip = menu_lerp_color(MENU_PANEL_TOP, GT_BLUE, 0.45)
-			}
-			menu_quad(m, 0.26, y - 0.048, 0.80, y + 0.010, chip)
-			val := settings_row_value(cfg, row)
-			if row == 15 { // read-only detected pad, may be long
-				hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
-					len(val) > 16 ? 0.034 : 0.044, MENU_WHITE)
-			} else if row == 16 { // action row, no < > cycling
-				hud_text_bold(&m.verts, &m.indices, val, 0.30, y, 0.044,
-					MENU_WHITE)
-			} else {
+		if cfg.menu_theme == 1 {
+			hud_text(&m.verts, &m.indices, "SETTINGS", -0.70, 0.735,
+				0.055, MENU_ACCENT_LIGHT)
+			menu_quad(m, -0.70, 0.645, 0.94, 0.652, GT_BLUE)
+		} else {
+			hud_text_bold(&m.verts, &m.indices, "SETTINGS", -0.70, 0.735,
+				0.070, MENU_WHITE)
+			menu_quad(m, -0.70, 0.60, -0.20, 0.61, GT_BLUE)
+			hud_text_bold(&m.verts, &m.indices,
+				cfg.menu_theme == 2 ? "TAP TILE, TAP AGAIN TO CHANGE" :
+				"QUALITY + SWITCHES",
+				0.30, 0.735, 0.040, MENU_ACCENT_LIGHT)
+		}
+		if cfg.menu_theme == 2 {
+			// Metro settings: 3-col solid tile grid, big values.
+			tile_cols := [?][3]f32{{0.0, 0.47, 0.84}, {0.10, 0.55, 0.75},
+				{0.15, 0.40, 0.80}, {0.25, 0.25, 0.30}}
+			for row in 0 ..< SETTINGS_ROWS {
+				x0, y0, x1, y1 := menu_settings_rect(2, row)
+				col := tile_cols[row % len(tile_cols)]
+				if row == 16 { col = {0.05, 0.55, 0.35} }
+				if row == m.settings_cursor {
+					col = menu_lerp_color(col, MENU_WHITE,
+						0.20 + 0.10 * menu_pulse(m))
+					menu_quad(m, x0 - 0.008, y0 - 0.008, x1 + 0.008,
+						y1 + 0.008, MENU_WHITE)
+				}
+				menu_quad(m, x0, y0, x1, y1, col)
 				hud_text_bold(&m.verts, &m.indices,
-					fmt.tprintf("< %s >", val), 0.30, y, 0.044, MENU_WHITE)
+					settings_row_label(row), x0 + 0.035, y1 - 0.035,
+					0.036, menu_lerp_color(col, MENU_WHITE, 0.65))
+				val := settings_row_value(cfg, row)
+				hud_text_bold(&m.verts, &m.indices, val, x0 + 0.035,
+					y1 - 0.105, len(val) > 14 ? 0.038 : 0.052, MENU_WHITE)
+			}
+		} else {
+			// XMB panel list / RGUI plain terminal list (same rows).
+			if cfg.menu_theme == 0 {
+				menu_panel(m, -0.99, -0.62, 0.99, 0.58)
+			}
+			for row in 0 ..< SETTINGS_ROWS {
+				y := SETTINGS_TOP - f32(row) * SETTINGS_STEP
+				sel_r := row == m.settings_cursor
+				if cfg.menu_theme == 1 {
+					if sel_r {
+						menu_quad(m, -0.98, y - 0.052, 0.98, y + 0.014,
+							{0.02, 0.14, 0.04})
+						hud_text(&m.verts, &m.indices, ">", -0.97, y,
+							0.046, MENU_ACCENT_LIGHT)
+					}
+					hud_text(&m.verts, &m.indices,
+						settings_row_label(row), -0.90, y, 0.044,
+						sel_r ? MENU_ACCENT_LIGHT : MENU_WHITE)
+					val := settings_row_value(cfg, row)
+					text := (row == 15 || row == 16) ? val :
+						fmt.tprintf("< %s >", val)
+					hud_text(&m.verts, &m.indices, text, 0.30, y,
+						len(text) > 18 ? 0.034 : 0.044, GT_BLUE)
+				} else {
+					if sel_r {
+						menu_grad_quad(m, -0.98, y - 0.052, 0.98,
+							y + 0.014, GT_BLUE, sel_color)
+						menu_quad(m, -0.98, y - 0.052, -0.965,
+							y + 0.014, MENU_WHITE)
+					} else if row % 2 == 0 {
+						menu_quad(m, -0.98, y - 0.052, 0.98,
+							y + 0.014, MENU_STRIPE)
+					}
+					if row == 3 {
+						menu_quad(m, -0.955, y - 0.05, -0.945,
+							y + 0.005, MENU_ACCENT_LIGHT)
+					}
+					hud_text_bold(&m.verts, &m.indices,
+						settings_row_label(row), -0.92, y, 0.044,
+						sel_r ? MENU_WHITE : MENU_GREY)
+					chip := MENU_STRIPE
+					if sel_r {
+						chip = menu_lerp_color(MENU_PANEL_TOP, GT_BLUE, 0.45)
+					}
+					menu_quad(m, 0.26, y - 0.048, 0.80, y + 0.010, chip)
+					val := settings_row_value(cfg, row)
+					if row == 15 {
+						hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
+							len(val) > 16 ? 0.034 : 0.044, MENU_WHITE)
+					} else if row == 16 {
+						hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
+							0.044, MENU_WHITE)
+					} else {
+						hud_text_bold(&m.verts, &m.indices,
+							fmt.tprintf("< %s >", val), 0.30, y, 0.044,
+							MENU_WHITE)
+					}
+				}
 			}
 		}
-		// Content-download progress: detail line + bar under the
-		// rows, theme palette (XMB/RGUI/Metro share GT_BLUE et al).
+		// Content-download progress under the rows/tiles.
 		detail_col := MENU_ACCENT_LIGHT
 		if content_dl.state == .Failed { detail_col = {0.92, 0.38, 0.32} }
-		hud_text_bold(&m.verts, &m.indices, content_dl_detail(),
-			-0.92, -0.498, 0.036, detail_col)
-		menu_quad(m, -0.92, -0.594, 0.92, -0.562, MENU_STRIPE)
+		detail_y := cfg.menu_theme == 2 ? f32(-0.60) : f32(-0.498)
+		bar_y0 := cfg.menu_theme == 2 ? f32(-0.70) : f32(-0.594)
+		bar_y1 := cfg.menu_theme == 2 ? f32(-0.665) : f32(-0.562)
+		if cfg.menu_theme == 1 {
+			hud_text(&m.verts, &m.indices, content_dl_detail(),
+				-0.92, detail_y, 0.036, detail_col)
+		} else {
+			hud_text_bold(&m.verts, &m.indices, content_dl_detail(),
+				-0.92, detail_y, 0.036, detail_col)
+		}
+		menu_quad(m, -0.92, bar_y0, 0.92, bar_y1, MENU_STRIPE)
 		frac := clamp(content_dl.percent / 100, 0, 1)
 		if content_dl.state == .Done { frac = 1 }
 		if frac > 0 {
 			bar_col := sel_color
 			if content_dl.state == .Failed { bar_col = {0.85, 0.25, 0.20} }
-			menu_grad_quad(m, -0.92, -0.594, -0.92 + 1.84 * frac, -0.562,
-				GT_BLUE, bar_col)
+			if cfg.menu_theme == 1 {
+				menu_quad(m, -0.92, bar_y0, -0.92 + 1.84 * frac, bar_y1,
+					GT_BLUE)
+			} else {
+				menu_grad_quad(m, -0.92, bar_y0, -0.92 + 1.84 * frac,
+					bar_y1, GT_BLUE, bar_col)
+			}
 		}
-		menu_quad(m, -0.92, -0.562, 0.92, -0.558, MENU_BORDER)
-		hud_text_bold(&m.verts, &m.indices, "SAVED TO SETTINGS.CFG",
-			-0.94, -0.72, 0.045, MENU_DIM)
+		menu_quad(m, -0.92, bar_y1, 0.92, bar_y1 + 0.004, MENU_BORDER)
+		if cfg.menu_theme != 1 {
+			hud_text_bold(&m.verts, &m.indices, "SAVED TO SETTINGS.CFG",
+				-0.94, -0.78, 0.040, MENU_DIM)
+		}
+	}
+	menu_draw_back(m, cfg.menu_theme)
+	if cfg.menu_theme == 1 {
+		// RGUI footer: green description line + plain key hints.
+		menu_quad(m, -0.94, -0.845, 0.94, -0.838, GT_BLUE)
+		hud_text(&m.verts, &m.indices, menu_rgui_description(m, cat),
+			-0.94, -0.885, 0.038, MENU_ACCENT_LIGHT)
+		hud_text(&m.verts, &m.indices,
+			"UP/DN SELECT   LEFT/RIGHT CHANGE   ENTER OK   ESC BACK",
+			-0.94, -0.945, 0.036, GT_BLUE)
+		hud_text(&m.verts, &m.indices, MENU_VERSION, 0.74, -0.945, 0.036,
+			MENU_DIM)
+		return
 	}
 	// footer hint bar: key chips + hints
 	hints := [?][2]string{{"UP/DN", "SELECT"}, {"WHEEL", "SCROLL"},
