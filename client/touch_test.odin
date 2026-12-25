@@ -223,3 +223,73 @@ test_menu_back_button :: proc(t: ^testing.T) {
 	act := menu_touch_tap(&m, &cat, &cfg, tnx + 0.05, tny)
 	testing.expect(t, act == .Content_Download)
 }
+
+@(test)
+test_menu_drag_swipe_scroll :: proc(t: ^testing.T) {
+	cat: content.Catalog
+	for i in 0 ..< 30 {
+		append(&cat.tracks, content.Track_Info{
+			name = "T", category = "circuit"})
+	}
+	defer delete(cat.tracks)
+	cfg: Client_Config
+	m: Menu_State
+	m.page = .Tracks
+	m.track_cat = -1
+	// Swipe up 5 rows (5 * 0.039) in small steps: sel 0 -> 5.
+	menu_drag_down(&m, 1, 0.25, 0.60)
+	for i in 1 ..= 10 {
+		menu_drag_motion(&m, &cat, 1, 0.25,
+			0.60 - f32(i) * 0.0195)
+	}
+	testing.expect(t, m.sel_track == 5)
+	// Release after a drag must not tap/confirm (page stays).
+	act := menu_drag_up(&m, &cat, &cfg, 1, 0.25, 0.405)
+	testing.expect(t, act == .None && m.page == .Tracks &&
+		m.sel_track == 5)
+	// Swipe down 2 rows: sel 5 -> 3.
+	menu_drag_down(&m, 1, 0.25, 0.40)
+	menu_drag_motion(&m, &cat, 1, 0.25, 0.40 + 2 * MENU_DRAG_ROW_H)
+	_ = menu_drag_up(&m, &cat, &cfg, 1, 0.25, 0.478)
+	testing.expect(t, m.sel_track == 3)
+	// Huge swipes clamp at the last row, never wrap/panic.
+	for _ in 0 ..< 3 {
+		menu_drag_down(&m, 1, 0.25, 0.90)
+		menu_drag_motion(&m, &cat, 1, 0.25, 0.0)
+		_ = menu_drag_up(&m, &cat, &cfg, 1, 0.25, 0.0)
+	}
+	testing.expect(t, m.sel_track == 29)
+	// Second finger cannot hijack an active drag.
+	m.sel_track = 0
+	menu_drag_down(&m, 1, 0.25, 0.60)
+	menu_drag_down(&m, 2, 0.25, 0.60)
+	menu_drag_motion(&m, &cat, 2, 0.25, 0.20)
+	testing.expect(t, m.sel_track == 0)
+	_ = menu_drag_up(&m, &cat, &cfg, 2, 0.25, 0.20)
+	testing.expect(t, m.drag_active) // first finger still owns it
+	menu_drag_cancel(&m, 1)
+	testing.expect(t, !m.drag_active && m.page == .Tracks)
+}
+
+@(test)
+test_menu_drag_tap_still_works :: proc(t: ^testing.T) {
+	cat: content.Catalog
+	cfg: Client_Config
+	m: Menu_State
+	m.page = .Home
+	// Sub-threshold wiggle + release = tap (SETTINGS opens).
+	menu_drag_down(&m, 1, 0.25, 0.52)
+	menu_drag_motion(&m, &cat, 1, 0.25, 0.53)
+	act := menu_drag_up(&m, &cat, &cfg, 1, 0.25, 0.52)
+	testing.expect(t, act == .None && m.page == .Settings)
+	// A real drag on a non-list page suppresses the tap.
+	m.page = .Home
+	menu_drag_down(&m, 1, 0.25, 0.52)
+	menu_drag_motion(&m, &cat, 1, 0.25, 0.30)
+	act = menu_drag_up(&m, &cat, &cfg, 1, 0.25, 0.30)
+	testing.expect(t, act == .None && m.page == .Home)
+	// Cancel never taps.
+	menu_drag_down(&m, 1, 0.25, 0.52)
+	menu_drag_cancel(&m, 1)
+	testing.expect(t, m.page == .Home && !m.drag_active)
+}

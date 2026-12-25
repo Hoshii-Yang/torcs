@@ -246,10 +246,14 @@ main :: proc() {
 					tid = i64(ev.tfinger.fingerID)
 					tx, ty = ev.tfinger.x, ev.tfinger.y
 					kind = 2
-				case .FINGER_UP, .FINGER_CANCELED:
+				case .FINGER_UP:
 					tid = i64(ev.tfinger.fingerID)
 					tx, ty = ev.tfinger.x, ev.tfinger.y
 					kind = 3
+				case .FINGER_CANCELED:
+					tid = i64(ev.tfinger.fingerID)
+					tx, ty = ev.tfinger.x, ev.tfinger.y
+					kind = 4 // cancel: end drag/hold, never tap
 				case .MOUSE_BUTTON_DOWN:
 					if ev.button.button == sdl.BUTTON_LEFT {
 						tid = TOUCH_MOUSE_ID
@@ -267,7 +271,13 @@ main :: proc() {
 				case .MOUSE_MOTION:
 					tx = ev.motion.x / f32(max(app.win_pts_w, 1))
 					ty = ev.motion.y / f32(max(app.win_pts_h, 1))
-					if app.show_menu {
+					if app.show_menu && app.menu.drag_active &&
+					   app.menu.drag_id == TOUCH_MOUSE_ID {
+						// Mouse drag-scroll: motion feeds the
+						// drag, not hover row selection.
+						tid = TOUCH_MOUSE_ID
+						kind = 2
+					} else if app.show_menu {
 						menu_touch_hover(&app.menu, app.cat, tx, ty)
 					} else if touch_find(&app.touch, TOUCH_MOUSE_ID) != nil {
 						tid = TOUCH_MOUSE_ID
@@ -277,8 +287,14 @@ main :: proc() {
 				}
 				if kind != 0 {
 					if app.show_menu {
-						if kind == 1 {
-							menu_action = menu_touch_tap(&app.menu, app.cat, &app.cfg, tx, ty)
+						// Drag/swipe state machine: tap fires
+						// on release if it never became a drag.
+						switch kind {
+						case 1: menu_drag_down(&app.menu, tid, tx, ty)
+						case 2: menu_drag_motion(&app.menu, app.cat, tid, tx, ty)
+						case 3:
+							menu_action = menu_drag_up(&app.menu, app.cat, &app.cfg, tid, tx, ty)
+						case 4: menu_drag_cancel(&app.menu, tid)
 						}
 					} else if touch_ui_active(app.cfg.lighting.touch_ui, app.touch_seen_finger) {
 						layout := touch_layout(app.cfg.lighting.touch_scale)
@@ -301,7 +317,7 @@ main :: proc() {
 							}
 						case 2:
 							touch_motion(&app.touch, tid, tx, ty, &layout)
-						case 3:
+						case 3, 4:
 							touch_up(&app.touch, tid)
 						}
 					}

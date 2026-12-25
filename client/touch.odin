@@ -472,3 +472,72 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 	}
 	return .None
 }
+
+// ---- menu drag / swipe scroll ----
+// Pointer down records a potential drag instead of tapping at
+// once: on Tracks/Cars a vertical swipe scrolls the list (finger
+// up = selection forward, one row per 0.039 normalized height =
+// the 0.078 NDC row step in menu_touch_tap_list); on other pages
+// a drag just suppresses the tap. Release without dragging runs
+// the original menu_touch_tap, so tap semantics are unchanged
+// apart from firing on release (mobile convention) -- and a
+// swipe starting on the already-selected row no longer confirms
+// it before the finger moves. Only the first pointer drags;
+// extra fingers are ignored until it lifts (anti-mistouch).
+MENU_DRAG_THRESHOLD :: f32(0.02) // ~half a list row
+MENU_DRAG_ROW_H :: f32(0.039)
+
+menu_drag_down :: proc(m: ^Menu_State, id: i64, nx, ny: f32) {
+	if m.drag_active { return }
+	m.drag_active = true
+	m.drag_id = id
+	m.drag_start_y = ny
+	m.drag_last_y = ny
+	m.drag_rows = 0
+	m.drag_moved = false
+	_ = nx
+}
+
+menu_drag_motion :: proc(m: ^Menu_State, cat: ^content.Catalog,
+		id: i64, nx, ny: f32) {
+	if !m.drag_active || id != m.drag_id { return }
+	_ = nx
+	dy := ny - m.drag_last_y
+	m.drag_last_y = ny
+	if !m.drag_moved {
+		if abs(ny - m.drag_start_y) < MENU_DRAG_THRESHOLD {
+			return
+		}
+		m.drag_moved = true
+		dy = ny - m.drag_start_y // count the threshold travel too
+	}
+	if m.page != .Tracks && m.page != .Cars { return }
+	m.drag_rows += -dy / MENU_DRAG_ROW_H
+	// Epsilon: an exact N-row swipe lands at N-1e-7 in f32 and
+	// must still count as N rows.
+	whole := int(m.drag_rows +
+		(m.drag_rows >= 0 ? f32(0.001) : f32(-0.001)))
+	if whole != 0 {
+		m.drag_rows -= f32(whole)
+		menu_move_list(m, cat, m.page == .Tracks, whole)
+	}
+}
+
+// Release: tap only if this pointer never became a drag.
+menu_drag_up :: proc(m: ^Menu_State, cat: ^content.Catalog,
+		cfg: ^Client_Config, id: i64, nx, ny: f32) -> Menu_Action {
+	if !m.drag_active || id != m.drag_id { return .None }
+	moved := m.drag_moved
+	m.drag_active = false
+	m.drag_moved = false
+	if moved { return .None }
+	return menu_touch_tap(m, cat, cfg, nx, ny)
+}
+
+// Cancel (finger canceled / pointer lost): end drag, never tap.
+menu_drag_cancel :: proc(m: ^Menu_State, id: i64) {
+	if m.drag_active && id == m.drag_id {
+		m.drag_active = false
+		m.drag_moved = false
+	}
+}

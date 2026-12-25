@@ -61,6 +61,14 @@ Menu_State :: struct {
 	track_bbox:     [2]f32, // m
 	dirty:          bool,
 	back_hover:     bool, // pointer over BACK button (sub-pages)
+	// Menu drag/swipe (touch.odin menu_drag_*): one pointer at a
+	// time; tap fires on release only if it never became a drag.
+	drag_active:    bool,
+	drag_id:        i64,
+	drag_start_y:   f32, // normalized, y down
+	drag_last_y:    f32,
+	drag_rows:      f32, // fractional rows accumulated, + = sel fwd
+	drag_moved:     bool,
 	anim:           int, // frame counter: selection pulse
 	verts:          [dynamic]Vertex,
 	indices:        [dynamic]u32,
