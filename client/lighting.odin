@@ -107,16 +107,16 @@ lighting_defaults :: proc() -> Lighting {
 		msaa = 4,
 		bloom = 0.30,
 		cascades = true,
-		reflections = 0.45,
+		reflections = 0.68, // B+档 (星 2026-12-25 拍板, B/C 之间)
 		sky_saturation = 1.7,
 		blob_shadow = true,
 		material_grade = 1,
-		refl_car_weight = 0.50, // paint-film pass: base colour dominates, env assists
-		fresnel_mix = 0.18, // head-on wash down, grazing sheen kept
+		refl_car_weight = 0.95, // B+档: clearer horizon band than B=0.80, saturation 0.73 kept (C=1.10 pink)
+		fresnel_mix = 0.38, // B+档 grazing sheen; head-on still base-colour dominant
 		glass_factor = 0.40,
 		car_saturation = 1,
 		blob_scale = 1,
-		blob_alpha = 0.55, // RR3 soft contact shadow: sampled gray 41 (0.72 gave 26 dead black with CSM+AO stacked)
+		blob_alpha = 0.62, // contact core+penumbra profile (122); core gray ~35, edge feathers
 		blob_offset = 1,
 		blob_softness = 0.65,
 		paint_flake = 0, // deprecated alpha2.1.1: flake deleted, cfg key ignored

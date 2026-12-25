@@ -154,16 +154,17 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 	if ((flags & 8) != 0) {
 		float2 p = i.uv;
 		float soft = clamp(u_tune2.w, 0.0, 1.0);
-		// alpha2 AO contact shadow, two layers (GLSL twin).
-		float outer = 1.0 - smoothstep(lerp(0.46, 0.24, soft),
-			lerp(0.92, 1.05, soft), length(p));
-		float2 ip = (p - float2(u_mat_amb.y, u_mat_amb.z)) /
-			float2(max(u_mat_amb.w, 0.2), max(u_mat_spec.x, 0.2)) * 0.72;
-		float inner = 1.0 - smoothstep(lerp(0.85, 0.62, soft),
-			lerp(1.25, 1.38, soft), length(ip));
+		// Contact core + penumbra (GLSL twin, alpha2.1.1_122).
+		float2 q = (p - float2(u_mat_amb.y, u_mat_amb.z)) /
+			float2(max(u_mat_amb.w, 0.2), max(u_mat_spec.x, 0.2));
+		float2 b = float2(0.88, 0.82);
+		float2 dq = abs(q) - b;
+		float d = length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0);
+		float core = 1.0 - smoothstep(-0.02, lerp(0.14, 0.30, soft), d);
+		float pen = 1.0 - smoothstep(0.05, lerp(0.70, 1.05, soft), d);
 		float ao_k = u_tune4.w > 0.0 ? clamp(u_tune4.w, 0.0, 2.0) : 1.0;
-		float a = clamp(clamp(outer * lerp(0.30, 0.55, soft) +
-			inner * lerp(0.92, 0.78, soft), 0.0, 0.96) *
+		float a = clamp(clamp(core * lerp(1.0, 0.92, soft) +
+			pen * lerp(0.34, 0.46, soft), 0.0, 0.97) *
 			u_mat_amb.x * ao_k, 0.0, 0.97);
 		return float4(u_mat_emis_flags.xyz, a);
 	}

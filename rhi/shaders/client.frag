@@ -117,17 +117,21 @@ void main() {
 	if ((flags & 8) != 0) {
 		vec2 p = v_uv;
 		float soft = clamp(frame.u_tune2.w, 0.0, 1.0);
-		// alpha2 AO contact shadow, two layers: tight dark core
-		// under the body + wide soft penumbra (appendix J).
-		float outer = 1.0 - smoothstep(mix(0.46, 0.24, soft),
-			mix(0.92, 1.05, soft), length(p));
-		vec2 ip = (p - vec2(push.u_mat_amb.y, push.u_mat_amb.z)) /
-			vec2(max(push.u_mat_amb.w, 0.2), max(push.u_mat_spec.x, 0.2)) * 0.72;
-		float inner = 1.0 - smoothstep(mix(0.85, 0.62, soft),
-			mix(1.25, 1.38, soft), length(ip));
+		// Contact core + penumbra (alpha2.1.1_122, anti-float):
+		// q is in car-footprint units (1 = body edge). Rounded-rect
+		// SDF gives a dark core under the footprint/tyre patches
+		// feathering out; the old radial profile was a uniform
+		// grey carpet (centre-to-edge 41-45) and the car floated.
+		vec2 q = (p - vec2(push.u_mat_amb.y, push.u_mat_amb.z)) /
+			vec2(max(push.u_mat_amb.w, 0.2), max(push.u_mat_spec.x, 0.2));
+		vec2 b = vec2(0.88, 0.82);
+		vec2 dq = abs(q) - b;
+		float d = length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0);
+		float core = 1.0 - smoothstep(-0.02, mix(0.14, 0.30, soft), d);
+		float pen = 1.0 - smoothstep(0.05, mix(0.70, 1.05, soft), d);
 		float ao_k = frame.u_tune4.w > 0.0 ? clamp(frame.u_tune4.w, 0.0, 2.0) : 1.0;
-		float a = clamp(clamp(outer * mix(0.30, 0.55, soft) +
-			inner * mix(0.92, 0.78, soft), 0.0, 0.96) *
+		float a = clamp(clamp(core * mix(1.0, 0.92, soft) +
+			pen * mix(0.34, 0.46, soft), 0.0, 0.97) *
 			push.u_mat_amb.x * ao_k, 0.0, 0.97);
 		frag = vec4(push.u_mat_emis_flags.rgb, a);
 		return;

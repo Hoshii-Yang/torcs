@@ -399,7 +399,7 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		l.weather = WEATHER_OPTIONS[(pos + delta) %% len(WEATHER_OPTIONS)]
 		return .Settings_Light
 	case 10:
-		l.reflections = l.reflections > 0 ? 0 : 0.45
+		l.reflections = l.reflections > 0 ? 0 : 0.68
 		return .Settings_Light
 	case 11:
 		// Contact AO = blob shadow under the car (per-frame read).
