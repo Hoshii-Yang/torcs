@@ -474,43 +474,93 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 	return .None
 }
 
-// ---- menu drag / swipe scroll ----
+// ---- menu drag / swipe scroll / slider drag ----
 // Pointer down records a potential drag instead of tapping at
 // once: on Tracks/Cars a vertical swipe scrolls the list (finger
 // up = selection forward, one row per 0.039 normalized height =
-// the 0.078 NDC row step in menu_touch_tap_list); on other pages
-// a drag just suppresses the tap. Release without dragging runs
-// the original menu_touch_tap, so tap semantics are unchanged
-// apart from firing on release (mobile convention) -- and a
-// swipe starting on the already-selected row no longer confirms
-// it before the finger moves. Only the first pointer drags;
-// extra fingers are ignored until it lifts (anti-mistouch).
+// the 0.078 NDC row step in menu_touch_tap_list); on Settings a
+// horizontal drag starting on a slider row (18-22) adjusts its
+// value; on other pages a drag just suppresses the tap. Release
+// without dragging runs the original menu_touch_tap, so tap
+// semantics are unchanged apart from firing on release (mobile
+// convention) -- and a swipe starting on the already-selected
+// row no longer confirms it before the finger moves. Only the
+// first pointer drags; extra fingers are ignored until it lifts
+// (anti-mistouch).
 MENU_DRAG_THRESHOLD :: f32(0.02) // ~half a list row
 MENU_DRAG_ROW_H :: f32(0.039)
 
-menu_drag_down :: proc(m: ^Menu_State, id: i64, nx, ny: f32) {
+menu_drag_down :: proc(m: ^Menu_State, cfg: ^Client_Config,
+		id: i64, nx, ny: f32) {
 	if m.drag_active { return }
 	m.drag_active = true
 	m.drag_id = id
+	m.drag_start_x = nx
 	m.drag_start_y = ny
 	m.drag_last_y = ny
 	m.drag_rows = 0
 	m.drag_moved = false
-	_ = nx
+	m.slider_row = -1
+	m.slider_changed = false
+	// Grab a settings slider row: select it now (so the value
+	// being dragged is the highlighted one) but change nothing
+	// until the finger actually travels -- a plain tap keeps
+	// its select / +-5% semantics via menu_touch_tap on release.
+	if m.page == .Settings {
+		x, y := menu_ndc(nx, ny)
+		for row in 0 ..< SETTINGS_ROWS {
+			x0, y0, x1, y1 := menu_settings_rect(cfg.menu_theme, row)
+			if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
+				if v, _, _, ok := settings_slider(cfg, row); ok {
+					m.slider_row = row
+					m.slider_start_val = v^
+					if m.settings_cursor != row {
+						m.settings_cursor = row
+						m.dirty = true
+					}
+				}
+				break
+			}
+		}
+	}
 }
 
 menu_drag_motion :: proc(m: ^Menu_State, cat: ^content.Catalog,
-		id: i64, nx, ny: f32) {
+		cfg: ^Client_Config, id: i64, nx, ny: f32) {
 	if !m.drag_active || id != m.drag_id { return }
-	_ = nx
 	dy := ny - m.drag_last_y
 	m.drag_last_y = ny
 	if !m.drag_moved {
-		if abs(ny - m.drag_start_y) < MENU_DRAG_THRESHOLD {
+		// A slider grab also becomes a drag on horizontal travel;
+		// list pages stay vertical-only so a sideways wiggle
+		// there still counts as a tap.
+		horiz := m.slider_row >= 0 &&
+			abs(nx - m.drag_start_x) >= MENU_DRAG_THRESHOLD
+		if abs(ny - m.drag_start_y) < MENU_DRAG_THRESHOLD && !horiz {
 			return
 		}
 		m.drag_moved = true
 		dy = ny - m.drag_start_y // count the threshold travel too
+	}
+	if m.slider_row >= 0 {
+		// Relative drag: one row width of finger travel = the
+		// full value range, offset from the grab value so the
+		// value never jumps to the finger (which would also
+		// hide the bar under the fingertip). Live per-frame
+		// uniform read, no reload; saved on release.
+		if v, lo, hi, ok := settings_slider(cfg, m.slider_row); ok {
+			x0, _, x1, _ := menu_settings_rect(cfg.menu_theme,
+				m.slider_row)
+			row_w := max((x1 - x0) / 2, 0.01) // NDC -> normalized
+			nv := clamp(m.slider_start_val +
+				(nx - m.drag_start_x) / row_w * (hi - lo), lo, hi)
+			if nv != v^ {
+				v^ = nv
+				m.slider_changed = true
+				m.dirty = true
+			}
+		}
+		return
 	}
 	if m.page != .Tracks && m.page != .Cars { return }
 	m.drag_rows += -dy / MENU_DRAG_ROW_H
@@ -524,22 +574,38 @@ menu_drag_motion :: proc(m: ^Menu_State, cat: ^content.Catalog,
 	}
 }
 
-// Release: tap only if this pointer never became a drag.
+// Release: tap only if this pointer never became a drag. A
+// slider drag persists on release and never also taps (+-5%).
 menu_drag_up :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		cfg: ^Client_Config, id: i64, nx, ny: f32,
 		path: string = SETTINGS_PATH) -> Menu_Action {
 	if !m.drag_active || id != m.drag_id { return .None }
 	moved := m.drag_moved
+	changed := m.slider_changed
 	m.drag_active = false
 	m.drag_moved = false
-	if moved { return .None }
+	m.slider_row = -1
+	m.slider_changed = false
+	if moved {
+		if changed { settings_save(cfg, path) }
+		return .None
+	}
 	return menu_touch_tap(m, cat, cfg, nx, ny, path)
 }
 
-// Cancel (finger canceled / pointer lost): end drag, never tap.
-menu_drag_cancel :: proc(m: ^Menu_State, id: i64) {
+// Cancel (finger canceled / pointer lost): end drag, never tap,
+// and roll a half-dragged slider back to its grab value.
+menu_drag_cancel :: proc(m: ^Menu_State, cfg: ^Client_Config, id: i64) {
 	if m.drag_active && id == m.drag_id {
+		if m.slider_changed {
+			if v, _, _, ok := settings_slider(cfg, m.slider_row); ok {
+				v^ = m.slider_start_val
+				m.dirty = true
+			}
+		}
 		m.drag_active = false
 		m.drag_moved = false
+		m.slider_row = -1
+		m.slider_changed = false
 	}
 }

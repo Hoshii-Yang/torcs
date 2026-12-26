@@ -311,11 +311,11 @@ main :: proc() {
 						// Drag/swipe state machine: tap fires
 						// on release if it never became a drag.
 						switch kind {
-						case 1: menu_drag_down(&app.menu, tid, tx, ty)
-						case 2: menu_drag_motion(&app.menu, app.cat, tid, tx, ty)
+						case 1: menu_drag_down(&app.menu, &app.cfg, tid, tx, ty)
+						case 2: menu_drag_motion(&app.menu, app.cat, &app.cfg, tid, tx, ty)
 						case 3:
 							menu_action = menu_drag_up(&app.menu, app.cat, &app.cfg, tid, tx, ty)
-						case 4: menu_drag_cancel(&app.menu, tid)
+						case 4: menu_drag_cancel(&app.menu, &app.cfg, tid)
 						}
 					} else if touch_ui_active(app.cfg.lighting.touch_ui, app.touch_seen_finger) {
 						layout := touch_layout(app.cfg.lighting.touch_scale)

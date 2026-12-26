@@ -267,9 +267,9 @@ test_menu_drag_swipe_scroll :: proc(t: ^testing.T) {
 	m.page = .Tracks
 	m.track_cat = -1
 	// Swipe up 5 rows (5 * 0.039) in small steps: sel 0 -> 5.
-	menu_drag_down(&m, 1, 0.25, 0.60)
+	menu_drag_down(&m, &cfg, 1, 0.25, 0.60)
 	for i in 1 ..= 10 {
-		menu_drag_motion(&m, &cat, 1, 0.25,
+		menu_drag_motion(&m, &cat, &cfg, 1, 0.25,
 			0.60 - f32(i) * 0.0195)
 	}
 	testing.expect(t, m.sel_track == 5)
@@ -278,26 +278,26 @@ test_menu_drag_swipe_scroll :: proc(t: ^testing.T) {
 	testing.expect(t, act == .None && m.page == .Tracks &&
 		m.sel_track == 5)
 	// Swipe down 2 rows: sel 5 -> 3.
-	menu_drag_down(&m, 1, 0.25, 0.40)
-	menu_drag_motion(&m, &cat, 1, 0.25, 0.40 + 2 * MENU_DRAG_ROW_H)
+	menu_drag_down(&m, &cfg, 1, 0.25, 0.40)
+	menu_drag_motion(&m, &cat, &cfg, 1, 0.25, 0.40 + 2 * MENU_DRAG_ROW_H)
 	_ = menu_drag_up(&m, &cat, &cfg, 1, 0.25, 0.478)
 	testing.expect(t, m.sel_track == 3)
 	// Huge swipes clamp at the last row, never wrap/panic.
 	for _ in 0 ..< 3 {
-		menu_drag_down(&m, 1, 0.25, 0.90)
-		menu_drag_motion(&m, &cat, 1, 0.25, 0.0)
+		menu_drag_down(&m, &cfg, 1, 0.25, 0.90)
+		menu_drag_motion(&m, &cat, &cfg, 1, 0.25, 0.0)
 		_ = menu_drag_up(&m, &cat, &cfg, 1, 0.25, 0.0)
 	}
 	testing.expect(t, m.sel_track == 29)
 	// Second finger cannot hijack an active drag.
 	m.sel_track = 0
-	menu_drag_down(&m, 1, 0.25, 0.60)
-	menu_drag_down(&m, 2, 0.25, 0.60)
-	menu_drag_motion(&m, &cat, 2, 0.25, 0.20)
+	menu_drag_down(&m, &cfg, 1, 0.25, 0.60)
+	menu_drag_down(&m, &cfg, 2, 0.25, 0.60)
+	menu_drag_motion(&m, &cat, &cfg, 2, 0.25, 0.20)
 	testing.expect(t, m.sel_track == 0)
 	_ = menu_drag_up(&m, &cat, &cfg, 2, 0.25, 0.20)
 	testing.expect(t, m.drag_active) // first finger still owns it
-	menu_drag_cancel(&m, 1)
+	menu_drag_cancel(&m, &cfg, 1)
 	testing.expect(t, !m.drag_active && m.page == .Tracks)
 }
 
@@ -308,18 +308,84 @@ test_menu_drag_tap_still_works :: proc(t: ^testing.T) {
 	m: Menu_State
 	m.page = .Home
 	// Sub-threshold wiggle + release = tap (SETTINGS opens).
-	menu_drag_down(&m, 1, 0.25, 0.52)
-	menu_drag_motion(&m, &cat, 1, 0.25, 0.53)
+	menu_drag_down(&m, &cfg, 1, 0.25, 0.52)
+	menu_drag_motion(&m, &cat, &cfg, 1, 0.25, 0.53)
 	act := menu_drag_up(&m, &cat, &cfg, 1, 0.25, 0.52)
 	testing.expect(t, act == .None && m.page == .Settings)
 	// A real drag on a non-list page suppresses the tap.
 	m.page = .Home
-	menu_drag_down(&m, 1, 0.25, 0.52)
-	menu_drag_motion(&m, &cat, 1, 0.25, 0.30)
+	menu_drag_down(&m, &cfg, 1, 0.25, 0.52)
+	menu_drag_motion(&m, &cat, &cfg, 1, 0.25, 0.30)
 	act = menu_drag_up(&m, &cat, &cfg, 1, 0.25, 0.30)
 	testing.expect(t, act == .None && m.page == .Home)
 	// Cancel never taps.
-	menu_drag_down(&m, 1, 0.25, 0.52)
-	menu_drag_cancel(&m, 1)
+	menu_drag_down(&m, &cfg, 1, 0.25, 0.52)
+	menu_drag_cancel(&m, &cfg, 1)
 	testing.expect(t, m.page == .Home && !m.drag_active)
+}
+
+@(test)
+test_menu_slider_drag :: proc(t: ^testing.T) {
+	cat: content.Catalog
+	cfg: Client_Config
+	cfg.lighting = lighting_defaults() // reflections 0.68 (B+)
+	tmp_path := temp_settings_file(t)
+	defer remove_temp_settings_file(tmp_path)
+	m: Menu_State
+	m.page = .Settings
+	m.slider_row = -1
+	// Row 18 (REFLECTION) centre, list theme: nx 0.5, ny 0.65.
+	// Grab selects the row but changes nothing yet.
+	menu_drag_down(&m, &cfg, 1, 0.5, 0.65)
+	testing.expect(t, m.slider_row == 18 && m.settings_cursor == 18)
+	testing.expect(t, abs(cfg.lighting.reflections - 0.68) < 0.001)
+	// Drag right 0.196 of screen = 20% of the 0.98-wide row
+	// = +0.20 of the 0..1 range, live during the drag.
+	menu_drag_motion(&m, &cat, &cfg, 1, 0.696, 0.65)
+	testing.expect(t, abs(cfg.lighting.reflections - 0.88) < 0.01)
+	// Release persists and does not also tap (+5% step).
+	act := menu_drag_up(&m, &cat, &cfg, 1, 0.696, 0.65, tmp_path)
+	testing.expect(t, act == .None)
+	testing.expect(t, abs(cfg.lighting.reflections - 0.88) < 0.01)
+	data, err := os.read_entire_file(tmp_path, context.temp_allocator)
+	testing.expect(t, err == nil &&
+		strings.contains(string(data), "reflections=0.88"))
+	// Sub-threshold wiggle + release on the selected row is
+	// still a tap: right half steps +5% (0.88 -> 0.93).
+	menu_drag_down(&m, &cfg, 1, 0.5, 0.65)
+	menu_drag_motion(&m, &cat, &cfg, 1, 0.51, 0.65)
+	_ = menu_drag_up(&m, &cat, &cfg, 1, 0.51, 0.65, tmp_path)
+	testing.expect(t, abs(cfg.lighting.reflections - 0.93) < 0.01)
+	// Cancel rolls a half-dragged slider back to the grab value.
+	menu_drag_down(&m, &cfg, 1, 0.5, 0.65)
+	menu_drag_motion(&m, &cat, &cfg, 1, 0.1, 0.65)
+	testing.expect(t, cfg.lighting.reflections < 0.6)
+	menu_drag_cancel(&m, &cfg, 1)
+	testing.expect(t, abs(cfg.lighting.reflections - 0.93) < 0.01)
+	testing.expect(t, !m.drag_active && m.slider_row == -1)
+	// Second finger cannot hijack a slider drag.
+	menu_drag_down(&m, &cfg, 1, 0.5, 0.65)
+	menu_drag_down(&m, &cfg, 2, 0.5, 0.65)
+	menu_drag_motion(&m, &cat, &cfg, 2, 0.9, 0.65)
+	testing.expect(t, abs(cfg.lighting.reflections - 0.93) < 0.01)
+	_ = menu_drag_up(&m, &cat, &cfg, 2, 0.9, 0.65, tmp_path)
+	testing.expect(t, m.drag_active)
+	menu_drag_cancel(&m, &cfg, 1)
+	// Horizontal drag on a non-slider row changes no value
+	// (row 10 centre ny ~0.462; release tap just selects it).
+	menu_drag_down(&m, &cfg, 1, 0.5, 0.462)
+	testing.expect(t, m.slider_row == -1)
+	menu_drag_motion(&m, &cat, &cfg, 1, 0.9, 0.462)
+	_ = menu_drag_up(&m, &cat, &cfg, 1, 0.9, 0.462, tmp_path)
+	testing.expect(t, abs(cfg.lighting.reflections - 0.93) < 0.01)
+	testing.expect(t, m.settings_cursor == 10)
+	// Metro tile: narrower row, same relative mapping (tile
+	// width 0.3125 normalized; +0.156 travel = +50% of range).
+	cfg.menu_theme = 2
+	cfg.lighting.reflections = 0.2
+	menu_drag_down(&m, &cfg, 1, 0.171, 0.7225)
+	testing.expect(t, m.slider_row == 18)
+	menu_drag_motion(&m, &cat, &cfg, 1, 0.171 + 0.156, 0.7225)
+	testing.expect(t, abs(cfg.lighting.reflections - 0.7) < 0.02)
+	_ = menu_drag_up(&m, &cat, &cfg, 1, 0.327, 0.7225, tmp_path)
 }

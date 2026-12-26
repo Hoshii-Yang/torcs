@@ -18,7 +18,7 @@ import "core:strings"
 import "../content"
 import "../rhi"
 
-MENU_VERSION :: "ALPHA 2.4.0"
+MENU_VERSION :: "ALPHA 2.5.0"
 SETTINGS_PATH :: "settings.cfg"
 
 Menu_Page :: enum { Home, Tracks, Cars, Settings }
@@ -65,10 +65,17 @@ Menu_State :: struct {
 	// time; tap fires on release only if it never became a drag.
 	drag_active:    bool,
 	drag_id:        i64,
+	drag_start_x:   f32, // normalized
 	drag_start_y:   f32, // normalized, y down
 	drag_last_y:    f32,
 	drag_rows:      f32, // fractional rows accumulated, + = sel fwd
 	drag_moved:     bool,
+	// Settings slider drag (rows 18-22): row grabbed on pointer
+	// down (-1 = none), value at grab for relative drag + cancel
+	// rollback, whether the drag actually changed the value.
+	slider_row:       int,
+	slider_start_val: f32,
+	slider_changed:   bool,
 	anim:           int, // frame counter: selection pulse
 	verts:          [dynamic]Vertex,
 	indices:        [dynamic]u32,
@@ -88,6 +95,7 @@ menu_init :: proc(m: ^Menu_State, cat: ^content.Catalog, sel_track, sel_car: int
 	m.sel_car = sel_car
 	m.track_cat = -1
 	m.car_cat = -1
+	m.slider_row = -1
 	m.car_info_for = -1
 	m.track_info_for = -1
 	m.dirty = true
@@ -269,7 +277,7 @@ settings_row_value :: proc(cfg: ^Client_Config, row: int) -> string {
 	return ""
 }
 
-// GT4 tune sliders (rows 17-21): 10-cell bar + percent of range,
+// GT4 tune sliders (rows 18-22): 10-cell bar + percent of range,
 // left/right steps 5% of range, persisted to settings.cfg and
 // applied live (per-frame uniform read, no reload). Same values
 // are hot-reloadable in graphics.cfg for fine tuning.
@@ -283,6 +291,21 @@ slider_value :: proc(v, lo, hi: f32) -> string {
 
 slider_step :: proc(v: ^f32, lo, hi: f32, delta: int) {
 	v^ = clamp(v^ + f32(delta) * (hi - lo) * 0.05, lo, hi)
+}
+
+// Single row -> field/range map for the slider rows, shared by
+// keyboard stepping (settings_adjust) and touch drag (touch.odin)
+// so the two input paths cannot drift. ok=false for other rows.
+settings_slider :: proc(cfg: ^Client_Config, row: int) -> (v: ^f32, lo, hi: f32, ok: bool) {
+	l := &cfg.lighting
+	switch row {
+	case 18: return &l.reflections, 0, 1, true
+	case 19: return &l.road_reflection, 0, 1, true
+	case 20: return &l.blob_alpha, 0, 1.2, true
+	case 21: return &l.exposure, 0.5, 1.3, true
+	case 22: return &l.saturation, 0.5, 1.3, true
+	}
+	return nil, 0, 0, false
 }
 
 cycle_int :: proc(cur: int, options: []int, delta: int) -> int {
@@ -447,20 +470,10 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		return .None // next menu rebuild picks the theme up
 	case 16:
 		return .None // GAMEPAD row is read-only (detected type)
-	case 18:
-		slider_step(&l.reflections, 0, 1, delta)
-		return .None
-	case 19:
-		slider_step(&l.road_reflection, 0, 1, delta)
-		return .None
-	case 20:
-		slider_step(&l.blob_alpha, 0, 1.2, delta)
-		return .None
-	case 21:
-		slider_step(&l.exposure, 0.5, 1.3, delta)
-		return .None
-	case 22:
-		slider_step(&l.saturation, 0.5, 1.3, delta)
+	case 18, 19, 20, 21, 22:
+		if v, lo, hi, ok := settings_slider(cfg, row); ok {
+			slider_step(v, lo, hi, delta)
+		}
 		return .None
 	case 23:
 		cfg.auto_gear = !cfg.auto_gear
