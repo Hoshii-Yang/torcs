@@ -14,6 +14,7 @@ Client_Config :: struct {
 	record_dir:     string,
 	topdown:        bool,
 	autopilot:      bool,
+	auto_gear:      bool, // --auto-gear on|off, settings.cfg auto_gear
 	show_menu:      bool,
 	menu_page:      string, // --menu-page home|tracks|cars|settings
 	menu_script:    string, // --menu-script down,enter,... (test injection)
@@ -136,8 +137,8 @@ parse_args :: proc(args: []string) -> Client_Config {
 	cfg := Client_Config{
 		frames_limit   = -1,
 		use_scene      = true,
-		track_key      = "jarama",
-		car_key        = "sc-cavallo-360",
+		track_key      = "ardennen-spa",
+		car_key        = "fun-racer",
 		backend        = .OpenGL46,
 		win_w          = 960,
 		win_h          = 540,
@@ -146,6 +147,8 @@ parse_args :: proc(args: []string) -> Client_Config {
 		graphics_cfg   = "graphics.cfg",
 		accept_freeze  = 60,
 		content_dl_demo = -1,
+		auto_gear      = true,
+		show_menu      = true,
 		// 0.1.1: close GT4 chase framing is the default (user kept
 		// the frontend-close composition); --camera far restores 8.5m.
 		camera_close   = true,
@@ -167,6 +170,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 		cfg.lighting.weather = "clear"
 	}
 	settings_scene_extras(&cfg) // preset=/dynamic_res= keys
+	menu_explicit := false
 	for i := 1; i < len(args); i += 1 {
 		switch args[i] {
 		case "--frames":
@@ -177,9 +181,11 @@ parse_args :: proc(args: []string) -> Client_Config {
 			if i + 1 < len(args) { cfg.record_dir = args[i+1]; i += 1 }
 		case "--topdown": cfg.topdown = true
 		case "--autopilot": cfg.autopilot = true
-		case "--menu": cfg.show_menu = true
+		case "--auto-gear":
+			if i + 1 < len(args) { cfg.auto_gear = args[i+1] != "off"; i += 1 }
+		case "--menu": cfg.show_menu = true; menu_explicit = true
 		case "--menu-page":
-			cfg.show_menu = true
+			cfg.show_menu = true; menu_explicit = true
 			if i + 1 < len(args) { cfg.menu_page = args[i+1]; i += 1 }
 		case "--menu-theme":
 			if i + 1 < len(args) {
@@ -194,9 +200,11 @@ parse_args :: proc(args: []string) -> Client_Config {
 		case "--content-download":
 			cfg.content_download = true
 			cfg.show_menu = true
+			menu_explicit = true
 			cfg.menu_page = "settings"
 		case "--content-download-demo":
 			cfg.show_menu = true
+			menu_explicit = true
 			if cfg.menu_page == "" { cfg.menu_page = "settings" }
 			cfg.content_dl_demo = 42
 			if i + 1 < len(args) {
@@ -207,6 +215,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 			}
 		case "--menu-script":
 			cfg.show_menu = true
+			menu_explicit = true
 			if i + 1 < len(args) { cfg.menu_script = args[i+1]; i += 1 }
 		case "--list": cfg.list_only = true
 		case "--track":
@@ -459,7 +468,6 @@ parse_args :: proc(args: []string) -> Client_Config {
 		// freeze frame, hot channels live, no frame limit.
 		cfg.autopilot = true
 		cfg.hot_reload = true
-		cfg.show_menu = false
 		cfg.frames_limit = -1
 	}
 	if cfg.bench {
@@ -467,6 +475,16 @@ parse_args :: proc(args: []string) -> Client_Config {
 		perf.enabled = true
 		perf.warmup = 60
 		if cfg.frames_limit < 0 { cfg.frames_limit = 300 }
+	}
+	// Normal launch opens on the main menu; automation paths skip it
+	// unless an explicit menu flag (--menu, --menu-script, ...) was given.
+	if !menu_explicit {
+		if cfg.autopilot || cfg.bench || cfg.screenshot != "" ||
+		   cfg.record_dir != "" || cfg.acceptance != "" ||
+		   cfg.backend_test || cfg.list_only || cfg.topdown ||
+		   cfg.touch_hold != "" {
+			cfg.show_menu = false
+		}
 	}
 	return cfg
 }

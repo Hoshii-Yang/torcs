@@ -401,7 +401,8 @@ menu_touch_tap_list :: proc(m: ^Menu_State, cat: ^content.Catalog,
 // same Menu_Action menu_handle_key would, reusing it where the
 // semantics line up so keyboard/gamepad/touch cannot drift.
 menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
-		cfg: ^Client_Config, nx, ny: f32) -> Menu_Action {
+		cfg: ^Client_Config, nx, ny: f32,
+		path: string = SETTINGS_PATH) -> Menu_Action {
 	x, y := menu_ndc(nx, ny)
 	m.dirty = true
 	// BACK button (top-left, all sub-pages/themes) = ESC.
@@ -410,12 +411,12 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		if x >= bx0 && x <= bx1 && y >= by0 && y <= by1 {
 			m.back_hover = false
 			fmt.printf("[touch] menu BACK tap\n")
-			return menu_handle_key(m, cat, cfg, sdl.K_ESCAPE)
+			return menu_handle_key(m, cat, cfg, sdl.K_ESCAPE, path)
 		}
 	}
 	// Footer bar = back on sub-pages.
 	if y < -0.88 && m.page != .Home {
-		return menu_handle_key(m, cat, cfg, sdl.K_ESCAPE)
+		return menu_handle_key(m, cat, cfg, sdl.K_ESCAPE, path)
 	}
 	switch m.page {
 	case .Home:
@@ -424,7 +425,7 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 			if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
 				m.home_cursor = i
 				fmt.printf("[touch] menu home tap %d %s\n", i, HOME_ITEMS[i])
-				return menu_handle_key(m, cat, cfg, sdl.K_RETURN)
+				return menu_handle_key(m, cat, cfg, sdl.K_RETURN, path)
 			}
 		}
 	case .Tracks, .Cars:
@@ -441,18 +442,18 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 			row := x < 0.58 ? 8 : 9
 			mid := row == 8 ? f32(0.355) : f32(0.775)
 			act := settings_adjust(cfg, row, x < mid ? -1 : 1)
-			settings_save(cfg)
+			settings_save(cfg, path)
 			return act
 		}
 		// Info card (x 0.16..0.97, y -0.62..0.52): page up/down.
 		if x >= 0.16 && x <= 0.97 && y >= -0.62 && y <= 0.52 {
 			return menu_handle_key(m, cat, cfg,
-				y > -0.05 ? sdl.K_PAGEUP : sdl.K_PAGEDOWN)
+				y > -0.05 ? sdl.K_PAGEUP : sdl.K_PAGEDOWN, path)
 		}
 		was_selected := menu_touch_tap_list(m, cat, x, y, true)
 		if was_selected {
 			// Second tap on the selected row confirms (back home).
-			return menu_handle_key(m, cat, cfg, sdl.K_RETURN)
+			return menu_handle_key(m, cat, cfg, sdl.K_RETURN, path)
 		}
 	case .Settings:
 		for row in 0 ..< SETTINGS_ROWS {
@@ -466,7 +467,7 @@ menu_touch_tap :: proc(m: ^Menu_State, cat: ^content.Catalog,
 				// centre in Metro, screen centre in list themes).
 				mid := cfg.menu_theme == 2 ? (x0 + x1) / 2 : 0
 				return menu_handle_key(m, cat, cfg,
-					x < mid ? sdl.K_LEFT : sdl.K_RIGHT)
+					x < mid ? sdl.K_LEFT : sdl.K_RIGHT, path)
 			}
 		}
 	}
@@ -525,13 +526,14 @@ menu_drag_motion :: proc(m: ^Menu_State, cat: ^content.Catalog,
 
 // Release: tap only if this pointer never became a drag.
 menu_drag_up :: proc(m: ^Menu_State, cat: ^content.Catalog,
-		cfg: ^Client_Config, id: i64, nx, ny: f32) -> Menu_Action {
+		cfg: ^Client_Config, id: i64, nx, ny: f32,
+		path: string = SETTINGS_PATH) -> Menu_Action {
 	if !m.drag_active || id != m.drag_id { return .None }
 	moved := m.drag_moved
 	m.drag_active = false
 	m.drag_moved = false
 	if moved { return .None }
-	return menu_touch_tap(m, cat, cfg, nx, ny)
+	return menu_touch_tap(m, cat, cfg, nx, ny, path)
 }
 
 // Cancel (finger canceled / pointer lost): end drag, never tap.

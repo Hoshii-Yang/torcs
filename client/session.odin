@@ -59,6 +59,8 @@ Session :: struct {
 	binding:     race.Track_Binding,
 	driver:      race.Test_Driver,
 	gear:        int,
+	auto_gear:   bool, // mirrors cfg.auto_gear each frame
+	auto_st:     Auto_Gear_State,
 	last_ctrl:   sim.Control, // alpha 1.0.2 dashboard pedals/steer
 	lt:          race.Lap_Timer,
 	launch:      int,
@@ -491,6 +493,7 @@ session_reset :: proc(s: ^Session) {
 	race.bind(&s.binding, &s.car)
 	s.driver = race.Test_Driver{gear = 1}
 	s.gear = 1
+	s.auto_st = {}
 	s.lt = {}
 	s.launch = 0
 }

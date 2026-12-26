@@ -459,9 +459,9 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			}
 		} else {
 			// XMB panel list / RGUI plain terminal list (same rows).
-			if cfg.menu_theme == 0 {
-				menu_panel(m, -0.99, -0.62, 0.99, 0.58)
-			}
+		if cfg.menu_theme == 0 {
+			menu_panel(m, -0.99, -0.69, 0.99, 0.58)
+		}
 			for row in 0 ..< SETTINGS_ROWS {
 				y := SETTINGS_TOP - f32(row) * SETTINGS_STEP
 				sel_r := row == m.settings_cursor
@@ -520,9 +520,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		// Content-download progress under the rows/tiles.
 		detail_col := MENU_ACCENT_LIGHT
 		if content_dl.state == .Failed { detail_col = {0.92, 0.38, 0.32} }
-		detail_y := cfg.menu_theme == 2 ? f32(-0.72) : f32(-0.498)
-		bar_y0 := cfg.menu_theme == 2 ? f32(-0.82) : f32(-0.594)
-		bar_y1 := cfg.menu_theme == 2 ? f32(-0.785) : f32(-0.562)
+		detail_y, bar_y0, bar_y1, saved_y := menu_settings_download_layout(cfg.menu_theme)
 		if cfg.menu_theme == 1 {
 			hud_text(&m.verts, &m.indices, content_dl_detail(),
 				-0.92, detail_y, 0.036, detail_col)
@@ -547,7 +545,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 		menu_quad(m, -0.92, bar_y1, 0.92, bar_y1 + 0.004, MENU_BORDER)
 		if cfg.menu_theme != 1 {
 			hud_text_bold(&m.verts, &m.indices, "SAVED TO SETTINGS.CFG",
-				-0.94, -0.78, 0.040, MENU_DIM)
+				-0.94, saved_y, 0.040, MENU_DIM)
 		}
 	}
 	menu_draw_back(m, cfg.menu_theme)

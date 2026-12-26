@@ -325,9 +325,9 @@ main :: proc() {
 							fmt.printf("[touch] down id=%d %.2f,%.2f event=%v\n", tid, tx, ty, tev)
 							switch tev {
 							case .Gear_Up:
-								if app.cfg.physics_thread { phys_thread_request(&app.pt, 1, false) } else { app.sess.gear = min(app.sess.gear + 1, app.sess.gear_max) }
+								if app.cfg.physics_thread { phys_thread_request(&app.pt, 1, false) } else { session_shift_gear(&app.sess, 1) }
 							case .Gear_Down:
-								if app.cfg.physics_thread { phys_thread_request(&app.pt, -1, false) } else { app.sess.gear = max(app.sess.gear - 1, -1) }
+								if app.cfg.physics_thread { phys_thread_request(&app.pt, -1, false) } else { session_shift_gear(&app.sess, -1) }
 							case .Pause:
 								if touch_pause_action(app.paused) == .Open_Menu {
 									app.show_menu = true; app.paused = true; app.menu.page = .Home; app.menu.dirty = true
@@ -383,9 +383,9 @@ main :: proc() {
 				case sdl.K_R:
 					if app.cfg.physics_thread { phys_thread_request(&app.pt, 0, true) } else { session_reset(&app.sess) }
 				case sdl.K_E:
-					if app.cfg.physics_thread { phys_thread_request(&app.pt, 1, false) } else { app.sess.gear = min(app.sess.gear + 1, app.sess.gear_max) }
+					if app.cfg.physics_thread { phys_thread_request(&app.pt, 1, false) } else { session_shift_gear(&app.sess, 1) }
 				case sdl.K_Q:
-					if app.cfg.physics_thread { phys_thread_request(&app.pt, -1, false) } else { app.sess.gear = max(app.sess.gear - 1, -1) }
+					if app.cfg.physics_thread { phys_thread_request(&app.pt, -1, false) } else { session_shift_gear(&app.sess, -1) }
 				}
 			}
 		}
@@ -462,10 +462,10 @@ main :: proc() {
 		} else if !app.cfg.autopilot {
 			evs := pad_drive_events(pad_pressed)
 			if .Gear_Up in evs {
-				if app.cfg.physics_thread { phys_thread_request(&app.pt, 1, false) } else { app.sess.gear = min(app.sess.gear + 1, app.sess.gear_max) }
+				if app.cfg.physics_thread { phys_thread_request(&app.pt, 1, false) } else { session_shift_gear(&app.sess, 1) }
 			}
 			if .Gear_Down in evs {
-				if app.cfg.physics_thread { phys_thread_request(&app.pt, -1, false) } else { app.sess.gear = max(app.sess.gear - 1, -1) }
+				if app.cfg.physics_thread { phys_thread_request(&app.pt, -1, false) } else { session_shift_gear(&app.sess, -1) }
 			}
 			if .Camera in evs {
 				// close -> far -> topdown -> close
@@ -680,6 +680,7 @@ main :: proc() {
 		rlt: race.Lap_Timer
 		rlast_s: f64
 		audio_throttle := 0.0
+		app.sess.auto_gear = app.cfg.auto_gear
 		if !app.paused {
 			app.accum += dt_frame
 			n_steps := int(app.accum / sim.DT_500HZ)

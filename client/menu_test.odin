@@ -196,21 +196,53 @@ test_time_weather_rows :: proc(t: ^testing.T) {
 @(test)
 test_gamepad_settings_row :: proc(t: ^testing.T) {
 	cfg: Client_Config
-	testing.expect(t, SETTINGS_ROWS == 23 &&
+	testing.expect(t, SETTINGS_ROWS == 24 &&
 		settings_row_label(16) == "GAMEPAD")
 	testing.expect(t, settings_row_value(&cfg, 16) == "NONE")
 	// Read-only: adjusting changes nothing, no reload action.
 	testing.expect(t, settings_adjust(&cfg, 16, 1) == .None)
-	// Last row still fits the settings panel (bottom -0.62).
+	// Last row still fits above the footer accent line (-0.88).
 	y := SETTINGS_TOP - f32(SETTINGS_ROWS - 1) * SETTINGS_STEP
-	testing.expect(t, y - 0.064 > -0.62)
+	testing.expect(t, y - 0.064 > -0.88)
+}
+
+@(test)
+test_settings_rows_clear_download_status :: proc(t: ^testing.T) {
+	for theme in 0 ..< 3 {
+		detail_y, bar_y0, bar_y1, saved_y := menu_settings_download_layout(theme)
+		_, row_y0, _, _ := menu_settings_rect(theme, SETTINGS_ROWS - 1)
+		// Detail text (height 0.036) clears the last row's touch rect,
+		// its selected background, and the progress bar below it.
+		testing.expect(t, detail_y < row_y0 - 0.01)
+		testing.expect(t, detail_y - 0.036 > bar_y1)
+		testing.expect(t, bar_y0 < bar_y1)
+		if theme == 0 {
+			sel_bottom := (SETTINGS_TOP - f32(SETTINGS_ROWS - 1) * SETTINGS_STEP) - 0.052
+			testing.expect(t, detail_y < sel_bottom)
+		}
+		// Footer hint sits between bar and footer accent (-0.88).
+		testing.expect(t, bar_y0 > saved_y)
+		testing.expect(t, saved_y - 0.040 > -0.88)
+	}
+}
+
+@(test)
+test_auto_gear_settings_row :: proc(t: ^testing.T) {
+	cfg: Client_Config
+	cfg.auto_gear = true
+	testing.expect(t, settings_row_label(23) == "AUTO GEAR")
+	testing.expect(t, settings_row_value(&cfg, 23) == "ON")
+	testing.expect(t, settings_adjust(&cfg, 23, 1) == .None)
+	testing.expect(t, !cfg.auto_gear && settings_row_value(&cfg, 23) == "OFF")
+	testing.expect(t, settings_adjust(&cfg, 23, -1) == .None)
+	testing.expect(t, cfg.auto_gear)
 }
 
 @(test)
 test_content_download_row :: proc(t: ^testing.T) {
 	cfg: Client_Config
 	cfg.lighting = lighting_defaults()
-	testing.expect(t, SETTINGS_ROWS == 23)
+	testing.expect(t, SETTINGS_ROWS == 24)
 	testing.expect(t, settings_row_label(17) == "CONTENT DOWNLOAD")
 	// Any direction triggers the download action.
 	testing.expect(t, settings_adjust(&cfg, 17, 1) == .Content_Download)

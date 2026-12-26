@@ -31,6 +31,7 @@ Phys_Thread :: struct {
 	pending:   int,            // steps owed
 	posted:    i64,            // total steps posted
 	autopilot: bool,
+	auto_gear: bool,
 	ctrl:      sim.Control,    // manual template (gear overridden)
 	tuning:    race.Driver_Tuning, // hot-reload driver tuning snapshot
 	gear_delta: int,
@@ -69,6 +70,7 @@ phys_thread_post :: proc(pt: ^Phys_Thread, n: int, autopilot: bool,
 	pt.pending += n
 	pt.posted += i64(n)
 	pt.autopilot = autopilot
+	pt.auto_gear = pt.sess.auto_gear
 	pt.ctrl = ctrl
 	total := pt.posted
 	sync.cond_signal(&pt.cond)
@@ -116,11 +118,12 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 		n := pt.pending
 		pt.pending = 0
 		autopilot := pt.autopilot
+		auto_gear := pt.auto_gear
 		ctrl_tmpl := pt.ctrl
 		tuning := pt.tuning
 		gear_changed := pt.gear_delta != 0
 		if gear_changed {
-			sess.gear = clamp(sess.gear + pt.gear_delta, -1, sess.gear_max)
+			session_shift_gear(sess, pt.gear_delta)
 			pt.gear_delta = 0
 		}
 		reset := pt.reset_req
@@ -136,8 +139,7 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 			if autopilot {
 				ctrl = race.driver_control(&sess.driver, sess.tr, &sess.car)
 			} else {
-				ctrl = ctrl_tmpl
-				ctrl.gear = sess.gear
+				ctrl = player_gear_step(sess, ctrl_tmpl, auto_gear)
 			}
 			if sess.launch < 100 { ctrl.throttle = 0; ctrl.clutch = 1 }
 			else if sess.launch < 600 { ctrl.clutch = 1 - f64(sess.launch - 100) / 500 }

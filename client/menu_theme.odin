@@ -190,6 +190,17 @@ menu_settings_rect :: proc(theme, row: int) -> (f32, f32, f32, f32) {
 	return -0.98, y - 0.040, 0.98, y + 0.012
 }
 
+// Download detail/bar/footer text Y below the settings rows/tiles.
+// Kept clear of row 23 (text bottom -0.548, rect bottom -0.561, XMB
+// selection quad bottom -0.573; Metro tile bottom -0.665) and the
+// -0.88 footer accent line; menu_build and menu_test share it.
+menu_settings_download_layout :: proc(theme: int) -> (detail_y, bar_y0, bar_y1, saved_y: f32) {
+	if theme == 2 {
+		return -0.69, -0.772, -0.738, -0.80
+	}
+	return -0.582, -0.666, -0.632, -0.80
+}
+
 // Touch/mouse BACK button on every sub-page (top-left, all themes;
 // touch.odin shares the rect). Keyboard/gamepad ESC/B unchanged.
 menu_back_rect :: proc() -> (f32, f32, f32, f32) {

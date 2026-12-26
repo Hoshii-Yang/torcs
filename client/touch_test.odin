@@ -1,8 +1,28 @@
 package main
 
+import "core:os"
+import "core:strings"
 import "core:testing"
 import "../content"
 import "../sim"
+
+// Per-test temp path passed explicitly to menu_touch_tap (tests run on
+// 4 threads, so no shared global override) to never touch settings.cfg.
+temp_settings_file :: proc(t: ^testing.T) -> string {
+	f, err := os.create_temp_file("", "torcs-menu-test-*.cfg")
+	testing.expect(t, err == nil)
+	if err != nil { return "" }
+	path := strings.clone(os.name(f))
+	os.close(f)
+	return path
+}
+
+remove_temp_settings_file :: proc(path: string) {
+	if path != "" {
+		os.remove(path)
+		delete(path)
+	}
+}
 
 @(test)
 test_touch_layout_hit :: proc(t: ^testing.T) {
@@ -130,6 +150,8 @@ test_touch_graphics_params :: proc(t: ^testing.T) {
 
 @(test)
 test_menu_touch_hit :: proc(t: ^testing.T) {
+	tmp_path := temp_settings_file(t)
+	defer remove_temp_settings_file(tmp_path)
 	// Minimal catalog: menu_touch only reads counts/categories
 	// through menu_filtered on list pages.
 	cat: content.Catalog
@@ -141,26 +163,32 @@ test_menu_touch_hit :: proc(t: ^testing.T) {
 	menu_touch_hover(&m, &cat, 0.25, 0.36)
 	testing.expect(t, m.home_cursor == 1 && m.page == .Home)
 	// Tap SETTINGS (item 3, NDC x -0.5 y -0.04 -> 0.25,0.52) opens it.
-	act := menu_touch_tap(&m, &cat, &cfg, 0.25, 0.52)
+	act := menu_touch_tap(&m, &cat, &cfg, 0.25, 0.52, tmp_path)
 	testing.expect(t, act == .None && m.page == .Settings &&
 		m.home_cursor == 3)
 	// Settings: tap row 2 (NDC y 0.466 -> ny 0.267, 22-row
 	// geometry) selects only; tap again right half adjusts (+1).
-	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.267)
+	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.267, tmp_path)
 	testing.expect(t, m.settings_cursor == 2)
-	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.267)
+	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.267, tmp_path)
 	testing.expect(t, act == .Settings_Window)
+	// Persisted to the temp file, not the real settings.cfg.
+	if data, err := os.read_entire_file(tmp_path, context.temp_allocator); err == nil {
+		testing.expect(t, strings.contains(string(data), "auto_gear=off"))
+	} else {
+		testing.expect(t, false)
+	}
 	// CONTENT DOWNLOAD row 17 (NDC y -0.239 -> ny 0.619): tap
 	// selects, tap again triggers the download action.
-	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.619)
+	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.619, tmp_path)
 	testing.expect(t, m.settings_cursor == 17)
-	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.619)
+	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.619, tmp_path)
 	testing.expect(t, act == .Content_Download)
 	// Footer tap goes back home.
-	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.97)
+	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.97, tmp_path)
 	testing.expect(t, m.page == .Home)
 	// Tap outside items does nothing.
-	act = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.05)
+	act = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.05, tmp_path)
 	testing.expect(t, act == .None && m.page == .Home)
 }
 
@@ -195,6 +223,8 @@ test_touch_ui_mode :: proc(t: ^testing.T) {
 
 @(test)
 test_menu_back_button :: proc(t: ^testing.T) {
+	tmp_path := temp_settings_file(t)
+	defer remove_temp_settings_file(tmp_path)
 	cat: content.Catalog
 	cfg: Client_Config
 	// BACK rect centre NDC (-0.855, 0.725) -> normalized.
@@ -206,7 +236,7 @@ test_menu_back_button :: proc(t: ^testing.T) {
 		for page in ([?]Menu_Page{.Tracks, .Cars, .Settings}) {
 			m: Menu_State
 			m.page = page
-			_ = menu_touch_tap(&m, &cat, &cfg, nx, ny)
+			_ = menu_touch_tap(&m, &cat, &cfg, nx, ny, tmp_path)
 			testing.expect(t, m.page == .Home)
 		}
 	}
@@ -218,9 +248,9 @@ test_menu_back_button :: proc(t: ^testing.T) {
 	x0, y0, x1, y1 := menu_settings_rect(2, 17)
 	tnx := ((x0 + x1) / 2 + 1) / 2
 	tny := (1 - (y0 + y1) / 2) / 2
-	_ = menu_touch_tap(&m, &cat, &cfg, tnx, tny)
+	_ = menu_touch_tap(&m, &cat, &cfg, tnx, tny, tmp_path)
 	testing.expect(t, m.settings_cursor == 17)
-	act := menu_touch_tap(&m, &cat, &cfg, tnx + 0.05, tny)
+	act := menu_touch_tap(&m, &cat, &cfg, tnx + 0.05, tny, tmp_path)
 	testing.expect(t, act == .Content_Download)
 }
 

@@ -112,8 +112,7 @@ step_physics_inline :: proc(sess: ^Session, n_steps: int, autopilot: bool, ctrl_
 		if autopilot {
 			ctrl = race.driver_control(&sess.driver, sess.tr, &sess.car)
 		} else {
-			ctrl = ctrl_tmpl
-			ctrl.gear = sess.gear
+			ctrl = player_gear_step(sess, ctrl_tmpl, sess.auto_gear)
 		}
 		if sess.launch < 100 { ctrl.throttle = 0; ctrl.clutch = 1 }
 		else if sess.launch < 600 { ctrl.clutch = 1 - f64(sess.launch - 100) / 500 }

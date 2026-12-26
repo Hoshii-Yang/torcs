@@ -9,7 +9,8 @@ import "../content"
 
 // One menu key (keyboard keycode or gamepad mapped to keycode).
 menu_handle_key :: proc(m: ^Menu_State, cat: ^content.Catalog,
-	cfg: ^Client_Config, key: sdl.Keycode) -> Menu_Action {
+	cfg: ^Client_Config, key: sdl.Keycode,
+	path: string = SETTINGS_PATH) -> Menu_Action {
 	m.dirty = true
 	switch m.page {
 	case .Home:
@@ -42,13 +43,13 @@ menu_handle_key :: proc(m: ^Menu_State, cat: ^content.Catalog,
 			// TIME_OPTIONS/settings row 8; UI only here).
 			if tracks {
 				act := settings_adjust(cfg, 8, 1)
-				settings_save(cfg)
+				settings_save(cfg, path)
 				return act
 			}
 		case sdl.K_W:
 			if tracks {
 				act := settings_adjust(cfg, 9, 1)
-				settings_save(cfg)
+				settings_save(cfg, path)
 				return act
 			}
 		case sdl.K_TAB:
@@ -64,11 +65,11 @@ menu_handle_key :: proc(m: ^Menu_State, cat: ^content.Catalog,
 		case sdl.K_UP: m.settings_cursor = (m.settings_cursor - 1) %% SETTINGS_ROWS
 		case sdl.K_LEFT:
 			act := settings_adjust(cfg, m.settings_cursor, -1)
-			settings_save(cfg)
+			settings_save(cfg, path)
 			return act
 		case sdl.K_RIGHT, sdl.K_RETURN, sdl.K_KP_ENTER:
 			act := settings_adjust(cfg, m.settings_cursor, 1)
-			settings_save(cfg)
+			settings_save(cfg, path)
 			return act
 		case sdl.K_ESCAPE, sdl.K_BACKSPACE:
 			m.page = .Home

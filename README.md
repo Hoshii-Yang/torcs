@@ -1,6 +1,6 @@
 # T-Odin-RCS
 
-**当前版本：alpha2.3.0_126**（[Release alpha-2.3.0](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-2.3.0)）
+**当前版本：alpha2.4.0_128**（[Release alpha-2.4.0](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-2.4.0)）
 
 **The Odin Racing Car Simulator（TORCS，风格化写法 T-Odin-RCS）**：用 Odin 重写 TORCS / Speed Dreams。保留原版功能与数据兼容，换编译快、支持热重载的语言重构实现。AI 全砍，单人计时。GPLv2-or-later，移植代码保留原作者署名。
 
@@ -43,14 +43,14 @@
 - Android 版已出 APK（alpha2.3.0 起带首帧诊断日志，真机验证中）
 
 
-## 下载（alpha2.3.0）
+## 下载（alpha2.4.0）
 
-到 [Releases](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-2.3.0) 下载：
+到 [Releases](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-2.4.0) 下载：
 
-- **Windows**：`t-odin-rcs-alpha2.3.0_126-windows-x86_64.zip`，解压整个文件夹，双击 `torcs-odin.exe` 直接玩（内含 Aalborg 赛道 + Kanagawa GT-R，默认 HIGH 画质 + 动态反射开；exe 为 Linux 交叉编译，未经 Windows 真机验证，SmartScreen 提示选「更多信息 → 仍要运行」）
-- **Linux**：`t-odin-rcs-alpha2.3.0_126-linux-x86_64.tar.gz`，解压后 `./run.sh`（内容包进游戏 SETTINGS → CONTENT DOWNLOAD 拉取）
-- **Android**：`torcs-odin-alpha2.3.0_126-android-arm64.apk`
-- 源码包与 `SHA256SUMS-alpha2.3.0_126.txt` 同在 Release 页
+- **Windows**：`t-odin-rcs-alpha2.4.0_128-windows-x86_64.zip`，解压整个文件夹，双击 `torcs-odin.exe` 直接玩（内含 SPA 赛道 + 轻量默认车 fun-racer（715kg），启动进主菜单、默认 HIGH 画质 + 动态反射开 + 自动挡开；exe 为 Linux 交叉编译，未经 Windows 真机验证，SmartScreen 提示选「更多信息 → 仍要运行」）
+- **Linux**：`t-odin-rcs-alpha2.4.0_128-linux-x86_64.tar.gz`，解压后 `./run.sh`（内容包进游戏 SETTINGS → CONTENT DOWNLOAD 拉取）
+- **Android**：`torcs-odin-alpha2.4.0_128-android-arm64.apk`
+- 源码包与 `SHA256SUMS-alpha2.4.0_128.txt` 同在 Release 页
 
 画质：设置页 QUALITY 行切换 LOW SPEC / MEDIUM / HIGH / ULTRA，MEDIUM 以上开动态反射；帧数不够就降一档。
 
@@ -72,7 +72,7 @@
 
 ```sh
 ./build.sh release
-./build/torcs-odin --menu
+./build/torcs-odin --menu # 无参数启动也默认进主菜单，预选 SPA（ardennen-spa）+ fun-racer
 ./build/torcs-odin --res 1920x1080 --backend gl --shadows low --msaa 4 --aniso 8
 ./build/torcs-odin --track corkscrew --car 36gp-milano-12c36
 ./build/torcs-odin --time dusk --weather fog
@@ -94,7 +94,9 @@ build\torcs-odin.exe --menu
 
 ## 操作
 
-驾驶：W/↑ 油门、S/↓ 刹车、A/D 或 ←/→ 转向、空格手刹、E/Q 升降挡；R 重置、P 暂停、Esc/M 菜单、B 切 GL/Vulkan 后端、F11 全屏。菜单：方向键选择、Enter 确认、Esc 返回、PgUp/PgDn 翻页；三主题菜单（XMB / RGUI / WP Metro）设置页切换。
+默认车为轻量 fun-racer（715 kg、5 挡），默认赛道为 SPA（ardennen-spa），Aalborg 与 GT-R 等仍在车库可选；未下载内容包时需先跑 CONTENT DOWNLOAD（`reference/` 的 Jarama/Cavallo 仅作基础贴图与引擎声回退）。
+
+驾驶：W/↑ 油门、S/↓ 刹车、A/D 或 ←/→ 转向、空格手刹、E/Q 升降挡（默认开自动挡 AUTO GEAR，E/Q 手动换挡临时干预并暂停自动换挡 3 秒，刹停踩住刹车约 0.3 秒进倒挡；设置页或 `--auto-gear on|off` 切换）；R 重置、P 暂停、Esc/M 菜单、B 切 GL/Vulkan 后端、F11 全屏。菜单：方向键选择、Enter 确认、Esc 返回、PgUp/PgDn 翻页；三主题菜单（XMB / RGUI / WP Metro）设置页切换。
 
 手柄（DualShock 4 / DualSense / Xbox 360 XInput，SDL3 标准映射，热插拔）：左摇杆/十字键转向，R2/RT 油门、L2/LT 刹车（模拟量，右摇杆上下为备用油门/刹车），R1/RB 升挡、L1/LB 降挡，叉/A 油门、圈/B 手刹、方/X 离合、三角/Y 切视角（近/远/俯视），Options/Start 暂停菜单，Share/Back 重置。菜单：十字键/左摇杆选择，叉/A 确认、圈/B 返回、三角/Y 切页、L1/R1 翻页。死区与转向/踏板灵敏度在 `input.cfg` 调（`pad_deadzone`/`pad_trigger_deadzone`/`pad_steer_sensitivity`/`pad_steer_curve`/`pad_pedal_sensitivity`）；设置页 GAMEPAD 行显示当前手柄类型。
 

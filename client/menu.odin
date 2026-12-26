@@ -18,7 +18,7 @@ import "core:strings"
 import "../content"
 import "../rhi"
 
-MENU_VERSION :: "ALPHA 2.3.0"
+MENU_VERSION :: "ALPHA 2.4.0"
 SETTINGS_PATH :: "settings.cfg"
 
 Menu_Page :: enum { Home, Tracks, Cars, Settings }
@@ -78,7 +78,7 @@ Menu_State :: struct {
 }
 
 HOME_ITEMS := [?]string{"START DRIVING", "TRACK SELECT", "CAR SELECT", "SETTINGS", "QUIT"}
-SETTINGS_ROWS :: 23
+SETTINGS_ROWS :: 24
 SETTINGS_TOP :: 0.560
 SETTINGS_STEP :: 0.047
 
@@ -227,6 +227,7 @@ settings_row_label :: proc(row: int) -> string {
 	case 20: return "SHADOW"
 	case 21: return "EXPOSURE"
 	case 22: return "SATURATION"
+	case 23: return "AUTO GEAR"
 	}
 	return ""
 }
@@ -263,6 +264,7 @@ settings_row_value :: proc(cfg: ^Client_Config, row: int) -> string {
 	case 20: return slider_value(l.blob_alpha, 0, 1.2)
 	case 21: return slider_value(l.exposure, 0.5, 1.3)
 	case 22: return slider_value(l.saturation, 0.5, 1.3)
+	case 23: return cfg.auto_gear ? "ON" : "OFF"
 	}
 	return ""
 }
@@ -460,6 +462,9 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 	case 22:
 		slider_step(&l.saturation, 0.5, 1.3, delta)
 		return .None
+	case 23:
+		cfg.auto_gear = !cfg.auto_gear
+		return .None
 	case 17:
 		// Any direction / Enter starts (or resumes) the content
 		// download; main spawns the fetcher, progress renders
@@ -470,14 +475,14 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 }
 
 // Persist settings (key=value, same style as graphics.cfg).
-settings_save :: proc(cfg: ^Client_Config) {
+settings_save :: proc(cfg: ^Client_Config, path: string = SETTINGS_PATH) {
 	l := &cfg.lighting
 	text := fmt.tprintf(
 		"# torcs-odin settings (alpha main menu); CLI flags override\n" +
 		"backend=%s\nres=%dx%d\nfullscreen=%s\nshadows=%d\nmsaa=%d\naniso=%.0f\n" +
 		"time=%s\nweather=%s\nreflections=%.2f\nbloom=%.2f\nrender_scale=%.2f\ncontact_ao=%s\ntouch_ui=%s\nmenu_theme=%s\ntrack=%s\ncar=%s\n" +
 		"road_reflection=%.2f\nblob_alpha=%.2f\nexposure=%.2f\nsaturation=%.2f\n" +
-		"dyn_refl=%s\ndyn_refl_face=%d\ndyn_refl_rate=%.2f\n",
+		"dyn_refl=%s\ndyn_refl_face=%d\ndyn_refl_rate=%.2f\nauto_gear=%s\n",
 		rhi.backend_name(cfg.backend), cfg.win_w, cfg.win_h,
 		cfg.fullscreen ? "on" : "off", l.shadow_size, l.msaa, l.aniso,
 		l.preset, l.weather == "" ? "clear" : l.weather,
@@ -487,19 +492,26 @@ settings_save :: proc(cfg: ^Client_Config) {
 		menu_theme_key(cfg.menu_theme),
 		cfg.track_key, cfg.car_key,
 		l.road_reflection, l.blob_alpha, l.exposure, l.saturation,
-		l.dyn_refl ? "on" : "off", l.dyn_refl_face, l.dyn_refl_rate)
-	if err := os.write_entire_file(SETTINGS_PATH, transmute([]byte)text); err != nil {
+		l.dyn_refl ? "on" : "off", l.dyn_refl_face, l.dyn_refl_rate,
+		cfg.auto_gear ? "on" : "off")
+	if err := os.write_entire_file(path, transmute([]byte)text); err != nil {
 		fmt.eprintf("[menu] settings save failed: %v\n", err)
 	}
 }
 
 // Apply settings.cfg over defaults; called before CLI parsing so
 // explicit flags win. Missing file = defaults, silently.
-settings_load :: proc(cfg: ^Client_Config) {
-	data, err := os.read_entire_file(SETTINGS_PATH, context.temp_allocator)
+settings_load :: proc(cfg: ^Client_Config, path: string = SETTINGS_PATH) {
+	data, err := os.read_entire_file(path, context.temp_allocator)
 	if err != nil { return }
+	settings_apply_text(cfg, string(data))
+	fmt.printf("[menu] settings loaded from %s\n", path)
+}
+
+// Parse key=value settings text over cfg; empty track/car keep defaults.
+settings_apply_text :: proc(cfg: ^Client_Config, text: string) {
 	l := &cfg.lighting
-	for line in strings.split_lines(string(data), context.temp_allocator) {
+	for line in strings.split_lines(text, context.temp_allocator) {
 		line := strings.trim_space(line)
 		if line == "" || strings.has_prefix(line, "#") { continue }
 		eq := strings.index_byte(line, '=')
@@ -562,9 +574,11 @@ settings_load :: proc(cfg: ^Client_Config) {
 		case "dyn_refl_rate":
 			v, _ := strconv.parse_f32(val)
 			l.dyn_refl_rate = clamp(v, 0.125, 4)
-		case "track": cfg.track_key = strings.clone(val)
-		case "car": cfg.car_key = strings.clone(val)
+		case "track":
+			if val != "" { cfg.track_key = strings.clone(val) }
+		case "car":
+			if val != "" { cfg.car_key = strings.clone(val) }
+		case "auto_gear": cfg.auto_gear = val == "on"
 		}
 	}
-	fmt.printf("[menu] settings loaded from %s\n", SETTINGS_PATH)
 }

@@ -56,6 +56,9 @@ $BASE_LINE
 data/                 NOT included (~5.1 GB): in game SETTINGS -> CONTENT DOWNLOAD
                       once; it fetches 74 tracks + 92 cars with sha256
                       checks into .\\data next to the exe.
+Defaults              Launching torcs-odin.exe opens the main menu with SPA
+                      (ardennen-spa) + fun-racer preselected and automatic
+                      gearbox ON (E/Q manual shift pauses auto for 3 s).
 
 Runtime requirements (Windows x64):
 - SDL3.dll beside the exe (above); no installer, no registry.
@@ -73,10 +76,14 @@ TORCS-Odin - quick start (Windows)
 1. Get the content (once, ~3.4 GB download / ~5.1 GB on disk):
      run the game -> SETTINGS -> CONTENT DOWNLOAD (progress bar,
      sha256, resumable; needs Python 3 on PATH). Or tools\fetch_content.bat
-   This fills .\data with 74 tracks + 92 cars. Without it the game
-   falls back to the base Jarama + Cavallo if reference\ is present.
+   This fills .\data with 74 tracks + 92 cars. Default selection is SPA
+   (ardennen-spa) + fun-racer; base reference\ assets (Jarama/Cavallo)
+   still supply fallback road textures and engine sound.
 2. Run from this folder (paths are relative to the working directory):
-     torcs-odin.exe --menu
+     torcs-odin.exe
+   Starts in the main menu (SPA + fun-racer preselected; Enter starts).
+   Automatic gearbox is ON by default: E/Q shifts manually and pauses
+   auto shifting for 3 s (toggle in SETTINGS or --auto-gear on|off).
    Recommended for i7-4702MQ / GTX 950M 2GB / 8GB RAM:
      torcs-odin.exe --res 1920x1080 --backend gl --shadows low
    If frame rate is low: --res 1280x720, or --shadows off.
