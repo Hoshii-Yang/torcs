@@ -50,7 +50,9 @@ Session :: struct {
 	shadow_tex:  rhi.Texture, // near cascade shadow map, id 0 = off
 	shadow_far_tex: rhi.Texture, // far cascade (Phase 14 CSM)
 	env_tex:     rhi.Texture, // Phase 15 baked equirect env map
+	dynenv:      DynEnv, // dynamic reflection RTs (atlas + equirect)
 	sky_pixels:  Sky_Pixels, // retained pano pixels for env rebake
+	stat_dyn_draws: int, // dynenv face-pass draws last frame
 	stat_shadow_draws: int,
 	audio:       Audio,
 	car:         sim.Car,
@@ -106,6 +108,8 @@ session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
 	if s.shadow_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_tex) }
 	if s.shadow_far_tex.id != 0 { dev.destroy_texture(dev, &s.shadow_far_tex) }
 	if s.env_tex.id != 0 { dev.destroy_texture(dev, &s.env_tex) }
+	if s.dynenv.atlas.id != 0 { dev.destroy_texture(dev, &s.dynenv.atlas) }
+	if s.dynenv.equirect.id != 0 { dev.destroy_texture(dev, &s.dynenv.equirect) }
 	delete(s.sky_pixels.pixels)
 	track.destroy(s.tr)
 	vehicle.destroy(s.veh)
@@ -373,7 +377,9 @@ find_engine_wav :: proc(car_dir: string) -> string {
 }
 
 session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci: ^content.Car_Info, lighting: ^Lighting) -> bool {
+	diag_log("session_load: destroy old")
 	session_destroy(dev, s)
+	diag_log("session_load: load track xml %s", ti.xml_path)
 	tr, terr := track.load_file(ti.xml_path)
 	if terr != .None {
 		fmt.eprintf("[client] track load failed: %v (%s)\n", terr, ti.xml_path)
@@ -397,14 +403,20 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	fmt.printf("[client] car %s (%s): %.0f kg, %d gears\n",
 		ci.name, ci.category, s.params.mass, s.gear_max)
 
+	diag_log("session_load: build_track_parts")
 	s.track_parts = build_track_parts(dev, tr)
+	diag_log("session_load: load_track_textures")
 	s.track_tex = load_track_textures(dev, &s.track_parts, ti.dir)
+	diag_log("session_load: load_scene (ACC)")
 	session_load_scene(dev, s, ti)
+	diag_log("session_load: scene done, build_car")
 	s.car_len = f32(max(veh.body_length, 2))
 	s.car_wid = f32(max(veh.body_width, 1))
 	s.car_hgt = f32(max(veh.body_height, 0.5))
 	s.car_mesh, s.car_tex = build_car(dev, ci, veh)
+	diag_log("session_load: build_wheels")
 	s.wheel_mesh, s.wheel_tex, s.has_wheels = build_wheels(dev, ci)
+	diag_log("session_load: sky")
 	sky_v_top: f32 = 0
 	sky_pixels: Sky_Pixels
 	sky_path := strings.concatenate({ti.dir, "/background-sky.png"})
@@ -415,6 +427,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	}
 	s.sky_pixels = sky_pixels // retained for acceptance env rebake
 	s.sky_mesh = build_sky_dome(dev, sky_v_top)
+	diag_log("session_load: shadow map size=%d", lighting.shadow_size)
 	if lighting.shadow_size > 0 && dev.create_shadow_map != nil {
 		s.shadow_tex = dev.create_shadow_map(dev, lighting.shadow_size)
 		if lighting.cascades && s.shadow_tex.id != 0 {
@@ -428,6 +441,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	// Phase 15: bake the static env map once per session (GT-style,
 	// no realtime reflection rendering). Regenerated on every
 	// session load, so track/preset/backend switches stay correct.
+	diag_log("session_load: env bake")
 	s.env_tex = build_env_map(dev, lighting,
 		sky_pixels.w > 0 ? &sky_pixels : nil)
 	fmt.printf("[client] sun dir (%.2f, %.2f, %.2f) ambient (%.2f, %.2f, %.2f) sky_tex %v shadow %d\n",
@@ -435,6 +449,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 		lighting.ambient.x, lighting.ambient.y, lighting.ambient.z,
 		s.sky_tex.id != 0, s.shadow_tex.width)
 
+	diag_log("session_load: audio init")
 	wav := find_engine_wav(ci.dir)
 	if wav != "" {
 		cwav := strings.clone_to_cstring(wav)
@@ -455,7 +470,9 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	s.bounds_cx = (min_x + max_x) / 2
 	s.bounds_cy = (min_y + max_y) / 2
 	s.bounds_span = max(max_x - min_x, max_y - min_y)
+	diag_log("session_load: reset")
 	session_reset(s)
+	diag_log("session_load: return true")
 	return true
 }
 

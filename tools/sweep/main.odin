@@ -43,8 +43,17 @@ main :: proc() {
 			note := ""
 			if tr.closure_error > 1.0 { note = "WARN closure>1m"; warn += 1 }
 			if tr.total_length < 100 { note = "WARN length<100m"; warn += 1 }
-			fmt.printf("TRACK ok   %-28s %-10s %4d seg %9.1f m closure %.4f m %s\n",
-				t.id, t.category, len(tr.segments), tr.total_length, tr.closure_error, note)
+			z_min, z_max := 0.0, 0.0
+			for seg, i in tr.segments {
+				if i == 0 {
+					z_min, z_max = min(seg.z_start, seg.z_end), max(seg.z_start, seg.z_end)
+				} else {
+					z_min = min(z_min, seg.z_start, seg.z_end)
+					z_max = max(z_max, seg.z_start, seg.z_end)
+				}
+			}
+			fmt.printf("TRACK ok   %-28s %-10s %4d seg %9.1f m closure %.4f m zspan %.2f m %s\n",
+				t.id, t.category, len(tr.segments), tr.total_length, tr.closure_error, z_max - z_min, note)
 			track.destroy(tr)
 			ok += 1
 		}

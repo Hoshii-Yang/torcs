@@ -54,6 +54,15 @@ Vk_Texture :: struct {
 	mem:  vk.DeviceMemory,
 	view: vk.ImageView,
 	set:  vk.DescriptorSet, // bound once at creation (sampler + view)
+	// Generic color render target extras (is_rt).
+	is_rt:      bool,
+	mip_levels: int,
+	w, h:       int,
+	depth_img:  vk.Image,
+	depth_mem:  vk.DeviceMemory,
+	depth_view: vk.ImageView,
+	fb_clear:   vk.Framebuffer, // rt_render_pass_clear framebuffer
+	fb_load:    vk.Framebuffer, // rt_render_pass_load framebuffer
 }
 
 @(private)
@@ -82,6 +91,7 @@ Vk_Pipeline :: struct {
 	depth_lequal: bool,
 	no_color_write: bool,
 	shadow_pass: bool,
+	rt_pass: bool,
 	depth_bias: f32,
 	attrs:      [8]Vertex_Attr,
 	attr_count: int,
@@ -192,6 +202,9 @@ Vk_State :: struct {
 	shadow_render_pass: vk.RenderPass,
 	shadow_fb:       vk.Framebuffer,
 	shadow_fb_tex:   u32,
+	// generic color RT render passes (lazy: created on first render target)
+	rt_render_pass_clear: vk.RenderPass,
+	rt_render_pass_load:  vk.RenderPass,
 	// frame contract state
 	clear:           [4]f32,
 	pass_open:       bool, // a render pass (shadow or main) is recording
@@ -245,10 +258,8 @@ vk_shutdown_state :: proc(st: ^Vk_State) {
 			if b.buf != 0 { vk.DestroyBuffer(st.device, b.buf, nil) }
 			if b.mem != 0 { vk.FreeMemory(st.device, b.mem, nil) }
 		}
-		for t in st.textures[1:] {
-			if t.view != 0 { vk.DestroyImageView(st.device, t.view, nil) }
-			if t.img != 0 { vk.DestroyImage(st.device, t.img, nil) }
-			if t.mem != 0 { vk.FreeMemory(st.device, t.mem, nil) }
+		for &t in st.textures[1:] {
+			vk_destroy_texture_resources(st, &t)
 		}
 		for p in st.programs[1:] {
 			if p.vs != 0 { vk.DestroyShaderModule(st.device, p.vs, nil) }
@@ -265,6 +276,12 @@ vk_shutdown_state :: proc(st: ^Vk_State) {
 		if st.depth_img != 0 { vk.DestroyImage(st.device, st.depth_img, nil) }
 		if st.depth_mem != 0 { vk.FreeMemory(st.device, st.depth_mem, nil) }
 		if st.shadow_fb != 0 { vk.DestroyFramebuffer(st.device, st.shadow_fb, nil) }
+		if st.rt_render_pass_clear != 0 {
+			vk.DestroyRenderPass(st.device, st.rt_render_pass_clear, nil)
+		}
+		if st.rt_render_pass_load != 0 {
+			vk.DestroyRenderPass(st.device, st.rt_render_pass_load, nil)
+		}
 		for slot in 0 ..< 2 {
 			if st.frame_ubo_ptr[slot] != nil {
 				vk.UnmapMemory(st.device, st.frame_ubo_mem[slot])
@@ -299,6 +316,19 @@ vk_shutdown_state :: proc(st: ^Vk_State) {
 	}
 	if st.instance != nil { vk.DestroyInstance(st.instance, nil) }
 	vk_free_state(st)
+}
+
+@(private)
+vk_destroy_texture_resources :: proc(st: ^Vk_State, t: ^Vk_Texture) {
+	if t.fb_clear != 0 { vk.DestroyFramebuffer(st.device, t.fb_clear, nil) }
+	if t.fb_load != 0 { vk.DestroyFramebuffer(st.device, t.fb_load, nil) }
+	if t.depth_view != 0 { vk.DestroyImageView(st.device, t.depth_view, nil) }
+	if t.depth_img != 0 { vk.DestroyImage(st.device, t.depth_img, nil) }
+	if t.depth_mem != 0 { vk.FreeMemory(st.device, t.depth_mem, nil) }
+	if t.view != 0 { vk.DestroyImageView(st.device, t.view, nil) }
+	if t.img != 0 { vk.DestroyImage(st.device, t.img, nil) }
+	if t.mem != 0 { vk.FreeMemory(st.device, t.mem, nil) }
+	t^ = {}
 }
 
 @(private)

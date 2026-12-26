@@ -62,6 +62,12 @@ Graphics_Params :: struct {
 	camera_back:     f32,
 	camera_height:   f32,
 	camera_ahead:    f32,
+	dyn_refl:          f32,
+	dyn_refl_face:     f32,
+	dyn_refl_rate:     f32,
+	dyn_refl_dist:     f32,
+	dyn_refl_exposure: f32,
+	car_attitude:      f32,
 }
 
 // Bit per field, marking values the CLI set explicitly (cfg must
@@ -114,6 +120,12 @@ Graphics_Field :: enum {
 	Camera_Back,
 	Camera_Height,
 	Camera_Ahead,
+	Dyn_Refl,
+	Dyn_Refl_Face,
+	Dyn_Refl_Rate,
+	Dyn_Refl_Dist,
+	Dyn_Refl_Exposure,
+	Car_Attitude,
 }
 
 graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
@@ -165,6 +177,12 @@ graphics_params_from_lighting :: proc(l: ^Lighting) -> Graphics_Params {
 		camera_back = l.camera_back,
 		camera_height = l.camera_height,
 		camera_ahead = l.camera_ahead,
+		dyn_refl = l.dyn_refl ? 1 : 0,
+		dyn_refl_face = f32(l.dyn_refl_face),
+		dyn_refl_rate = l.dyn_refl_rate,
+		dyn_refl_dist = l.dyn_refl_dist,
+		dyn_refl_exposure = l.dyn_refl_exposure,
+		car_attitude = l.car_attitude,
 	}
 }
 
@@ -217,6 +235,12 @@ graphics_params_apply :: proc(l: ^Lighting, p: Graphics_Params,
 	if .Camera_Back not_in skip { l.camera_back = p.camera_back }
 	if .Camera_Height not_in skip { l.camera_height = p.camera_height }
 	if .Camera_Ahead not_in skip { l.camera_ahead = p.camera_ahead }
+	if .Dyn_Refl not_in skip { l.dyn_refl = p.dyn_refl > 0.5 }
+	if .Dyn_Refl_Face not_in skip { l.dyn_refl_face = int(p.dyn_refl_face) }
+	if .Dyn_Refl_Rate not_in skip { l.dyn_refl_rate = p.dyn_refl_rate }
+	if .Dyn_Refl_Dist not_in skip { l.dyn_refl_dist = p.dyn_refl_dist }
+	if .Dyn_Refl_Exposure not_in skip { l.dyn_refl_exposure = p.dyn_refl_exposure }
+	if .Car_Attitude not_in skip { l.car_attitude = p.car_attitude }
 }
 
 // Parse "key = value" lines (# comments). Starts from base so
@@ -281,6 +305,12 @@ graphics_params_parse :: proc(text: string,
 		case "camera_back": p.camera_back = val
 		case "camera_height": p.camera_height = val
 		case "camera_ahead": p.camera_ahead = val
+		case "dyn_refl": p.dyn_refl = val
+		case "dyn_refl_face": p.dyn_refl_face = val
+		case "dyn_refl_rate": p.dyn_refl_rate = val
+		case "dyn_refl_dist": p.dyn_refl_dist = val
+		case "dyn_refl_exposure": p.dyn_refl_exposure = val
+		case "car_attitude": p.car_attitude = val
 		case:
 			fmt.eprintf("[graphics] unknown cfg key %q ignored\n", key)
 		}
@@ -333,6 +363,12 @@ graphics_params_parse :: proc(text: string,
 	p.camera_back = clamp(p.camera_back, 3, 14)
 	p.camera_height = clamp(p.camera_height, 1, 6)
 	p.camera_ahead = clamp(p.camera_ahead, 2, 20)
+	p.dyn_refl = clamp(p.dyn_refl, 0, 1)
+	p.dyn_refl_face = clamp(p.dyn_refl_face, 64, 512)
+	p.dyn_refl_rate = clamp(p.dyn_refl_rate, 0.125, 4)
+	p.dyn_refl_dist = clamp(p.dyn_refl_dist, 100, 2000)
+	p.dyn_refl_exposure = clamp(p.dyn_refl_exposure, 0.25, 4)
+	p.car_attitude = clamp(p.car_attitude, 0, 1)
 	return p, true
 }
 

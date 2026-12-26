@@ -88,8 +88,21 @@ android_register_asset_manager :: proc() -> bool {
 @(export)
 SDL_main :: proc "c" (argc: c.int, argv: [^]cstring) -> c.int {
 	context = runtime.default_context()
-	android_register_asset_manager()
+	// Diag APK: log to app external storage (visible in file
+	// manager, no permission) + Download attempt + private dir.
+	{
+		paths: [dynamic]string
+		if ext := sdl.GetAndroidExternalStoragePath(); ext != nil {
+			append(&paths, strings.concatenate({string(ext), "/torcs-diag.log"}))
+		}
+		append(&paths, "/sdcard/Download/torcs-diag.log")
+		append(&paths, strings.concatenate({android_files_dir(), "torcs-diag.log"}))
+		diag_init(paths[:])
+	}
+	diag_log("SDL_main entry")
+	diag_log("register asset manager: %v", android_register_asset_manager())
 	android_prepare_files()
+	diag_log("prepare files done, entering main")
 	os.args = ANDROID_DEFAULT_ARGS[:]
 	main()
 	return 0
@@ -128,6 +141,7 @@ android_prepare_files :: proc() {
 	if have, herr := os.read_entire_file(".content-version", context.temp_allocator); herr == nil {
 		if strings.trim_space(string(have)) == want {
 			fmt.printf("[android] content %s already unpacked\n", want)
+			diag_log("content %s already unpacked", want)
 			return
 		}
 	}
@@ -171,6 +185,7 @@ android_prepare_files :: proc() {
 	}
 	fmt.printf("[android] content unpack: %d copied, %d skipped, %d failed\n",
 		copied, skipped, failed)
+	diag_log("unpack done: %d copied %d skipped %d failed", copied, skipped, failed)
 	if failed == 0 {
 		_ = os.write_entire_file(".content-version", transmute([]byte)want)
 	}

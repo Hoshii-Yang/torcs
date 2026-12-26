@@ -356,6 +356,142 @@ vk_create_shadow_map :: proc(dev: ^Device, size: int) -> Texture {
 	return Texture{id = u32(len(st.textures) - 1), width = size, height = size}
 }
 
+@(private)
+Vk_Rt_Init :: struct {
+	img:    vk.Image,
+	levels: int,
+}
+
+// Generic RGBA8 color render target + D32 depth. Color is sampleable and
+// starts in SHADER_READ_ONLY_OPTIMAL (all mip levels), with a descriptor
+// set like vk_create_texture so draws can sample it. Depth is discarded
+// between passes.
+@(private)
+vk_create_render_target :: proc(dev: ^Device, w, h, mip_levels: int) -> Texture {
+	st := vk_state(dev)
+	if w <= 0 || h <= 0 || mip_levels < 1 { return {} }
+	max_levels := 1
+	for dim := max(w, h); dim > 1; dim /= 2 { max_levels += 1 }
+	levels := min(mip_levels, max_levels)
+	if !vk_ensure_rt_render_passes(st) { return {} }
+
+	img, mem, view, ok := vk_make_image(st, w, h, .R8G8B8A8_UNORM,
+		{.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST}, {.COLOR}, levels)
+	if !ok { return {} }
+	dimg, dmem, dview, dok := vk_make_image(st, w, h, .D32_SFLOAT,
+		{.DEPTH_STENCIL_ATTACHMENT}, {.DEPTH})
+	if !dok {
+		vk.DestroyImageView(st.device, view, nil)
+		vk.DestroyImage(st.device, img, nil)
+		vk.FreeMemory(st.device, mem, nil)
+		return {}
+	}
+
+	// Initial transition of every color level so the layout is sampleable
+	// before the first pass (depth is transitioned by the render pass).
+	ri := Vk_Rt_Init{img = img, levels = levels}
+	transitioned := vk_one_time_submit(st, proc(st: ^Vk_State, cmd: vk.CommandBuffer, user: rawptr) {
+		ri := (^Vk_Rt_Init)(user)
+		barrier := vk.ImageMemoryBarrier{
+			sType = .IMAGE_MEMORY_BARRIER,
+			srcAccessMask = {},
+			dstAccessMask = {.SHADER_READ},
+			oldLayout = .UNDEFINED,
+			newLayout = .SHADER_READ_ONLY_OPTIMAL,
+			srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+			dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+			image = ri.img,
+			subresourceRange = {aspectMask = {.COLOR},
+				levelCount = u32(ri.levels), layerCount = 1},
+		}
+		vk.CmdPipelineBarrier(cmd, {.TOP_OF_PIPE}, {.FRAGMENT_SHADER},
+			{}, 0, nil, 0, nil, 1, &barrier)
+	}, &ri)
+	if !transitioned {
+		vk.DestroyImageView(st.device, dview, nil)
+		vk.DestroyImage(st.device, dimg, nil)
+		vk.FreeMemory(st.device, dmem, nil)
+		vk.DestroyImageView(st.device, view, nil)
+		vk.DestroyImage(st.device, img, nil)
+		vk.FreeMemory(st.device, mem, nil)
+		return {}
+	}
+
+	// Clear and load framebuffers (same attachments, different render pass).
+	views := [2]vk.ImageView{view, dview}
+	rps := [2]vk.RenderPass{st.rt_render_pass_clear, st.rt_render_pass_load}
+	fbs: [2]vk.Framebuffer
+	fb_ok := true
+	for rp, i in rps {
+		fb_info := vk.FramebufferCreateInfo{
+			sType = .FRAMEBUFFER_CREATE_INFO,
+			renderPass = rp,
+			attachmentCount = 2,
+			pAttachments = &views[0],
+			width = u32(w),
+			height = u32(h),
+			layers = 1,
+		}
+		if !vk_check(vk.CreateFramebuffer(st.device, &fb_info, nil, &fbs[i]),
+			"vkCreateFramebuffer(rt)") {
+			fb_ok = false
+			break
+		}
+	}
+	if !fb_ok {
+		for fb in fbs { if fb != 0 { vk.DestroyFramebuffer(st.device, fb, nil) } }
+		vk.DestroyImageView(st.device, dview, nil)
+		vk.DestroyImage(st.device, dimg, nil)
+		vk.FreeMemory(st.device, dmem, nil)
+		vk.DestroyImageView(st.device, view, nil)
+		vk.DestroyImage(st.device, img, nil)
+		vk.FreeMemory(st.device, mem, nil)
+		return {}
+	}
+
+	// Descriptor set so the RT can be sampled as a normal diffuse/set-0
+	// texture (set 0 binding 0, same layout as vk_create_texture).
+	set: vk.DescriptorSet
+	alloc := vk.DescriptorSetAllocateInfo{
+		sType = .DESCRIPTOR_SET_ALLOCATE_INFO,
+		descriptorPool = st.desc_pool,
+		descriptorSetCount = 1,
+		pSetLayouts = &st.desc_layout,
+	}
+	if !vk_check(vk.AllocateDescriptorSets(st.device, &alloc, &set), "vkAllocateDescriptorSets(rt)") {
+		for fb in fbs { if fb != 0 { vk.DestroyFramebuffer(st.device, fb, nil) } }
+		vk.DestroyImageView(st.device, dview, nil)
+		vk.DestroyImage(st.device, dimg, nil)
+		vk.FreeMemory(st.device, dmem, nil)
+		vk.DestroyImageView(st.device, view, nil)
+		vk.DestroyImage(st.device, img, nil)
+		vk.FreeMemory(st.device, mem, nil)
+		return {}
+	}
+	img_info := vk.DescriptorImageInfo{
+		sampler = st.sampler,
+		imageView = view,
+		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
+	}
+	write := vk.WriteDescriptorSet{
+		sType = .WRITE_DESCRIPTOR_SET,
+		dstSet = set,
+		dstBinding = 0,
+		descriptorCount = 1,
+		descriptorType = .COMBINED_IMAGE_SAMPLER,
+		pImageInfo = &img_info,
+	}
+	vk.UpdateDescriptorSets(st.device, 1, &write, 0, nil)
+
+	append(&st.textures, Vk_Texture{
+		img = img, mem = mem, view = view, set = set,
+		is_rt = true, mip_levels = levels, w = w, h = h,
+		depth_img = dimg, depth_mem = dmem, depth_view = dview,
+		fb_clear = fbs[0], fb_load = fbs[1],
+	})
+	return Texture{id = u32(len(st.textures) - 1), width = w, height = h}
+}
+
 // Phase 13: recreate diffuse sampler with anisotropy; existing
 // descriptors keep the retired sampler until shutdown.
 @(private)
@@ -446,6 +582,7 @@ vk_create_program_kind :: proc(dev: ^Device, kind: Program_Kind) -> (Program, bo
 	case .Client: vs_code, fs_code = vk_spirv_vs[:], vk_spirv_fs[:]
 	case .Sky: vs_code, fs_code = vk_spirv_sky_vs[:], vk_spirv_sky_fs[:]
 	case .Shadow_Depth: vs_code, fs_code = vk_spirv_shadow_vs[:], vk_spirv_shadow_fs[:]
+	case .Env_Convert: vs_code, fs_code = vk_spirv_env_convert_vs[:], vk_spirv_env_convert_fs[:]
 	}
 	vs, ok1 := make_module(st, vs_code)
 	if !ok1 { return {}, false }
@@ -522,10 +659,7 @@ vk_process_pending_destroys :: proc(st: ^Vk_State, slot: int = -1) {
 					set := t.set
 					vk.FreeDescriptorSets(st.device, st.desc_pool, 1, &set)
 				}
-				if t.view != 0 { vk.DestroyImageView(st.device, t.view, nil) }
-				if t.img != 0 { vk.DestroyImage(st.device, t.img, nil) }
-				if t.mem != 0 { vk.FreeMemory(st.device, t.mem, nil) }
-				t^ = {}
+				vk_destroy_texture_resources(st, t)
 			}
 		case .Program:
 			if int(pd.id) < len(st.programs) {

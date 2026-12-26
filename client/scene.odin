@@ -177,6 +177,37 @@ mat_translate_rotz :: proc(x, y, z, heading: f32) -> Mat4 {
 	return r
 }
 
+// Car body/wheel model matrix, pivoting at the GC (pos = car_pos in world,
+// gc_z = stat_gc.z) while model-space origin sits gc_z below the GC.
+// Model coords: x forward, y left, z up. Sign derivation from sim/car.odin:115
+// (wheel model-origin height term -x*sin(pitch) + y*sin(roll)):
+//   pitch > 0 -> nose (+x) drops: RotY(+pitch) maps +x -> (cos p, 0, -sin p),
+//     column-major m[0]=c, m[2]=-s, m[8]=s, m[10]=c (same as wheel spin).
+//   roll > 0 -> left side (+y) rises: RotX(+roll) maps +y -> (0, cos r, sin r),
+//     column-major m[5]=c, m[6]=s, m[9]=-s, m[10]=c (same as wheel camber).
+// model = T(pos) * RotZ(yaw) * RotY(pitch) * RotX(roll) * T(0, 0, -gc_z):
+// first drop model origin to GC, apply roll/pitch in car frame then yaw, place at GC.
+// With pitch == roll == 0 this reduces exactly to
+// mat_translate_rotz(pos.x, pos.y, pos.z - gc_z, yaw).
+mat_car_model :: proc(pos: [3]f32, yaw, pitch, roll, gc_z: f32) -> Mat4 {
+	rz := mat_translate_rotz(0, 0, 0, yaw)
+
+	ry := mat_identity() // RotY(pitch)
+	cp, sp := math.cos(pitch), math.sin(pitch)
+	ry[0] = cp; ry[2] = -sp; ry[8] = sp; ry[10] = cp
+
+	rx := mat_identity() // RotX(roll)
+	cr, sr := math.cos(roll), math.sin(roll)
+	rx[5] = cr; rx[6] = sr; rx[9] = -sr; rx[10] = cr
+
+	t_pos := mat_identity()
+	t_pos[12] = pos.x; t_pos[13] = pos.y; t_pos[14] = pos.z
+	t_gc := mat_identity()
+	t_gc[14] = -gc_z
+
+	return mat_mul(t_pos, mat_mul(rz, mat_mul(ry, mat_mul(rx, t_gc))))
+}
+
 // --- Official track scene (ACC/AC) rendering -------------------------------
 
 // One spatially-chunked piece of a scene batch. Phase 11: geometry is

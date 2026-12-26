@@ -34,6 +34,8 @@ SHADERS = [
     ("vk_spirv_sky_fs", "sky.frag"),
     ("vk_spirv_shadow_vs", "shadow.vert"),
     ("vk_spirv_shadow_fs", "shadow.frag"),
+    ("vk_spirv_env_convert_vs", "env_convert.vert"),
+    ("vk_spirv_env_convert_fs", "env_convert.frag"),
 ]
 
 HEADER = """// Embedded SPIR-V for the Vulkan backend, compiled from the GLSL

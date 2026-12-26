@@ -96,7 +96,8 @@ dirs = [
     "data/cars/models/ls2-morley-r900",
 ]
 def excluded(name):
-    return (name.endswith((".xcf.bz2", ".xcf", ".osg", "-src.ac"))
+    return (name.startswith(".")
+            or name.endswith((".xcf.bz2", ".xcf", ".osg", "-src.ac"))
             or "-preview" in name or name == "CMakeLists.txt")
 manifest = []
 total = 0

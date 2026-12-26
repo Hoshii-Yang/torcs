@@ -85,6 +85,13 @@ Lighting :: struct {
 	camera_back:     f32, // chase cam distance m (6.8)
 	camera_height:   f32, // chase cam height m (2.55)
 	camera_ahead:    f32, // chase look-ahead m (8.5)
+	// dynamic reflection (AC-style amortized faces -> equirect):
+	dyn_refl:          bool,
+	dyn_refl_face:     int, // face resolution px (64..512)
+	dyn_refl_rate:     f32, // faces updated per frame (0.5/1/2)
+	dyn_refl_dist:     f32, // reflection draw distance m
+	dyn_refl_exposure: f32, // conversion exposure scale
+	car_attitude:      f32, // pitch/roll visual scale (0..1, 0 = yaw-only legacy)
 	// CLI overrides (applied after track env on every session load):
 	sun_override: bool,
 	sun_az_deg:   f32, // compass: 0 = +x east, CCW toward +y north
@@ -150,6 +157,12 @@ lighting_defaults :: proc() -> Lighting {
 		camera_back = 5.8, // RR3 chase: low, close behind/above roof
 		camera_height = 1.7,
 		camera_ahead = 9.5,
+		dyn_refl = false,
+		dyn_refl_face = 256,
+		dyn_refl_rate = 1,
+		dyn_refl_dist = 500,
+		dyn_refl_exposure = 1,
+		car_attitude = 1,
 	}
 }
 

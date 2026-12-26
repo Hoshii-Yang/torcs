@@ -302,3 +302,242 @@ test_environment_parse :: proc(t: ^testing.T) {
 	testing.expect(t, !tr2.env.has_light, "bare track has no light")
 	expect_approx(t, tr2.env.ambient.x, DEFAULT_ENVIRONMENT.ambient.x, 1e-12, "default ambient")
 }
+
+@(private)
+check_track_elevation :: proc(
+	t: ^testing.T,
+	path: string,
+	want_span, span_tol: f64,
+) {
+	tr, err := load_file(path)
+	testing.expect_value(t, err, Error.None)
+	if err != .None {
+		return
+	}
+	defer destroy(tr)
+
+	zmin := max(f64)
+	zmax := min(f64)
+	for seg in tr.segments {
+		zmin = min(zmin, seg.z_start, seg.z_end, seg.z_start_left, seg.z_start_right, seg.z_end_left, seg.z_end_right)
+		zmax = max(zmax, seg.z_start, seg.z_end, seg.z_start_left, seg.z_start_right, seg.z_end_left, seg.z_end_right)
+	}
+	span := zmax - zmin
+	fmt.printf("%s: zmin=%.4f zmax=%.4f span=%.4f last_z_end=%.4f\n", tr.name, zmin, zmax, span, tr.segments[len(tr.segments) - 1].z_end)
+	expect_approx(t, span, want_span, span_tol, "z span")
+}
+
+@(test)
+test_grade_elevation_aalborg :: proc(t: ^testing.T) {
+	path :: #directory + "/../data/tracks/circuit/aalborg/aalborg.xml"
+	tr, err := load_file(path)
+	testing.expect_value(t, err, Error.None)
+	if err != .None {
+		return
+	}
+	defer destroy(tr)
+
+	zmin := max(f64)
+	zmax := min(f64)
+	for seg in tr.segments {
+		zmin = min(zmin, seg.z_start, seg.z_end)
+		zmax = max(zmax, seg.z_start, seg.z_end)
+	}
+	span := zmax - zmin
+	fmt.printf("aalborg: zmin=%.4f zmax=%.4f span=%.4f last_z_end=%.4f\n", zmin, zmax, span, tr.segments[len(tr.segments) - 1].z_end)
+	expect_approx(t, span, 11.52, 0.05, "aalborg z span")
+	expect_approx(t, tr.segments[len(tr.segments) - 1].z_end, 0, 0.05, "aalborg last z_end")
+}
+
+@(test)
+test_grade_elevation_corkscrew :: proc(t: ^testing.T) {
+	path :: #directory + "/../data/tracks/circuit/corkscrew/corkscrew.xml"
+	check_track_elevation(t, path, 48.74, 0.1)
+}
+
+@(test)
+test_elevation_spa :: proc(t: ^testing.T) {
+	path :: #directory + "/../data/tracks/circuit/ardennen-spa/ardennen-spa.xml"
+	tr, err := load_file(path)
+	testing.expect_value(t, err, Error.None)
+	if err != .None {
+		return
+	}
+	defer destroy(tr)
+
+	zmin := max(f64)
+	zmax := min(f64)
+	for seg in tr.segments {
+		zmin = min(zmin, seg.z_start, seg.z_end)
+		zmax = max(zmax, seg.z_start, seg.z_end)
+	}
+	span := zmax - zmin
+	fmt.printf("spa: zmin=%.4f zmax=%.4f span=%.4f first_z_start=%.4f\n", zmin, zmax, span, tr.segments[0].z_start)
+	expect_approx(t, span, 103, 0.01, "spa z span")
+	expect_approx(t, tr.segments[0].z_start, 50.82, 0.01, "spa first z_start")
+}
+
+// Profil spline elevation: Aalborg segment 0 ("10") has lg=120, z start=0,
+// grade=-3% (z_end=-3.6), profil="spline", profil end tangent=-4% (-0.04),
+// no start tangent -> carried initial cur_tangent_end = 0.
+@(test)
+test_profil_spline_aalborg :: proc(t: ^testing.T) {
+	path :: #directory + "/../data/tracks/circuit/aalborg/aalborg.xml"
+	tr, err := load_file(path)
+	testing.expect_value(t, err, Error.None)
+	if err != .None {
+		return
+	}
+	defer destroy(tr)
+
+	seg0 := tr.segments[0]
+	testing.expect(t, seg0.profil_spline, "aalborg seg 10 profil spline")
+	expect_approx(t, seg0.tangent_start, 0, 1e-12, "seg10 tangent_start")
+	expect_approx(t, seg0.tangent_end, -0.04, 1e-12, "seg10 tangent_end")
+	expect_approx(t, seg0.z_start, 0, 1e-12, "seg10 z_start")
+	expect_approx(t, seg0.z_end, -3.6, 1e-12, "seg10 z_end")
+
+	// New semantics: spline is evaluated at piece boundaries and lerped inside
+	// a piece. steps = int(120/9)+1 = 14 -> piece_s_len = 120/14, so s=60 lands
+	// on the boundary between piece 6 (end) and piece 7 (start). point_at picks
+	// the earlier piece 6 (frac ~ 1) and query returns either piece's shared
+	// endpoint, both of which equal lerp(z_start, z_end, frac) = piece.z_end.
+	// That piece.z_end is the segment Hermite at t = 7/14 = 0.5:
+	// t2=0.25, t3=0.125 -> h1=0.5, h0=0.5, h2=0.125, h3=-0.125;
+	// T1 = 0*120 = 0, T2 = -0.04*120 = -4.8 ->
+	// z = 0.5*0 + 0.5*(-3.6) + 0.125*0 + (-0.125)*(-4.8) = -1.8 + 0.6 = -1.2.
+	linear_mid := seg0.z_start + (seg0.z_end - seg0.z_start) * 0.5 // -1.8
+	expect_approx(t, linear_mid, -1.8, 1e-12, "linear midpoint")
+
+	s_mid := seg0.s_start + seg0.length * 0.5
+	pa := point_at(tr, s_mid)
+	expect_approx(t, pa.z, -1.2, 1e-6, "point_at boundary midpoint z")
+	testing.expectf(t, math.abs(pa.z - linear_mid) > 0.5, "spline mid %v should differ from linear %v", pa.z, linear_mid)
+
+	q := query(tr, pa.pos.x, pa.pos.y)
+	expect_approx(t, q.z, -1.2, 1e-6, "query boundary midpoint z")
+
+	// Inside piece 7 (s from 60 to 120/14*8, local frac 0.5 at s=60+30/7):
+	// elevation is the linear midpoint of the piece's spline endpoints, not
+	// the segment Hermite value at t = 0.5625.
+	piece7 := tr.pieces[7]
+	p7_mid := piece7.s_start + piece7.length * 0.5
+	expected_p7_mid := lerp(piece7.z_start, piece7.z_end, 0.5)
+	expect_approx(t, point_at(tr, p7_mid).z, expected_p7_mid, 1e-9, "piece7 interior lerp (point_at)")
+	q7 := query(tr, point_at(tr, p7_mid).pos.x, point_at(tr, p7_mid).pos.y)
+	expect_approx(t, q7.z, expected_p7_mid, 1e-6, "piece7 interior lerp (query)")
+
+	// Piece endpoint slopes equal the segment Hermite derivative dz/ds.
+	// At t=0.5: dz/dfrac = (6t-6t^2)(p1-p0) + (3t^2-4t+1)T1 + (3t^2-2t)T2
+	// = 1.5*(-3.6) + 0*0 + (-0.25)*(-4.8) = -5.4 + 1.2 = -4.2 -> /120 = -0.035.
+	found_mid_piece := false
+	for piece in tr.pieces {
+		if math.abs(piece.s_start + piece.length - s_mid) < 1e-9 {
+			expect_approx(t, piece.dz_end, -0.035, 1e-9, "midpiece end slope")
+		}
+		if math.abs(piece.s_start - s_mid) < 1e-9 {
+			found_mid_piece = true
+			expect_approx(t, piece.z_start, -1.2, 1e-9, "midpiece z_start")
+			expect_approx(t, piece.dz_start, -0.035, 1e-9, "midpiece start slope")
+		}
+	}
+	testing.expect(t, found_mid_piece, "s=60 is a piece start")
+}
+
+// Linear profile reduces to linear z; explicit centre tangents beat left/right
+// variants, which average (or use the single present side) over carry.
+@(test)
+test_profil_linear_and_tangents :: proc(t: ^testing.T) {
+	xml := `<params name="profil"><section name="Main Track">` +
+		`<attnum name="width" val="10"/>` +
+		`<section name="Track Segments">` +
+		`<section name="s1"><attstr name="type" val="str"/><attnum name="lg" val="100"/>` +
+		`<attnum name="z start" val="10"/><attnum name="grade" unit="%" val="10"/>` +
+		`<attstr name="profil" val="linear"/></section>` +
+		`<section name="s2"><attstr name="type" val="str"/><attnum name="lg" val="100"/>` +
+		`<attstr name="profil" val="spline"/>` +
+		`<attnum name="profil start tangent left" unit="%" val="-10"/>` +
+		`<attnum name="profil start tangent right" unit="%" val="-30"/></section>` +
+		`<section name="s3"><attstr name="type" val="str"/><attnum name="lg" val="100"/>` +
+		`<attstr name="profil" val="spline"/>` +
+		`<attnum name="profil start tangent" unit="%" val="5"/>` +
+		`<attnum name="profil start tangent left" unit="%" val="-20"/>` +
+		`<attnum name="profil end tangent right" unit="%" val="-8"/></section>` +
+		`</section></section></params>`
+	root := must_parse(t, xml)
+	defer destroy_params(root)
+	tr, err := load(root)
+	testing.expect_value(t, err, Error.None)
+	defer destroy(tr)
+
+	s1 := tr.segments[0]
+	testing.expect(t, !s1.profil_spline, "s1 linear")
+	expect_approx(t, s1.z_end, 20, 1e-12, "s1 z_end")
+	expect_approx(t, s1.tangent_start, 0.1, 1e-12, "s1 tangent_start")
+	expect_approx(t, s1.tangent_end, 0.1, 1e-12, "s1 tangent_end")
+	expect_approx(t, point_at(tr, 50).z, 15, 1e-9, "linear midpoint = lerp")
+	expect_approx(t, query(tr, 50, 0).z, 15, 1e-9, "linear query midpoint = lerp")
+
+	// s2 spline: start tangent averages left/right (-0.1 + -0.3)/2 = -0.2;
+	// end tangent missing -> carried previous end tangent (s1: 0.1).
+	s2 := tr.segments[1]
+	testing.expect(t, s2.profil_spline, "s2 spline")
+	expect_approx(t, s2.tangent_start, -0.2, 1e-12, "s2 avg lr start tangent")
+	expect_approx(t, s2.tangent_end, 0.1, 1e-12, "s2 carried end tangent")
+
+	// s3: explicit centre start tangent (0.05) overrides left variant (-0.2);
+	// missing left of end tangent -> single present right value (-0.08).
+	s3 := tr.segments[2]
+	expect_approx(t, s3.tangent_start, 0.05, 1e-12, "s3 explicit centre start")
+	expect_approx(t, s3.tangent_end, -0.08, 1e-12, "s3 single right end")
+}
+
+@(test)
+test_banking_lateral_z_and_slope :: proc(t: ^testing.T) {
+	// b1: explicit banking 10 deg, linear grade 5%.
+	// b2: banking omitted, derived from explicit left/right z difference
+	// (z left - z right = 0.8 m over width 10 m -> tan(b) = 0.08).
+	// b3: grade segment without side z fields or banking -> carries b2 banking.
+	xml := `<params name="banked"><section name="Main Track">` +
+		`<attnum name="width" val="10"/>` +
+		`<section name="Track Segments">` +
+		`<section name="b1"><attstr name="type" val="str"/><attnum name="lg" val="100"/>` +
+		`<attnum name="grade" unit="%" val="5"/><attnum name="banking start" unit="deg" val="10"/>` +
+		`<attnum name="banking end" unit="deg" val="10"/><attstr name="profil" val="linear"/></section>` +
+		`<section name="b2"><attstr name="type" val="str"/><attnum name="lg" val="100"/>` +
+		`<attnum name="z start left" val="5.4"/><attnum name="z start right" val="4.6"/>` +
+		`<attnum name="z end left" val="5.4"/><attnum name="z end right" val="4.6"/>` +
+		`<attstr name="profil" val="linear"/></section>` +
+		`<section name="b3"><attstr name="type" val="str"/><attnum name="lg" val="100"/>` +
+		`<attnum name="grade" unit="%" val="5"/><attstr name="profil" val="linear"/></section>` +
+		`</section></section></params>`
+	root := must_parse(t, xml)
+	defer destroy_params(root)
+	tr, err := load(root)
+	testing.expect_value(t, err, Error.None)
+	defer destroy(tr)
+
+	tan10 := math.tan(10 * math.PI / 180)
+	expect_approx(t, tr.segments[2].banking_start, math.atan2(0.8, 10), 1e-12, "b3 carried derived banking")
+
+	for s in ([]f64{25, 75}) {
+		pl := point_at(tr, s, 2)
+		pr := point_at(tr, s, -2)
+		expect_approx(t, pl.z - pr.z, tan10 * 4, 1e-9, "point_at left-right z diff")
+
+		ql := query(tr, pl.pos.x, pl.pos.y)
+		qr := query(tr, pr.pos.x, pr.pos.y)
+		fmt.printf("banked s=%v: point_at dz=%.15f, query dz=%.15f, expected=%.15f\n", s, pl.z - pr.z, ql.z - qr.z, tan10 * 4)
+		expect_approx(t, ql.z - qr.z, tan10 * 4, 1e-9, "query left-right z diff")
+		expect_approx(t, pl.slope, 0.05, 1e-12, "point_at slope")
+		expect_approx(t, ql.slope, 0.05, 1e-12, "query slope")
+	}
+
+	// Derived banking on b2: tan(b) = 0.08 -> left-right diff at +/-2 m is 0.32.
+	pl2 := point_at(tr, 150, 2)
+	pr2 := point_at(tr, 150, -2)
+	expect_approx(t, pl2.z - pr2.z, 0.08 * 4, 1e-9, "derived banking point_at diff")
+	ql2 := query(tr, pl2.pos.x, pl2.pos.y)
+	qr2 := query(tr, pr2.pos.x, pr2.pos.y)
+	expect_approx(t, ql2.z - qr2.z, 0.08 * 4, 1e-9, "derived banking query diff")
+}

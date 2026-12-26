@@ -53,6 +53,8 @@ shader_paths :: proc(backend: rhi.Backend,
 	case .Shadow_Depth:
 		return gl ? "rhi/shaders/shadow_gl.vert" : "rhi/shaders/shadow.vert",
 			gl ? "rhi/shaders/shadow_gl.frag" : "rhi/shaders/shadow.frag"
+	case .Env_Convert:
+		return "", ""
 	}
 	return "", ""
 }
@@ -94,15 +96,19 @@ shader_swap :: proc(rend: ^Renderer, kind: rhi.Program_Kind,
 		rend.pipe_blend.program = prog
 		rend.pipe_blend_cull.program = prog
 		rend.pipe_blob.program = prog
+		rend.pipe_rt.program = prog
+		rend.pipe_rt_cull.program = prog
 	case .Sky:
 		old = rend.sky_prog
 		rend.sky_prog = prog
 		rend.pipe_sky.program = prog
+		rend.pipe_sky_rt.program = prog
 	case .Shadow_Depth:
 		old = rend.shadow_prog
 		rend.shadow_prog = prog
 		rend.pipe_shadow.program = prog
 		rend.pipe_shadow_cull.program = prog
+	case .Env_Convert:
 	}
 	if old.id != 0 && old.id != prog.id {
 		rend.dev.destroy_program(&rend.dev, &old)

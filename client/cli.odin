@@ -11,6 +11,7 @@ import "../rhi"
 Client_Config :: struct {
 	frames_limit:   int,
 	screenshot:     string,
+	record_dir:     string,
 	topdown:        bool,
 	autopilot:      bool,
 	show_menu:      bool,
@@ -56,7 +57,7 @@ Perf :: struct {
 	warmup: int,
 	frame_ms: [dynamic]f64,
 	phys_ms, shadow_ms, main_ms, hud_ms, present_ms: f64,
-	draws, shadow_draws, tris: int,
+	draws, dyn_draws, shadow_draws, tris: int,
 	samples: int,
 	load_ms: u64,
 }
@@ -88,6 +89,7 @@ perf_record_frame :: proc(p: ^Perf, frame: int, t: Frame_Timings, sess: ^Session
 	p.hud_ms += perf_ms(t.t_main1, t.t_hud1)
 	p.present_ms += perf_ms(t.t_hud1, t.t_present1)
 	p.draws += sess.stat_draws
+	p.dyn_draws += sess.stat_dyn_draws
 	p.shadow_draws += sess.stat_shadow_draws
 	p.tris += sess.stat_tris
 	p.samples += 1
@@ -107,12 +109,12 @@ perf_print_report :: proc(p: ^Perf, track_id: string, backend: rhi.Backend) {
 	sum := 0.0
 	for v in sorted { sum += v }
 	n := f64(p.samples)
-	fmt.printf("BENCH track=%s backend=%s frames=%d warmup=%d frame_mean=%.2f frame_p95=%.2f phys=%.2f shadow=%.2f main=%.2f hud=%.2f present=%.2f draws=%.1f shadow_draws=%.1f tris=%.0f load_ms=%d\n",
+	fmt.printf("BENCH track=%s backend=%s frames=%d warmup=%d frame_mean=%.2f frame_p95=%.2f phys=%.2f shadow=%.2f main=%.2f hud=%.2f present=%.2f draws=%.1f dyn_draws=%.1f shadow_draws=%.1f tris=%.0f load_ms=%d\n",
 		track_id, rhi.backend_name(backend), p.samples, p.warmup,
 		sum / n, sorted[min(len(sorted) - 1, int(0.95 * f64(len(sorted))))],
 		p.phys_ms / n, p.shadow_ms / n, p.main_ms / n, p.hud_ms / n,
-		p.present_ms / n, f64(p.draws) / n, f64(p.shadow_draws) / n,
-		f64(p.tris) / n, p.load_ms)
+		p.present_ms / n, f64(p.draws) / n, f64(p.dyn_draws) / n,
+		f64(p.shadow_draws) / n, f64(p.tris) / n, p.load_ms)
 }
 
 // Parse "--res WxH" (also accepts 'X'). ok=false for anything malformed
@@ -171,6 +173,8 @@ parse_args :: proc(args: []string) -> Client_Config {
 			if i + 1 < len(args) { cfg.frames_limit, _ = strconv.parse_int(args[i+1]); i += 1 }
 		case "--screenshot":
 			if i + 1 < len(args) { cfg.screenshot = args[i+1]; i += 1 }
+		case "--record-dir":
+			if i + 1 < len(args) { cfg.record_dir = args[i+1]; i += 1 }
 		case "--topdown": cfg.topdown = true
 		case "--autopilot": cfg.autopilot = true
 		case "--menu": cfg.show_menu = true
@@ -309,6 +313,51 @@ parse_args :: proc(args: []string) -> Client_Config {
 		case "--reflections": cfg.cli_graphics += {.Reflections}
 			if i + 1 < len(args) {
 				if args[i+1] == "off" { cfg.lighting.reflections = 0 } else if args[i+1] == "on" { cfg.lighting.reflections = 0.45 } else { cfg.lighting.reflections, _ = strconv.parse_f32(args[i+1]) }
+				i += 1
+			}
+		case "--dyn-refl": cfg.cli_graphics += {.Dyn_Refl}
+			if i + 1 < len(args) {
+				switch args[i+1] {
+				case "on": cfg.lighting.dyn_refl = true
+				case "off": cfg.lighting.dyn_refl = false
+				case: fmt.eprintf("[client] unknown --dyn-refl %q (on|off), keeping %s\n", args[i+1], cfg.lighting.dyn_refl ? "on" : "off")
+				}
+				i += 1
+			}
+		case "--dyn-refl-face": cfg.cli_graphics += {.Dyn_Refl_Face}
+			if i + 1 < len(args) {
+				if v, vok := strconv.parse_int(args[i+1]); vok {
+					cfg.lighting.dyn_refl_face = clamp(v, 64, 512)
+				} else {
+					fmt.eprintf("[client] invalid --dyn-refl-face %q, keeping %d\n", args[i+1], cfg.lighting.dyn_refl_face)
+				}
+				i += 1
+			}
+		case "--dyn-refl-rate": cfg.cli_graphics += {.Dyn_Refl_Rate}
+			if i + 1 < len(args) {
+				if v, vok := strconv.parse_f32(args[i+1]); vok {
+					cfg.lighting.dyn_refl_rate = clamp(v, 0.125, 4)
+				} else {
+					fmt.eprintf("[client] invalid --dyn-refl-rate %q, keeping %.2f\n", args[i+1], cfg.lighting.dyn_refl_rate)
+				}
+				i += 1
+			}
+		case "--dyn-refl-dist": cfg.cli_graphics += {.Dyn_Refl_Dist}
+			if i + 1 < len(args) {
+				if v, vok := strconv.parse_f32(args[i+1]); vok {
+					cfg.lighting.dyn_refl_dist = clamp(v, 100, 2000)
+				} else {
+					fmt.eprintf("[client] invalid --dyn-refl-dist %q, keeping %.0f\n", args[i+1], cfg.lighting.dyn_refl_dist)
+				}
+				i += 1
+			}
+		case "--dyn-refl-exposure": cfg.cli_graphics += {.Dyn_Refl_Exposure}
+			if i + 1 < len(args) {
+				if v, vok := strconv.parse_f32(args[i+1]); vok {
+					cfg.lighting.dyn_refl_exposure = clamp(v, 0.25, 4)
+				} else {
+					fmt.eprintf("[client] invalid --dyn-refl-exposure %q, keeping %.2f\n", args[i+1], cfg.lighting.dyn_refl_exposure)
+				}
 				i += 1
 			}
 		case "--sky-saturation": cfg.cli_graphics += {.Sky_Saturation}

@@ -12,9 +12,10 @@
 // following end_frame is a safe no-op. shutdown() releases the device;
 // all resources must be destroyed first.
 //
-// Programs come in three kinds (create_program_kind): Client (lit/unlit
+// Programs come in four kinds (create_program_kind): Client (lit/unlit
 // scene+HUD), Sky (panorama/gradient dome), Shadow_Depth (depth-only
-// casters). Per-draw uniforms are set by name (u_mvp, u_model_pos_yaw,
+// casters), Env_Convert (face atlas -> equirect env map). Per-draw
+// uniforms are set by name (u_mvp, u_model_pos_yaw,
 // u_mat_amb, u_mat_emis_flags, u_mat_spec; flags packed in
 // u_mat_emis_flags.w: bit0 use_tex, bit1 alpha_test, bit2 lit).
 // Per-frame lighting state is one Frame_Uniforms block
@@ -28,6 +29,15 @@ package rhi
 // (GL: SDL_GL_SwapWindow). user is caller-owned.
 Swap_Proc :: proc(user: rawptr)
 
+// Diagnostic hook (2026-12-26 first-frame crash hunt): client sets
+// diag_hook + diag_enabled for the first frames; backends log steps.
+diag_hook: proc(msg: string)
+diag_enabled: bool
+
+diag :: proc(msg: string) {
+	if diag_enabled && diag_hook != nil { diag_hook(msg) }
+}
+
 Backend :: enum {
 	OpenGL46,
 	Vulkan,
@@ -38,6 +48,7 @@ Program_Kind :: enum {
 	Client,
 	Sky,
 	Shadow_Depth,
+	Env_Convert,
 }
 
 Buffer_Kind :: enum {
@@ -78,6 +89,8 @@ Pipeline :: struct {
 	depth_lequal:        bool, // sky dome far-plane trick
 	no_color_write:      bool, // shadow casters
 	shadow_pass:         bool, // pipeline targets the shadow render pass
+	// pipeline targets a color render-target pass; samples=1
+	rt_pass:             bool,
 	depth_bias:          f32,  // polygon offset factor+units (shadow acne)
 	// backend-private state (GL VAO / Vulkan pipeline cache slot)
 	vao: u32,
@@ -162,6 +175,29 @@ Device :: struct {
 	// Record casters into the shadow map (between begin_frame and
 	// begin_main_pass). Draws use Shadow_Depth pipelines.
 	begin_shadow_pass: proc(dev: ^Device, shadow_tex: ^Texture),
+	// Generic color render target (nil = unsupported, caller falls back;
+	// same convention as set_render_scale): RGBA8 color (sampleable) +
+	// D32 depth. mip_levels >= 1. Returns id 0 on failure. The returned
+	// Texture is sampleable like a normal texture; contents are undefined
+	// after creation but its layout is sampleable (Vulkan starts in
+	// SHADER_READ_ONLY_OPTIMAL).
+	create_render_target: proc(dev: ^Device, w, h, mip_levels: int) -> Texture,
+	// Begin a color RT pass (between begin_frame and begin_main_pass; an
+	// open shadow pass is ended first). clear=true clears color to
+	// (r,g,b,a); clear=false keeps old color (atlas amortization). Depth
+	// is always cleared. Viewport/scissor cover the full RT. Draws use
+	// pipelines with rt_pass = true. nil = unsupported.
+	begin_rt_pass: proc(dev: ^Device, tex: ^Texture, clear: bool, r, g, b, a: f32),
+	// End the color RT pass; the texture becomes sampleable afterwards.
+	// nil = unsupported.
+	end_rt_pass: proc(dev: ^Device),
+	// Set a viewport+scissor sub-rect (face-atlas cells). y is measured
+	// from the top edge (row 0 = top); backends convert to their origin.
+	// nil = unsupported.
+	set_viewport_rect: proc(dev: ^Device, x, y, w, h: int),
+	// Generate the mip chain of a RT texture after end_rt_pass
+	// (mip_levels=1 is a no-op). nil = unsupported.
+	generate_mips: proc(dev: ^Device, tex: ^Texture),
 	begin_main_pass: proc(dev: ^Device),
 	// Alpha 1.0.3 render scale (nil = unsupported, caller warns):
 	// set_render_scale(0.5..1) makes begin_main_pass render the 3D

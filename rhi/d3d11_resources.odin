@@ -707,6 +707,7 @@ d3d_create_program_kind :: proc(dev: ^Device, kind: Program_Kind) -> (Program, b
 	case .Client:
 	case .Sky: vs_entry, ps_entry = "vs_sky", "ps_sky"
 	case .Shadow_Depth: vs_entry, ps_entry = "vs_shadow", "ps_shadow"
+	case .Env_Convert: return {}, false
 	}
 	vs_code, ok1 := d3d_compile(vs_entry, "vs_4_0")
 	if !ok1 { return {}, false }
@@ -740,6 +741,7 @@ d3d_create_program_hlsl :: proc(dev: ^Device, kind: Program_Kind, source: string
 	case .Client:
 	case .Sky: vs_entry, ps_entry = "vs_sky", "ps_sky"
 	case .Shadow_Depth: vs_entry, ps_entry = "vs_shadow", "ps_shadow"
+	case .Env_Convert: return {}, false
 	}
 	vs_code, ok1 := d3d_compile(vs_entry, "vs_4_0", source)
 	if !ok1 { return {}, false }

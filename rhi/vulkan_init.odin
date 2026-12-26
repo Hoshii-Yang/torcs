@@ -146,6 +146,11 @@ init_vulkan :: proc(dev: ^Device, window: ^Vulkan_Window_Info = nil, msaa: int =
 	dev.destroy_program = vk_destroy_program
 	dev.begin_frame = vk_begin_frame
 	dev.begin_shadow_pass = vk_begin_shadow_pass
+	dev.create_render_target = vk_create_render_target
+	dev.begin_rt_pass = vk_begin_rt_pass
+	dev.end_rt_pass = vk_end_rt_pass
+	dev.set_viewport_rect = vk_set_viewport_rect
+	dev.generate_mips = vk_generate_mips
 	dev.begin_main_pass = vk_begin_main_pass
 	dev.end_frame = vk_flush_frame
 	dev.set_frame_uniforms = vk_set_frame_uniforms
@@ -567,6 +572,85 @@ vk_create_descriptor_objects :: proc(st: ^Vk_State) -> bool {
 			pBufferInfo = &buf_info,
 		}
 		vk.UpdateDescriptorSets(st.device, 1, &write, 0, nil)
+	}
+	return true
+}
+
+// Generic color RT render passes (lazy-created on first create_render_target):
+// color RGBA8 + depth D32, color ends in SHADER_READ_ONLY_OPTIMAL so it can
+// be sampled, depth is discarded (CLEAR each pass). Two variants: clear
+// (initial UNDEFINED, loadOp CLEAR) and load (initial SHADER_READ_ONLY,
+// loadOp LOAD) for atlas amortization.
+@(private)
+vk_make_rt_render_pass :: proc(st: ^Vk_State, load_color: bool) -> (vk.RenderPass, bool) {
+	attachments := [2]vk.AttachmentDescription{
+		{
+			format = .R8G8B8A8_UNORM, samples = {._1},
+			loadOp = load_color ? .LOAD : .CLEAR,
+			storeOp = .STORE,
+			stencilLoadOp = .DONT_CARE, stencilStoreOp = .DONT_CARE,
+			initialLayout = load_color ? .SHADER_READ_ONLY_OPTIMAL : .UNDEFINED,
+			finalLayout = .SHADER_READ_ONLY_OPTIMAL,
+		},
+		{
+			format = .D32_SFLOAT, samples = {._1},
+			loadOp = .CLEAR, storeOp = .DONT_CARE,
+			stencilLoadOp = .DONT_CARE, stencilStoreOp = .DONT_CARE,
+			initialLayout = .UNDEFINED,
+			finalLayout = .DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+		},
+	}
+	color_ref := vk.AttachmentReference{attachment = 0, layout = .COLOR_ATTACHMENT_OPTIMAL}
+	depth_ref := vk.AttachmentReference{attachment = 1, layout = .DEPTH_STENCIL_ATTACHMENT_OPTIMAL}
+	subpass := vk.SubpassDescription{
+		pipelineBindPoint = .GRAPHICS,
+		colorAttachmentCount = 1,
+		pColorAttachments = &color_ref,
+		pDepthStencilAttachment = &depth_ref,
+	}
+	deps := [2]vk.SubpassDependency{
+		{ // prior color/depth writes -> this pass's attachment writes
+			srcSubpass = vk.SUBPASS_EXTERNAL, dstSubpass = 0,
+			srcStageMask = {.COLOR_ATTACHMENT_OUTPUT, .EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
+			dstStageMask = {.COLOR_ATTACHMENT_OUTPUT, .EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
+			srcAccessMask = {.COLOR_ATTACHMENT_WRITE, .DEPTH_STENCIL_ATTACHMENT_WRITE},
+			dstAccessMask = {.COLOR_ATTACHMENT_WRITE, .DEPTH_STENCIL_ATTACHMENT_WRITE},
+		},
+		{ // color writes -> later fragment sampling / mip blits
+			srcSubpass = 0, dstSubpass = vk.SUBPASS_EXTERNAL,
+			srcStageMask = {.COLOR_ATTACHMENT_OUTPUT},
+			dstStageMask = {.FRAGMENT_SHADER},
+			srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
+			dstAccessMask = {.SHADER_READ},
+		},
+	}
+	rp_info := vk.RenderPassCreateInfo{
+		sType = .RENDER_PASS_CREATE_INFO,
+		attachmentCount = 2,
+		pAttachments = &attachments[0],
+		subpassCount = 1,
+		pSubpasses = &subpass,
+		dependencyCount = 2,
+		pDependencies = &deps[0],
+	}
+	rp: vk.RenderPass
+	if !vk_check(vk.CreateRenderPass(st.device, &rp_info, nil, &rp), "vkCreateRenderPass(rt)") {
+		return 0, false
+	}
+	return rp, true
+}
+
+@(private)
+vk_ensure_rt_render_passes :: proc(st: ^Vk_State) -> bool {
+	if st.rt_render_pass_clear == 0 {
+		rp, ok := vk_make_rt_render_pass(st, false)
+		if !ok { return false }
+		st.rt_render_pass_clear = rp
+	}
+	if st.rt_render_pass_load == 0 {
+		rp, ok := vk_make_rt_render_pass(st, true)
+		if !ok { return false }
+		st.rt_render_pass_load = rp
 	}
 	return true
 }

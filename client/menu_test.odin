@@ -33,15 +33,30 @@ test_menu_wheel :: proc(t: ^testing.T) {
 test_quality_preset :: proc(t: ^testing.T) {
 	cfg: Client_Config
 	cfg.lighting = lighting_defaults()
-	// Shipping defaults read as HIGH.
-	testing.expect(t, quality_preset_name(&cfg) == "HIGH")
+	// Default lighting keeps dyn_refl off, so it no longer matches a
+	// preset (HIGH has dyn_refl on).
+	testing.expect(t, !cfg.lighting.dyn_refl)
+	testing.expect(t, quality_preset_index(&cfg) == -1 &&
+		quality_preset_name(&cfg) == "CUSTOM")
 	testing.expect(t, settings_row_label(3) == "QUALITY")
-	// +1 -> ULTRA bundle, action recreates renderer.
+	// +1 from CUSTOM -> HIGH bundle, action recreates renderer.
 	act := settings_adjust(&cfg, 3, 1)
 	testing.expect(t, act == .Settings_Renderer)
-	testing.expect(t, quality_preset_name(&cfg) == "ULTRA")
+	testing.expect(t, quality_preset_name(&cfg) == "HIGH")
+	testing.expect(t, cfg.lighting.shadow_size == 1024 &&
+		cfg.lighting.msaa == 4 && cfg.lighting.aniso == 8)
+	testing.expect(t, cfg.lighting.dyn_refl &&
+		cfg.lighting.dyn_refl_face == 256 &&
+		abs(cfg.lighting.dyn_refl_rate - 1) < 0.001)
+	// +1 -> ULTRA.
+	act = settings_adjust(&cfg, 3, 1)
+	testing.expect(t, act == .Settings_Renderer &&
+		quality_preset_name(&cfg) == "ULTRA")
 	testing.expect(t, cfg.lighting.shadow_size == 2048 &&
 		cfg.lighting.msaa == 8 && cfg.lighting.aniso == 16)
+	testing.expect(t, cfg.lighting.dyn_refl &&
+		cfg.lighting.dyn_refl_face == 256 &&
+		abs(cfg.lighting.dyn_refl_rate - 2) < 0.001)
 	// Presets keep the B+ reflection default (0.68), never the old 0.45.
 	testing.expect(t, abs(cfg.lighting.reflections - 0.68) < 0.001)
 	// Editing a component row drops to CUSTOM.
@@ -50,10 +65,16 @@ test_quality_preset :: proc(t: ^testing.T) {
 	// From CUSTOM, +1 lands back on HIGH.
 	_ = settings_adjust(&cfg, 3, 1)
 	testing.expect(t, quality_preset_name(&cfg) == "HIGH")
+	testing.expect(t, cfg.lighting.dyn_refl &&
+		cfg.lighting.dyn_refl_face == 256 &&
+		abs(cfg.lighting.dyn_refl_rate - 1) < 0.001)
 	// -1 -> MEDIUM, -1 -> LOW SPEC (iGPU 720p30 one-click).
 	_ = settings_adjust(&cfg, 3, -1)
 	testing.expect(t, quality_preset_name(&cfg) == "MEDIUM")
 	testing.expect(t, abs(cfg.lighting.reflections - 0.68) < 0.001)
+	testing.expect(t, cfg.lighting.dyn_refl &&
+		cfg.lighting.dyn_refl_face == 128 &&
+		abs(cfg.lighting.dyn_refl_rate - 0.5) < 0.001)
 	act = settings_adjust(&cfg, 3, -1)
 	testing.expect(t, act == .Settings_LowSpec)
 	testing.expect(t, quality_preset_name(&cfg) == "LOW SPEC")
@@ -62,16 +83,28 @@ test_quality_preset :: proc(t: ^testing.T) {
 		cfg.lighting.aniso == 1 && cfg.lighting.shadow_size == 1024 &&
 		abs(cfg.lighting.render_scale - 0.5) < 0.01 &&
 		cfg.win_w == 1280 && cfg.win_h == 720 && !cfg.fullscreen)
+	testing.expect(t, !cfg.lighting.dyn_refl &&
+		cfg.lighting.dyn_refl_face == 128 &&
+		abs(cfg.lighting.dyn_refl_rate - 0.5) < 0.001)
 }
 
 @(test)
 test_settings_ao_render_rows :: proc(t: ^testing.T) {
 	cfg: Client_Config
 	cfg.lighting = lighting_defaults()
-	testing.expect(t, settings_row_label(11) == "CONTACT AO")
-	testing.expect(t, settings_row_value(&cfg, 11) == "ON")
-	act := settings_adjust(&cfg, 11, 1)
+	testing.expect(t, settings_row_label(12) == "CONTACT AO")
+	testing.expect(t, settings_row_value(&cfg, 12) == "ON")
+	act := settings_adjust(&cfg, 12, 1)
 	testing.expect(t, act == .None && !cfg.lighting.blob_shadow)
+	// DYN REFL row sits right after REFLECTIONS and toggles live.
+	testing.expect(t, settings_row_label(11) == "DYN REFL" &&
+		settings_row_value(&cfg, 11) == "OFF")
+	act = settings_adjust(&cfg, 11, 1)
+	testing.expect(t, act == .None && cfg.lighting.dyn_refl &&
+		settings_row_value(&cfg, 11) == "ON")
+	_ = settings_adjust(&cfg, 11, 1)
+	testing.expect(t, !cfg.lighting.dyn_refl &&
+		settings_row_value(&cfg, 11) == "OFF")
 	testing.expect(t, settings_row_label(7) == "RENDER SCALE")
 	testing.expect(t, settings_row_value(&cfg, 7) == "100%")
 	act = settings_adjust(&cfg, 7, -1)
@@ -86,14 +119,14 @@ test_menu_theme_row :: proc(t: ^testing.T) {
 	cfg: Client_Config
 	testing.expect(t, cfg.menu_theme == 0 &&
 		menu_theme_name(cfg.menu_theme) == "XMB")
-	testing.expect(t, settings_row_label(14) == "MENU THEME")
-	_ = settings_adjust(&cfg, 14, 1)
-	testing.expect(t, settings_row_value(&cfg, 14) == "RGUI")
-	_ = settings_adjust(&cfg, 14, 1)
-	testing.expect(t, settings_row_value(&cfg, 14) == "METRO")
-	_ = settings_adjust(&cfg, 14, 1)
-	testing.expect(t, settings_row_value(&cfg, 14) == "XMB")
-	_ = settings_adjust(&cfg, 14, -1)
+	testing.expect(t, settings_row_label(15) == "MENU THEME")
+	_ = settings_adjust(&cfg, 15, 1)
+	testing.expect(t, settings_row_value(&cfg, 15) == "RGUI")
+	_ = settings_adjust(&cfg, 15, 1)
+	testing.expect(t, settings_row_value(&cfg, 15) == "METRO")
+	_ = settings_adjust(&cfg, 15, 1)
+	testing.expect(t, settings_row_value(&cfg, 15) == "XMB")
+	_ = settings_adjust(&cfg, 15, -1)
 	testing.expect(t, menu_theme_key(cfg.menu_theme) == "metro")
 	// Metro tile rects are disjoint-ish and inside the screen.
 	for i in 0 ..< 5 {
@@ -163,11 +196,11 @@ test_time_weather_rows :: proc(t: ^testing.T) {
 @(test)
 test_gamepad_settings_row :: proc(t: ^testing.T) {
 	cfg: Client_Config
-	testing.expect(t, SETTINGS_ROWS == 22 &&
-		settings_row_label(15) == "GAMEPAD")
-	testing.expect(t, settings_row_value(&cfg, 15) == "NONE")
+	testing.expect(t, SETTINGS_ROWS == 23 &&
+		settings_row_label(16) == "GAMEPAD")
+	testing.expect(t, settings_row_value(&cfg, 16) == "NONE")
 	// Read-only: adjusting changes nothing, no reload action.
-	testing.expect(t, settings_adjust(&cfg, 15, 1) == .None)
+	testing.expect(t, settings_adjust(&cfg, 16, 1) == .None)
 	// Last row still fits the settings panel (bottom -0.62).
 	y := SETTINGS_TOP - f32(SETTINGS_ROWS - 1) * SETTINGS_STEP
 	testing.expect(t, y - 0.064 > -0.62)
@@ -177,20 +210,20 @@ test_gamepad_settings_row :: proc(t: ^testing.T) {
 test_content_download_row :: proc(t: ^testing.T) {
 	cfg: Client_Config
 	cfg.lighting = lighting_defaults()
-	testing.expect(t, SETTINGS_ROWS == 22)
-	testing.expect(t, settings_row_label(16) == "CONTENT DOWNLOAD")
+	testing.expect(t, SETTINGS_ROWS == 23)
+	testing.expect(t, settings_row_label(17) == "CONTENT DOWNLOAD")
 	// Any direction triggers the download action.
-	testing.expect(t, settings_adjust(&cfg, 16, 1) == .Content_Download)
-	testing.expect(t, settings_adjust(&cfg, 16, -1) == .Content_Download)
+	testing.expect(t, settings_adjust(&cfg, 17, 1) == .Content_Download)
+	testing.expect(t, settings_adjust(&cfg, 17, -1) == .Content_Download)
 	// Idle, small catalog -> offer the full set.
 	content_dl = {}
 	content_dl_set_catalog(1, 1)
-	testing.expect(t, settings_row_value(&cfg, 16) == "GET 75T+93C")
+	testing.expect(t, settings_row_value(&cfg, 17) == "GET 75T+93C")
 	content_dl_set_catalog(75, 93)
-	testing.expect(t, settings_row_value(&cfg, 16) == "READY 75T 93C")
+	testing.expect(t, settings_row_value(&cfg, 17) == "READY 75T 93C")
 	// Demo mid-download: percent chip + detail with speed/ETA/items.
 	content_dl_demo(42)
-	testing.expect(t, settings_row_value(&cfg, 16) == "42%")
+	testing.expect(t, settings_row_value(&cfg, 17) == "42%")
 	detail := content_dl_detail()
 	testing.expect(t, len(detail) > 20)
 	testing.expect(t, content_fmt_eta(161) == "02:41")
@@ -218,15 +251,15 @@ test_content_progress_json :: proc(t: ^testing.T) {
 test_gt4_tune_sliders :: proc(t: ^testing.T) {
 	cfg: Client_Config
 	cfg.lighting = lighting_defaults()
-	testing.expect(t, settings_row_label(17) == "REFLECTION")
-	testing.expect(t, settings_row_label(21) == "SATURATION")
+	testing.expect(t, settings_row_label(18) == "REFLECTION")
+	testing.expect(t, settings_row_label(22) == "SATURATION")
 	before := cfg.lighting.road_reflection
-	testing.expect(t, settings_adjust(&cfg, 18, 1) == .None)
+	testing.expect(t, settings_adjust(&cfg, 19, 1) == .None)
 	testing.expect(t, cfg.lighting.road_reflection > before)
 	// Clamps at range ends, never wraps.
-	for _ in 0 ..< 40 { _ = settings_adjust(&cfg, 18, 1) }
+	for _ in 0 ..< 40 { _ = settings_adjust(&cfg, 19, 1) }
 	testing.expect(t, cfg.lighting.road_reflection == 1)
-	for _ in 0 ..< 40 { _ = settings_adjust(&cfg, 20, -1) }
+	for _ in 0 ..< 40 { _ = settings_adjust(&cfg, 21, -1) }
 	testing.expect(t, cfg.lighting.exposure == 0.5)
-	testing.expect(t, len(settings_row_value(&cfg, 17)) > 10)
+	testing.expect(t, len(settings_row_value(&cfg, 18)) > 10)
 }

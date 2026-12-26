@@ -45,10 +45,16 @@ import "../sim"
 
 main :: proc() {
 	app: App_State
+	diag_log("main entry")
 	app.cfg = parse_args(os.args)
+	diag_log("parse_args done: backend=%v shadows=%d msaa=%d aniso=%.1f preset=%q render_scale=%.2f",
+		app.cfg.backend, app.cfg.lighting.shadow_size, app.cfg.lighting.msaa,
+		app.cfg.lighting.aniso, app.cfg.lighting.preset, app.cfg.lighting.render_scale)
 	app.cat = content.scan()
 	defer content.destroy(app.cat)
 	fmt.printf("[client] catalog: %d tracks, %d cars\n", len(app.cat.tracks), len(app.cat.cars))
+	diag_log("catalog: %d tracks %d cars sel_track_key=%q sel_car_key=%q",
+		len(app.cat.tracks), len(app.cat.cars), app.cfg.track_key, app.cfg.car_key)
 	if app.cfg.list_only {
 		for t in app.cat.tracks { fmt.printf("track %-12s %-28s %s\n", t.category, t.id, t.name) }
 		for c in app.cat.cars { fmt.printf("car   %-14s %-28s %s\n", c.category, c.id, c.name) }
@@ -69,6 +75,7 @@ main :: proc() {
 		app.sel_car = 0
 	}
 
+	diag_log("SDL_Init VIDEO...")
 	if !sdl.Init(sdl.INIT_VIDEO) {
 		fmt.eprintf("SDL_Init failed: %s\n", sdl.GetError())
 		os.exit(1)
@@ -79,8 +86,17 @@ main :: proc() {
 	app.windowed_w, app.windowed_h = app.win_w, app.win_h
 	app.fullscreen = app.cfg.fullscreen
 	app.backend = app.cfg.backend
+	diag_log("SDL_Init ok, create_renderer %v %dx%d fullscreen=%v",
+		app.backend, app.win_w, app.win_h, app.fullscreen)
 	rend_ok: bool
 	app.rend, rend_ok = create_renderer(app.backend, app.win_w, app.win_h, app.fullscreen, app.cfg.lighting.aniso, app.cfg.lighting.msaa)
+	diag_log("create_renderer ok=%v", rend_ok)
+	when ODIN_PLATFORM_SUBTARGET == .Android {
+		if !rend_ok {
+			diag_log("FATAL: Vulkan renderer failed on Android; GL fallback disabled (no desktop GL 4.6). SDL error: %s", sdl.GetError())
+			os.exit(1)
+		}
+	}
 	if !rend_ok && app.backend != .OpenGL46 {
 		fmt.eprintf("[client] backend %s unavailable, falling back to gl\n",
 			rhi.backend_name(app.backend))
@@ -105,9 +121,12 @@ main :: proc() {
 	defer delete(perf.frame_ms)
 
 	load_t0 := sdl.GetTicks()
+	diag_log("session_load start: track=%s car=%s",
+		app.cat.tracks[app.sel_track].id, app.cat.cars[app.sel_car].id)
 	if !session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.sel_track], &app.cat.cars[app.sel_car], &app.cfg.lighting) {
 		os.exit(1)
 	}
+	diag_log("session_load ok in %d ms", sdl.GetTicks() - load_t0)
 	app.loaded_track, app.loaded_car = app.sel_track, app.sel_car
 	free_all(context.temp_allocator)
 
@@ -153,7 +172,9 @@ main :: proc() {
 	app.show_menu = app.cfg.show_menu
 	app.use_scene = app.cfg.use_scene
 	app.paused = app.show_menu
+	diag_log("graphics watcher + env rebake done, menu_init...")
 	menu_init(&app.menu, app.cat, app.sel_track, app.sel_car)
+	diag_log("menu_init ok, entering main loop")
 	switch app.cfg.menu_page {
 	case "tracks": app.menu.page = .Tracks
 	case "cars": app.menu.page = .Cars
@@ -162,9 +183,9 @@ main :: proc() {
 	content_dl_set_catalog(len(app.cat.tracks), len(app.cat.cars))
 	if app.cfg.content_dl_demo >= 0 {
 		content_dl_demo(app.cfg.content_dl_demo)
-		app.menu.settings_cursor = 16
+		app.menu.settings_cursor = 17
 	} else if app.cfg.content_download {
-		app.menu.settings_cursor = 16
+		app.menu.settings_cursor = 17
 		content_dl_start()
 	}
 	defer delete(app.script_keys)
@@ -732,12 +753,19 @@ main :: proc() {
 			delta = app.delta_val,
 			delta_valid = app.delta_ok,
 			screenshot     = accept_shot != "" ? accept_shot : app.cfg.screenshot,
+			record_dir     = app.cfg.record_dir,
 			take_shot      = accept_shot != "" ||
 				(app.cfg.screenshot != "" && app.frame == app.cfg.frames_limit - 1),
 			touch          = &app.touch,
 			touch_active   = touch_ui_active(app.cfg.lighting.touch_ui, app.touch_seen_finger),
+			frame          = app.frame,
 		}
+		rhi.diag_hook = proc(msg: string) { diag_log("%s", msg) }
+		rhi.diag_enabled = app.frame < 2
+		if app.frame == 0 { diag_log("first frame render...") }
 		render_frame(&app.rend, &app.sess, app.cat, &app.cfg.lighting, &rst, &rlt, rlast_s, rp, &timings)
+		if app.frame == 0 { diag_log("first frame presented OK") }
+		if app.frame == 60 { diag_log("frame 60 reached, boot survived") }
 		perf_record_frame(&perf, app.frame, timings, &app.sess)
 		if app.cfg.dyn_res && !app.paused && !app.show_menu {
 			ms := perf_ms(timings.t_frame0, timings.t_present1)

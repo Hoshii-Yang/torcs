@@ -18,7 +18,7 @@ import "core:strings"
 import "../content"
 import "../rhi"
 
-MENU_VERSION :: "ALPHA 2.0.0"
+MENU_VERSION :: "ALPHA 2.3.0"
 SETTINGS_PATH :: "settings.cfg"
 
 Menu_Page :: enum { Home, Tracks, Cars, Settings }
@@ -78,7 +78,7 @@ Menu_State :: struct {
 }
 
 HOME_ITEMS := [?]string{"START DRIVING", "TRACK SELECT", "CAR SELECT", "SETTINGS", "QUIT"}
-SETTINGS_ROWS :: 22
+SETTINGS_ROWS :: 23
 SETTINGS_TOP :: 0.560
 SETTINGS_STEP :: 0.047
 
@@ -215,17 +215,18 @@ settings_row_label :: proc(row: int) -> string {
 	case 8: return "TIME OF DAY"
 	case 9: return "WEATHER"
 	case 10: return "REFLECTIONS"
-	case 11: return "CONTACT AO"
-	case 12: return "SUN GLOW"
-	case 13: return "TOUCH UI"
-	case 14: return "MENU THEME"
-	case 15: return "GAMEPAD"
-	case 16: return "CONTENT DOWNLOAD"
-	case 17: return "REFLECTION"
-	case 18: return "ROAD REFL"
-	case 19: return "SHADOW"
-	case 20: return "EXPOSURE"
-	case 21: return "SATURATION"
+	case 11: return "DYN REFL"
+	case 12: return "CONTACT AO"
+	case 13: return "SUN GLOW"
+	case 14: return "TOUCH UI"
+	case 15: return "MENU THEME"
+	case 16: return "GAMEPAD"
+	case 17: return "CONTENT DOWNLOAD"
+	case 18: return "REFLECTION"
+	case 19: return "ROAD REFL"
+	case 20: return "SHADOW"
+	case 21: return "EXPOSURE"
+	case 22: return "SATURATION"
 	}
 	return ""
 }
@@ -250,17 +251,18 @@ settings_row_value :: proc(cfg: ^Client_Config, row: int) -> string {
 	case 8: return menu_time_name(l.preset)
 	case 9: return menu_weather_name(l.weather)
 	case 10: return l.reflections > 0 ? "ON" : "OFF"
-	case 11: return l.blob_shadow ? "ON" : "OFF"
-	case 12: return l.bloom > 0 ? "ON" : "OFF"
-	case 13: return touch_ui_mode_name(l.touch_ui)
-	case 14: return menu_theme_name(cfg.menu_theme)
-	case 15: return pad_display == "" ? "NONE" : pad_display
-	case 16: return content_dl_value()
-	case 17: return slider_value(l.reflections, 0, 1)
-	case 18: return slider_value(l.road_reflection, 0, 1)
-	case 19: return slider_value(l.blob_alpha, 0, 1.2)
-	case 20: return slider_value(l.exposure, 0.5, 1.3)
-	case 21: return slider_value(l.saturation, 0.5, 1.3)
+	case 11: return l.dyn_refl ? "ON" : "OFF"
+	case 12: return l.blob_shadow ? "ON" : "OFF"
+	case 13: return l.bloom > 0 ? "ON" : "OFF"
+	case 14: return touch_ui_mode_name(l.touch_ui)
+	case 15: return menu_theme_name(cfg.menu_theme)
+	case 16: return pad_display == "" ? "NONE" : pad_display
+	case 17: return content_dl_value()
+	case 18: return slider_value(l.reflections, 0, 1)
+	case 19: return slider_value(l.road_reflection, 0, 1)
+	case 20: return slider_value(l.blob_alpha, 0, 1.2)
+	case 21: return slider_value(l.exposure, 0.5, 1.3)
+	case 22: return slider_value(l.saturation, 0.5, 1.3)
 	}
 	return ""
 }
@@ -303,15 +305,18 @@ Quality_Preset :: struct {
 	reflections:  f32,
 	bloom:        f32,
 	contact_ao:   bool,
+	dyn_refl:     bool,
+	dyn_refl_face: int,
+	dyn_refl_rate: f32,
 }
 
 QUALITY_PRESETS := [?]Quality_Preset{
-	{"LOW SPEC", 1024, 0, 1, 0.5, 0, 0, false}, // iGPU 720p30: see apply
+	{"LOW SPEC", 1024, 0, 1, 0.5, 0, 0, false, false, 128, 0.5}, // iGPU 720p30: see apply
 	// reflections 0.68 = B+ default (星 2026-12-25): presets must not
 	// stomp the calibrated paint reflection back to the old 0.45.
-	{"MEDIUM", 1024, 2, 4, 0.85, 0.68, 0.30, true},
-	{"HIGH", 1024, 4, 8, 1, 0.68, 0.30, true},
-	{"ULTRA", 2048, 8, 16, 1, 0.68, 0.30, true},
+	{"MEDIUM", 1024, 2, 4, 0.85, 0.68, 0.30, true, true, 128, 0.5},
+	{"HIGH", 1024, 4, 8, 1, 0.68, 0.30, true, true, 256, 1},
+	{"ULTRA", 2048, 8, 16, 1, 0.68, 0.30, true, true, 256, 2},
 }
 
 quality_preset_index :: proc(cfg: ^Client_Config) -> int {
@@ -322,7 +327,8 @@ quality_preset_index :: proc(cfg: ^Client_Config) -> int {
 		   abs(l.render_scale - p.render_scale) < 0.01 &&
 		   (l.reflections > 0) == (p.reflections > 0) &&
 		   (l.bloom > 0) == (p.bloom > 0) &&
-		   l.blob_shadow == p.contact_ao {
+		   l.blob_shadow == p.contact_ao &&
+		   l.dyn_refl == p.dyn_refl {
 			return i
 		}
 	}
@@ -344,6 +350,9 @@ quality_preset_apply :: proc(cfg: ^Client_Config, i: int) {
 	l.reflections = p.reflections
 	l.bloom = p.bloom
 	l.blob_shadow = p.contact_ao
+	l.dyn_refl = p.dyn_refl
+	l.dyn_refl_face = p.dyn_refl_face
+	l.dyn_refl_rate = p.dyn_refl_rate
 	if i == 0 {
 		// LOW SPEC one-click (iGPU 720p30): 1280x720 window +
 		// render_scale 0.5 + texture aniso off + low shadows +
@@ -412,14 +421,17 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		l.reflections = l.reflections > 0 ? 0 : 0.68
 		return .Settings_Light
 	case 11:
+		l.dyn_refl = !l.dyn_refl
+		return .None // dynamic RT rebuilds next frame, no env rebake
+	case 12:
 		// Contact AO = blob shadow under the car (per-frame read).
 		// Baked scene AO stays always-on (vertex colours at load).
 		l.blob_shadow = !l.blob_shadow
 		return .None
-	case 12:
+	case 13:
 		l.bloom = l.bloom > 0 ? 0 : 0.30
 		return .Settings_Light
-	case 13:
+	case 14:
 		// OFF -> AUTO -> ON cycle; takes effect next frame
 		// (input + draw read the mode every frame), no reload.
 		cur := int(l.touch_ui + 0.5)
@@ -428,27 +440,27 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		for v, i in order { if v == cur { pos = i; break } }
 		l.touch_ui = f32(order[(pos + delta) %% len(order)])
 		return .None
-	case 14:
+	case 15:
 		cfg.menu_theme = (cfg.menu_theme + delta) %% 3
 		return .None // next menu rebuild picks the theme up
-	case 15:
+	case 16:
 		return .None // GAMEPAD row is read-only (detected type)
-	case 17:
+	case 18:
 		slider_step(&l.reflections, 0, 1, delta)
 		return .None
-	case 18:
+	case 19:
 		slider_step(&l.road_reflection, 0, 1, delta)
 		return .None
-	case 19:
+	case 20:
 		slider_step(&l.blob_alpha, 0, 1.2, delta)
 		return .None
-	case 20:
+	case 21:
 		slider_step(&l.exposure, 0.5, 1.3, delta)
 		return .None
-	case 21:
+	case 22:
 		slider_step(&l.saturation, 0.5, 1.3, delta)
 		return .None
-	case 16:
+	case 17:
 		// Any direction / Enter starts (or resumes) the content
 		// download; main spawns the fetcher, progress renders
 		// under the settings rows (content_download.odin).
@@ -464,7 +476,8 @@ settings_save :: proc(cfg: ^Client_Config) {
 		"# torcs-odin settings (alpha main menu); CLI flags override\n" +
 		"backend=%s\nres=%dx%d\nfullscreen=%s\nshadows=%d\nmsaa=%d\naniso=%.0f\n" +
 		"time=%s\nweather=%s\nreflections=%.2f\nbloom=%.2f\nrender_scale=%.2f\ncontact_ao=%s\ntouch_ui=%s\nmenu_theme=%s\ntrack=%s\ncar=%s\n" +
-		"road_reflection=%.2f\nblob_alpha=%.2f\nexposure=%.2f\nsaturation=%.2f\n",
+		"road_reflection=%.2f\nblob_alpha=%.2f\nexposure=%.2f\nsaturation=%.2f\n" +
+		"dyn_refl=%s\ndyn_refl_face=%d\ndyn_refl_rate=%.2f\n",
 		rhi.backend_name(cfg.backend), cfg.win_w, cfg.win_h,
 		cfg.fullscreen ? "on" : "off", l.shadow_size, l.msaa, l.aniso,
 		l.preset, l.weather == "" ? "clear" : l.weather,
@@ -473,7 +486,8 @@ settings_save :: proc(cfg: ^Client_Config) {
 		l.touch_ui > 1.5 ? "auto" : l.touch_ui > 0.5 ? "on" : "off",
 		menu_theme_key(cfg.menu_theme),
 		cfg.track_key, cfg.car_key,
-		l.road_reflection, l.blob_alpha, l.exposure, l.saturation)
+		l.road_reflection, l.blob_alpha, l.exposure, l.saturation,
+		l.dyn_refl ? "on" : "off", l.dyn_refl_face, l.dyn_refl_rate)
 	if err := os.write_entire_file(SETTINGS_PATH, transmute([]byte)text); err != nil {
 		fmt.eprintf("[menu] settings save failed: %v\n", err)
 	}
@@ -541,6 +555,13 @@ settings_load :: proc(cfg: ^Client_Config) {
 			v, _ := strconv.parse_f32(val); l.exposure = clamp(v, 0.5, 1.3)
 		case "saturation":
 			v, _ := strconv.parse_f32(val); l.saturation = clamp(v, 0.5, 1.3)
+		case "dyn_refl": l.dyn_refl = val == "on"
+		case "dyn_refl_face":
+			v, _ := strconv.parse_int(val)
+			l.dyn_refl_face = clamp(v, 64, 512)
+		case "dyn_refl_rate":
+			v, _ := strconv.parse_f32(val)
+			l.dyn_refl_rate = clamp(v, 0.125, 4)
 		case "track": cfg.track_key = strings.clone(val)
 		case "car": cfg.car_key = strings.clone(val)
 		}

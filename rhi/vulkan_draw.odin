@@ -32,6 +32,7 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 		   p.depth_lequal == pipe.depth_lequal &&
 		   p.no_color_write == pipe.no_color_write &&
 		   p.shadow_pass == pipe.shadow_pass &&
+		   p.rt_pass == pipe.rt_pass &&
 		   p.depth_bias == pipe.depth_bias {
 			match := true
 			for j in 0 ..< attr_count {
@@ -46,6 +47,7 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 	if int(pipe.program.id) >= len(st.programs) { return 0 }
 	prog := &st.programs[pipe.program.id]
 	if prog.vs == 0 { return 0 }
+	if pipe.rt_pass && !vk_ensure_rt_render_passes(st) { return 0 }
 
 	stages := [2]vk.PipelineShaderStageCreateInfo{
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.VERTEX}, module = prog.vs, pName = "main"},
@@ -93,7 +95,8 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 	}
 	multisample := vk.PipelineMultisampleStateCreateInfo{
 		sType = .PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-		rasterizationSamples = {vk_sample_flag(pipe.shadow_pass ? 1 : st.msaa)},
+		// Shadow depth and color RT passes always use 1 sample.
+		rasterizationSamples = {vk_sample_flag(pipe.shadow_pass || pipe.rt_pass ? 1 : st.msaa)},
 	}
 	depth_stencil := vk.PipelineDepthStencilStateCreateInfo{
 		sType = .PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
@@ -136,9 +139,11 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 		pColorBlendState = &blend_state,
 		pDynamicState = &dynamic_state,
 		layout = st.pipeline_layout,
-		renderPass = pipe.shadow_pass ? st.shadow_render_pass : st.render_pass,
+		renderPass = pipe.shadow_pass ? st.shadow_render_pass :
+			(pipe.rt_pass ? st.rt_render_pass_clear : st.render_pass),
 		subpass = 0,
 	}
+	diag(fmt.tprintf("vk_get_pipeline: creating prog=%d shadow=%v rt=%v blend=%v cull=%v depth=%v stride=%d", pipe.program.id, pipe.shadow_pass, pipe.rt_pass, pipe.blend, pipe.cull_back, pipe.depth_test, pipe.stride))
 	pipe_handle: vk.Pipeline
 	if !vk_check(vk.CreateGraphicsPipelines(st.device, 0, 1, &info, nil, &pipe_handle), "vkCreateGraphicsPipelines") {
 		return 0
@@ -154,6 +159,7 @@ vk_get_pipeline :: proc(st: ^Vk_State, pipe: ^Pipeline) -> vk.Pipeline {
 		depth_lequal = pipe.depth_lequal,
 		no_color_write = pipe.no_color_write,
 		shadow_pass = pipe.shadow_pass,
+		rt_pass = pipe.rt_pass,
 		depth_bias = pipe.depth_bias,
 		attr_count = attr_count,
 	}
@@ -181,6 +187,11 @@ vk_draw_range :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer,
 
 	tex_id := st.white_tex
 	if tex != nil && tex.id != 0 { tex_id = tex.id }
+	// Never leave set 0 unbound (shadow maps have set=0; some drivers
+	// crash sampling an unbound set): fall back to the white texture.
+	if int(tex_id) >= len(st.textures) || st.textures[tex_id].set == 0 {
+		tex_id = st.white_tex
+	}
 	if int(tex_id) < len(st.textures) && st.textures[tex_id].set != 0 {
 		set := st.textures[tex_id].set
 		vk.CmdBindDescriptorSets(st.cmd, .GRAPHICS, st.pipeline_layout, 0, 1, &set, 0, nil)
@@ -192,6 +203,9 @@ vk_draw_range :: proc(dev: ^Device, pipe: ^Pipeline, vbuf: Buffer, ibuf: Buffer,
 		mem_pkg.copy(st.frame_ubo_ptr[st.frame_index], &st.frame_uniforms,
 			size_of(Frame_Uniforms))
 		st.frame_dirty = false
+	}
+	if diag_enabled {
+		diag(fmt.tprintf("draw: prog=%d tex=%d vbuf=%d ibuf=%d idx=%d+%d", pipe.program.id, tex_id, vbuf.id, ibuf.id, index_offset, index_count))
 	}
 	frame_set := st.frame_set[st.frame_index]
 	vk.CmdBindDescriptorSets(st.cmd, .GRAPHICS, st.pipeline_layout, 1, 1, &frame_set, 0, nil)

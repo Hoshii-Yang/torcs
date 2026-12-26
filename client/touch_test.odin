@@ -150,11 +150,11 @@ test_menu_touch_hit :: proc(t: ^testing.T) {
 	testing.expect(t, m.settings_cursor == 2)
 	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.267)
 	testing.expect(t, act == .Settings_Window)
-	// CONTENT DOWNLOAD row 16 (NDC y -0.192 -> ny 0.596): tap
+	// CONTENT DOWNLOAD row 17 (NDC y -0.239 -> ny 0.619): tap
 	// selects, tap again triggers the download action.
-	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.596)
-	testing.expect(t, m.settings_cursor == 16)
-	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.596)
+	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.619)
+	testing.expect(t, m.settings_cursor == 17)
+	act = menu_touch_tap(&m, &cat, &cfg, 0.75, 0.619)
 	testing.expect(t, act == .Content_Download)
 	// Footer tap goes back home.
 	_ = menu_touch_tap(&m, &cat, &cfg, 0.5, 0.97)
@@ -177,16 +177,16 @@ test_touch_ui_mode :: proc(t: ^testing.T) {
 	// Settings row cycles OFF -> AUTO -> ON -> OFF (and back).
 	cfg: Client_Config
 	cfg.lighting.touch_ui = TOUCH_UI_OFF
-	_ = settings_adjust(&cfg, 13, 1)
+	_ = settings_adjust(&cfg, 14, 1)
 	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_AUTO)
-	_ = settings_adjust(&cfg, 13, 1)
+	_ = settings_adjust(&cfg, 14, 1)
 	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_ON)
-	_ = settings_adjust(&cfg, 13, 1)
+	_ = settings_adjust(&cfg, 14, 1)
 	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_OFF)
-	_ = settings_adjust(&cfg, 13, -1)
+	_ = settings_adjust(&cfg, 14, -1)
 	testing.expect(t, cfg.lighting.touch_ui == TOUCH_UI_ON)
-	testing.expect(t, settings_row_label(13) == "TOUCH UI" &&
-		settings_row_value(&cfg, 13) == "ON")
+	testing.expect(t, settings_row_label(14) == "TOUCH UI" &&
+		settings_row_value(&cfg, 14) == "ON")
 	// graphics.cfg accepts the auto value.
 	base := graphics_params_from_lighting(&cfg.lighting)
 	p, ok := graphics_params_parse("touch_ui = 2\n", base)
@@ -215,11 +215,11 @@ test_menu_back_button :: proc(t: ^testing.T) {
 	cfg.menu_theme = 2
 	m: Menu_State
 	m.page = .Settings
-	x0, y0, x1, y1 := menu_settings_rect(2, 16)
+	x0, y0, x1, y1 := menu_settings_rect(2, 17)
 	tnx := ((x0 + x1) / 2 + 1) / 2
 	tny := (1 - (y0 + y1) / 2) / 2
 	_ = menu_touch_tap(&m, &cat, &cfg, tnx, tny)
-	testing.expect(t, m.settings_cursor == 16)
+	testing.expect(t, m.settings_cursor == 17)
 	act := menu_touch_tap(&m, &cat, &cfg, tnx + 0.05, tny)
 	testing.expect(t, act == .Content_Download)
 }

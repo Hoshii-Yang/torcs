@@ -1,3 +1,9 @@
 # Golden regression baseline (deterministic test driver, Jarama, cavallo-360)
 # Regenerate: ./build.sh golden && ./build/golden
-lap_time=162.850 top_speed=220.0km/h max_lateral=9.41m damage=156 steps=81450 hash=433eadd906ac353a
+# 2026-12-26 rebrush: track Z elevation fix iter2 (profil Hermite spline at
+# sub-step boundaries, upstream track3 semantics; Jarama has profil tangents).
+# Previous: lap_time=162.850 hash=433eadd906ac353a
+# 2026-12-26 rebrush iter3: lateral z from banking + road normal from
+# slope/banking (left/right wheels no longer same height on banked turns).
+# Previous iter2: lap_time=154.650 hash=0efc8a1dfd814bfe
+lap_time=143.900 top_speed=220.0km/h max_lateral=9.31m damage=65 steps=71975 hash=0efe39548b24880a

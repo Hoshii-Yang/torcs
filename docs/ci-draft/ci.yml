@@ -18,4 +18,4 @@ jobs:
         run: |
           ./build.sh golden
           ./build/golden | tee golden.out
-          grep -q 433eadd906ac353a golden.out
+          grep -q 0efe39548b24880a golden.out

@@ -24,13 +24,24 @@ surface_query :: proc(userdata: rawptr, x, y: f64) -> sim.Surface_Info {
 	b.last_s = q.s
 	seg := &b.tr.segments[q.segment_index]
 	surf := track.surface(b.tr, q.surface_name)
+	// Road plane z(s, lat) = z0(s) + tan(b)*lat has gradient slope along
+	// forward F=(cos h, sin h, 0) and tan(b) along left L=(-sin h, cos h, 0).
+	// Surface normal is perpendicular to both tangents F+slope*up and
+	// L+tan(b)*up (upward orientation), i.e. up - slope*F - tan(b)*L.
+	slope := q.slope
+	tan_b := math.tan(q.banking)
+	ch, sh := math.cos(q.heading), math.sin(q.heading)
+	nx := -slope * ch + tan_b * sh
+	ny := -slope * sh - tan_b * ch
+	nz := 1.0
+	nlen := math.sqrt(nx * nx + ny * ny + nz * nz)
 	info := sim.Surface_Info {
 		z = q.z,
 		k_friction = surf.friction,
 		k_roll_res = surf.rolling_resistance,
 		k_rebound = surf.rebound,
 		k_damage = surf.damage,
-		normal = {0, 0, 1},
+		normal = {nx / nlen, ny / nlen, nz / nlen},
 	}
 	// Barrier plane at the outer edge of side strip on the nearer side.
 	hw := b.tr.width / 2

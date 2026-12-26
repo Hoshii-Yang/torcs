@@ -53,6 +53,7 @@ vk_create_swapchain :: proc(st: ^Vk_State) -> bool {
 		([^]vk.SurfaceCapabilitiesKHR)(&caps)), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") {
 		return false
 	}
+	diag(fmt.tprintf("vk_create_swapchain: caps extent=%dx%d min=%dx%d max=%dx%d transform=%v alpha=%v usage=%v images=%d..%d", caps.currentExtent.width, caps.currentExtent.height, caps.minImageExtent.width, caps.minImageExtent.height, caps.maxImageExtent.width, caps.maxImageExtent.height, caps.currentTransform, caps.supportedCompositeAlpha, caps.supportedUsageFlags, caps.minImageCount, caps.maxImageCount))
 	extent := caps.currentExtent
 	if extent.width == ~u32(0) {
 		extent.width = clamp(u32(max(st.width, 1)), caps.minImageExtent.width, caps.maxImageExtent.width)
@@ -81,11 +82,14 @@ vk_create_swapchain :: proc(st: ^Vk_State) -> bool {
 		imageUsage = usage,
 		imageSharingMode = .EXCLUSIVE,
 		preTransform = caps.currentTransform,
-		compositeAlpha = {.OPAQUE},
+		compositeAlpha = .OPAQUE in caps.supportedCompositeAlpha ? {.OPAQUE} :
+			.INHERIT in caps.supportedCompositeAlpha ? {.INHERIT} :
+			.PRE_MULTIPLIED in caps.supportedCompositeAlpha ? {.PRE_MULTIPLIED} : {.POST_MULTIPLIED},
 		presentMode = st.present_mode,
 		clipped = true,
 		oldSwapchain = st.swapchain,
 	}
+	diag(fmt.tprintf("vk_create_swapchain: creating %dx%d count=%d format=%v present=%v", extent.width, extent.height, image_count, st.surface_format.format, st.present_mode))
 	new_swapchain: vk.SwapchainKHR
 	if !vk_check(vk.CreateSwapchainKHR(st.device, &info, nil, &new_swapchain),
 		"vkCreateSwapchainKHR") {
@@ -165,6 +169,7 @@ vk_create_swapchain :: proc(st: ^Vk_State) -> bool {
 		}
 		append(&st.render_finished, sem)
 	}
+	diag(fmt.tprintf("vk_create_swapchain: done %dx%d %d images", st.swap_w, st.swap_h, count))
 	fmt.printf("[rhi/vulkan] swapchain %dx%d, %d images\n", st.swap_w, st.swap_h, count)
 	return true
 }

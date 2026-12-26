@@ -14,6 +14,17 @@ GL_SKY_VS :: #load("shaders/sky_gl.vert", string)
 GL_SKY_FS :: #load("shaders/sky_gl.frag", string)
 GL_SHADOW_VS :: #load("shaders/shadow_gl.vert", string)
 GL_SHADOW_FS :: #load("shaders/shadow_gl.frag", string)
+GL_ENV_CONVERT_VS :: #load("shaders/env_convert_gl.vert", string)
+GL_ENV_CONVERT_FS :: #load("shaders/env_convert_gl.frag", string)
+
+@(private)
+Gl_Rt :: struct {
+	tex_id:     u32,
+	fbo:        u32,
+	depth_rb:   u32,
+	w, h:       int,
+	mip_levels: int,
+}
 
 @(private)
 Gl_State :: struct {
@@ -54,6 +65,12 @@ Gl_State :: struct {
 	rt_w, rt_h: int,
 	in_rt: bool,
 	blit_prog, blit_vao, blit_vbo: u32,
+	// Generic color render targets (dynamic FBO + depth renderbuffer per
+	// texture id); cur_fb_h is the active target height (top-origin y
+	// conversion in set_viewport_rect).
+	rt_targets: [dynamic]Gl_Rt,
+	cur_fb_h: int,
+	in_rt_pass: bool,
 }
 
 init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
@@ -75,6 +92,11 @@ init_gl46 :: proc(dev: ^Device, set_proc_address: gl.Set_Proc_Address_Type,
 	dev.destroy_program = gl_destroy_program
 	dev.begin_frame = gl_begin_frame
 	dev.begin_shadow_pass = gl_begin_shadow_pass
+	dev.create_render_target = gl_create_render_target
+	dev.begin_rt_pass = gl_begin_rt_pass
+	dev.end_rt_pass = gl_end_rt_pass
+	dev.set_viewport_rect = gl_set_viewport_rect
+	dev.generate_mips = gl_generate_mips
 	dev.begin_main_pass = gl_begin_main_pass
 	dev.set_render_scale = gl_set_render_scale
 	dev.begin_ui_pass = gl_begin_ui_pass
@@ -213,9 +235,83 @@ gl_destroy_texture :: proc(dev: ^Device, tex: ^Texture) {
 		if st.cur_tex1 == tex.id { st.cur_tex1 = 0 }
 		if st.shadow_tex_id == tex.id { st.shadow_tex_id = 0 }
 		if st.shadow_far_tex_id == tex.id { st.shadow_far_tex_id = 0 }
+		if st.env_tex_id == tex.id { st.env_tex_id = 0 }
+		// Free any RT FBO/depth renderbuffer attached to this texture.
+		for i in 0 ..< len(st.rt_targets) {
+			if st.rt_targets[i].tex_id == tex.id {
+				if st.rt_targets[i].fbo != 0 {
+					gl.DeleteFramebuffers(1, &st.rt_targets[i].fbo)
+				}
+				if st.rt_targets[i].depth_rb != 0 {
+					gl.DeleteRenderbuffers(1, &st.rt_targets[i].depth_rb)
+				}
+				ordered_remove(&st.rt_targets, i)
+				break
+			}
+		}
 		gl.DeleteTextures(1, &tex.id)
 		tex.id = 0
 	}
+}
+
+// Generic RGBA8 color render target + 32-bit depth renderbuffer. Mutable
+// mip storage allocated per level (glTexImage2D), LINEAR mip sampling,
+// REPEAT wrap (equirect horizontal wrap).
+@(private)
+gl_create_render_target :: proc(dev: ^Device, w, h, mip_levels: int) -> Texture {
+	if w <= 0 || h <= 0 || mip_levels < 1 { return {} }
+	max_levels := 1
+	for dim := max(w, h); dim > 1; dim /= 2 { max_levels += 1 }
+	levels := min(mip_levels, max_levels)
+
+	st := gl_state(dev)
+	id: u32
+	gl.GenTextures(1, &id)
+	gl.BindTexture(gl.TEXTURE_2D, id)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER,
+		levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
+	lw, lh := w, h
+	for level in 0 ..< levels {
+		gl.TexImage2D(gl.TEXTURE_2D, i32(level), gl.RGBA8, i32(lw), i32(lh),
+			0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
+		lw = max(lw / 2, 1)
+		lh = max(lh / 2, 1)
+	}
+
+	depth_rb: u32
+	gl.GenRenderbuffers(1, &depth_rb)
+	gl.BindRenderbuffer(gl.RENDERBUFFER, depth_rb)
+	gl.RenderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT32F,
+		i32(w), i32(h))
+
+	fbo: u32
+	gl.GenFramebuffers(1, &fbo)
+	gl.BindFramebuffer(gl.FRAMEBUFFER, fbo)
+	gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
+		gl.TEXTURE_2D, id, 0)
+	gl.FramebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT,
+		gl.RENDERBUFFER, depth_rb)
+	gl.DrawBuffer(gl.COLOR_ATTACHMENT0)
+	gl.ReadBuffer(gl.COLOR_ATTACHMENT0)
+	ok := gl.CheckFramebufferStatus(gl.FRAMEBUFFER) ==
+		gl.FRAMEBUFFER_COMPLETE
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.BindRenderbuffer(gl.RENDERBUFFER, 0)
+	gl.BindTexture(gl.TEXTURE_2D, 0)
+	st.cur_tex0 = 0
+	if !ok {
+		fmt.eprintf("[rhi/gl] render-target FBO incomplete (%dx%d)\n", w, h)
+		gl.DeleteFramebuffers(1, &fbo)
+		gl.DeleteRenderbuffers(1, &depth_rb)
+		gl.DeleteTextures(1, &id)
+		return {}
+	}
+	append(&st.rt_targets, Gl_Rt{tex_id = id, fbo = fbo,
+		depth_rb = depth_rb, w = w, h = h, mip_levels = levels})
+	return Texture{id = id, width = w, height = h}
 }
 
 @(private)
@@ -276,6 +372,7 @@ gl_create_program_kind :: proc(dev: ^Device, kind: Program_Kind) -> (Program, bo
 	case .Client: return gl_create_program(dev, GL_CLIENT_VS, GL_CLIENT_FS)
 	case .Sky: return gl_create_program(dev, GL_SKY_VS, GL_SKY_FS)
 	case .Shadow_Depth: return gl_create_program(dev, GL_SHADOW_VS, GL_SHADOW_FS)
+	case .Env_Convert: return gl_create_program(dev, GL_ENV_CONVERT_VS, GL_ENV_CONVERT_FS)
 	}
 	return {}, false
 }
@@ -307,6 +404,9 @@ gl_begin_frame :: proc(dev: ^Device, r, g, b, a: f32) {
 	st := gl_state(dev)
 	st.clear = {r, g, b, a}
 	st.in_shadow_pass = false
+	st.in_rt_pass = false
+	st.cur_fb_h = st.height
+	gl.Disable(gl.SCISSOR_TEST)
 }
 
 @(private)
@@ -320,10 +420,92 @@ gl_begin_shadow_pass :: proc(dev: ^Device, shadow_tex: ^Texture) {
 		gl.TEXTURE_2D, shadow_tex.id, 0)
 	gl.DrawBuffer(gl.NONE)
 	gl.ReadBuffer(gl.NONE)
+	gl.Disable(gl.SCISSOR_TEST)
 	gl.Viewport(0, 0, i32(shadow_tex.width), i32(shadow_tex.height))
 	gl.ClearDepth(1)
 	gl.Clear(gl.DEPTH_BUFFER_BIT)
 	st.in_shadow_pass = true
+	st.in_rt_pass = false
+}
+
+// ---- generic color render target (face atlas / equirect) ----
+
+@(private)
+gl_rt_find :: proc(st: ^Gl_State, tex_id: u32) -> int {
+	for e, i in st.rt_targets {
+		if e.tex_id == tex_id { return i }
+	}
+	return -1
+}
+
+@(private)
+gl_begin_rt_pass :: proc(dev: ^Device, tex: ^Texture, clear: bool, r, g, b, a: f32) {
+	st := gl_state(dev)
+	if st == nil || tex == nil || tex.id == 0 { return }
+	idx := gl_rt_find(st, tex.id)
+	if idx < 0 { return }
+	rt := st.rt_targets[idx]
+	// Opening a RT ends any shadow pass (GL shadow pass is only FBO state).
+	st.in_shadow_pass = false
+	gl.BindFramebuffer(gl.FRAMEBUFFER, rt.fbo)
+	gl.DrawBuffer(gl.COLOR_ATTACHMENT0)
+	gl.ReadBuffer(gl.COLOR_ATTACHMENT0)
+	gl.Viewport(0, 0, i32(rt.w), i32(rt.h))
+	gl.Scissor(0, 0, i32(rt.w), i32(rt.h))
+	gl.Disable(gl.SCISSOR_TEST)
+	st.cur_fb_h = rt.h
+	st.in_rt_pass = true
+	// Depth is always cleared; glClear honors both masks.
+	gl.DepthMask(true)
+	st.cur_depth_mask = true
+	if clear {
+		gl.ColorMask(true, true, true, true)
+		st.cur_no_color = false
+		gl.ClearColor(r, g, b, a)
+	}
+	gl.ClearDepth(1)
+	if clear {
+		gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+	} else {
+		gl.Clear(gl.DEPTH_BUFFER_BIT)
+	}
+}
+
+@(private)
+gl_end_rt_pass :: proc(dev: ^Device) {
+	st := gl_state(dev)
+	if st == nil { return }
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.Disable(gl.SCISSOR_TEST)
+	gl.Viewport(0, 0, i32(st.width), i32(st.height))
+	st.cur_fb_h = st.height
+	st.in_rt_pass = false
+}
+
+// y is measured from the top edge (row 0 = top); GL's origin is bottom-left.
+@(private)
+gl_set_viewport_rect :: proc(dev: ^Device, x, y, w, h: int) {
+	st := gl_state(dev)
+	if st == nil { return }
+	fb_h := st.cur_fb_h > 0 ? st.cur_fb_h : st.height
+	gy := fb_h - y - h
+	gl.Viewport(i32(x), i32(gy), i32(w), i32(h))
+	gl.Scissor(i32(x), i32(gy), i32(w), i32(h))
+	gl.Enable(gl.SCISSOR_TEST)
+}
+
+@(private)
+gl_generate_mips :: proc(dev: ^Device, tex: ^Texture) {
+	st := gl_state(dev)
+	if st == nil || tex == nil || tex.id == 0 { return }
+	idx := gl_rt_find(st, tex.id)
+	if idx < 0 || st.rt_targets[idx].mip_levels <= 1 { return }
+	// Preserve the texture-unit-0 binding cache around the bind.
+	old := st.cur_tex0
+	gl.ActiveTexture(gl.TEXTURE0)
+	gl.BindTexture(gl.TEXTURE_2D, tex.id)
+	gl.GenerateMipmap(gl.TEXTURE_2D)
+	gl.BindTexture(gl.TEXTURE_2D, old)
 }
 
 @(private)
@@ -334,15 +516,19 @@ gl_begin_main_pass :: proc(dev: ^Device) {
 		gl.BindFramebuffer(gl.FRAMEBUFFER, st.rt_fbo)
 		gl.Viewport(0, 0, i32(st.rt_w), i32(st.rt_h))
 		st.in_rt = true
+		st.cur_fb_h = st.rt_h
 	} else {
 		gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
 		gl.Viewport(0, 0, i32(st.width), i32(st.height))
 		st.in_rt = false
+		st.cur_fb_h = st.height
 	}
+	gl.Disable(gl.SCISSOR_TEST)
 	gl.ClearColor(st.clear.r, st.clear.g, st.clear.b, st.clear.a)
 	gl.ClearDepth(1)
 	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 	st.in_shadow_pass = false
+	st.in_rt_pass = false
 }
 
 
@@ -474,6 +660,14 @@ gl_shutdown :: proc(dev: ^Device) {
 		for e in st.vao_cache { vao := e.vao; gl.DeleteVertexArrays(1, &vao) }
 		delete(st.vao_cache)
 		if st.shadow_fbo != 0 { gl.DeleteFramebuffers(1, &st.shadow_fbo) }
+		for rt in st.rt_targets {
+			if rt.fbo != 0 { f := rt.fbo; gl.DeleteFramebuffers(1, &f) }
+			if rt.depth_rb != 0 {
+				rb := rt.depth_rb
+				gl.DeleteRenderbuffers(1, &rb)
+			}
+		}
+		delete(st.rt_targets)
 		gl_destroy_rt(st)
 		if st.blit_prog != 0 { gl.DeleteProgram(st.blit_prog) }
 		if st.blit_vao != 0 { gl.DeleteVertexArrays(1, &st.blit_vao) }

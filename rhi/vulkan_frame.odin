@@ -128,8 +128,10 @@ vk_begin_frame_windowed :: proc(dev: ^Device, r, g, b, a: f32) {
 		if !vk_create_swapchain(st) { return }
 	}
 	frame := &st.frames[st.frame_index]
+	diag("begin_frame_windowed: wait fence")
 	vk.WaitForFences(st.device, 1, &frame.fence, true, ~u64(0))
 	vk_process_pending_destroys(st, st.frame_index)
+	diag("begin_frame_windowed: acquire")
 	res := vk.AcquireNextImageKHR(st.device, st.swapchain, ~u64(0),
 		frame.image_available, 0, &st.image_index)
 	if res == .ERROR_OUT_OF_DATE_KHR {
@@ -155,6 +157,7 @@ vk_begin_frame_windowed :: proc(dev: ^Device, r, g, b, a: f32) {
 		vk.QueueSubmit(st.queue, 1, &empty, frame.fence)
 		return
 	}
+	diag(fmt.tprintf("begin_frame_windowed: acquired image %d, cmd begin ok", st.image_index))
 	st.frame_open = true
 	st.main_fb = st.swap_framebuffers[st.image_index]
 	st.main_w, st.main_h = st.swap_w, st.swap_h
@@ -204,6 +207,7 @@ vk_begin_shadow_pass :: proc(dev: ^Device, shadow_tex: ^Texture) {
 	}
 	vk.CmdBeginRenderPass(st.cmd, &rp_begin, .INLINE)
 	st.pass_open = true
+	diag("begin_shadow_pass: begun")
 }
 
 @(private)
@@ -218,6 +222,142 @@ vk_begin_main_pass :: proc(dev: ^Device) {
 	vk_begin_render_pass(st, st.main_fb, st.main_w, st.main_h,
 		st.clear.r, st.clear.g, st.clear.b, st.clear.a)
 	st.pass_open = true
+	diag("begin_main_pass: render pass begun")
+}
+
+// ---------------------------------------------------------- color RT pass ----
+
+// Generic color render-target pass. Ends an open shadow pass first.
+// clear=false uses the LOAD render pass (atlas cell amortization).
+@(private)
+vk_begin_rt_pass :: proc(dev: ^Device, tex: ^Texture, clear: bool, r, g, b, a: f32) {
+	st := vk_state(dev)
+	if !st.frame_open || tex == nil || tex.id == 0 { return }
+	if int(tex.id) >= len(st.textures) { return }
+	vt := st.textures[tex.id]
+	if !vt.is_rt { return }
+	if st.pass_open {
+		vk.CmdEndRenderPass(st.cmd)
+		st.pass_open = false
+	}
+	rp := clear ? st.rt_render_pass_clear : st.rt_render_pass_load
+	fb := clear ? vt.fb_clear : vt.fb_load
+	if rp == 0 || fb == 0 { return }
+	clears := [2]vk.ClearValue{
+		{color = {float32 = {r, g, b, a}}},
+		{depthStencil = {depth = 1, stencil = 0}},
+	}
+	rp_begin := vk.RenderPassBeginInfo{
+		sType = .RENDER_PASS_BEGIN_INFO,
+		renderPass = rp,
+		framebuffer = fb,
+		renderArea = {offset = {0, 0}, extent = {u32(vt.w), u32(vt.h)}},
+		clearValueCount = 2,
+		pClearValues = &clears[0],
+	}
+	vk.CmdBeginRenderPass(st.cmd, &rp_begin, .INLINE)
+	viewport := vk.Viewport{x = 0, y = 0, width = f32(vt.w), height = f32(vt.h),
+		minDepth = 0, maxDepth = 1}
+	vk.CmdSetViewport(st.cmd, 0, 1, &viewport)
+	scissor := vk.Rect2D{offset = {0, 0}, extent = {u32(vt.w), u32(vt.h)}}
+	vk.CmdSetScissor(st.cmd, 0, 1, &scissor)
+	st.pass_open = true
+}
+
+@(private)
+vk_end_rt_pass :: proc(dev: ^Device) {
+	st := vk_state(dev)
+	if st == nil { return }
+	if st.pass_open {
+		vk.CmdEndRenderPass(st.cmd)
+		st.pass_open = false
+	}
+}
+
+// Viewport+scissor sub-rect for atlas cells. y is top-origin, which is
+// Vulkan's native framebuffer convention (no flip needed).
+@(private)
+vk_set_viewport_rect :: proc(dev: ^Device, x, y, w, h: int) {
+	st := vk_state(dev)
+	if st == nil || !st.frame_open || w <= 0 || h <= 0 { return }
+	viewport := vk.Viewport{x = f32(x), y = f32(y), width = f32(w), height = f32(h),
+		minDepth = 0, maxDepth = 1}
+	vk.CmdSetViewport(st.cmd, 0, 1, &viewport)
+	scissor := vk.Rect2D{offset = {i32(x), i32(y)}, extent = {u32(w), u32(h)}}
+	vk.CmdSetScissor(st.cmd, 0, 1, &scissor)
+}
+
+@(private)
+vk_image_barrier_level :: proc(cmd: vk.CommandBuffer, img: vk.Image,
+	level: u32, old_layout, new_layout: vk.ImageLayout,
+	src_stage, dst_stage: vk.PipelineStageFlags,
+	src_access, dst_access: vk.AccessFlags) {
+	barrier := vk.ImageMemoryBarrier{
+		sType = .IMAGE_MEMORY_BARRIER,
+		srcAccessMask = src_access,
+		dstAccessMask = dst_access,
+		oldLayout = old_layout,
+		newLayout = new_layout,
+		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		image = img,
+		subresourceRange = {aspectMask = {.COLOR}, baseMipLevel = level,
+			levelCount = 1, layerCount = 1},
+	}
+	vk.CmdPipelineBarrier(cmd, src_stage, dst_stage, {}, 0, nil, 0, nil, 1, &barrier)
+}
+
+// Mip chain for a RT texture, recorded after end_rt_pass in the current
+// command buffer. Level 0 starts in SHADER_READ_ONLY_OPTIMAL (RT pass
+// finalLayout) and every level starts SHADER_READ_ONLY from creation;
+// each level is blitted from the previous one and left SHADER_READ_ONLY.
+@(private)
+vk_generate_mips :: proc(dev: ^Device, tex: ^Texture) {
+	st := vk_state(dev)
+	if st == nil || tex == nil || tex.id == 0 { return }
+	if int(tex.id) >= len(st.textures) { return }
+	t := st.textures[tex.id]
+	if !t.is_rt || t.mip_levels <= 1 { return }
+	if !st.frame_open { return }
+	levels := t.mip_levels
+	// Source scope: wait for color attachment writes (the RT pass) and any
+	// prior fragment/transfer activity before starting the blit chain.
+	src_stage: vk.PipelineStageFlags = {.COLOR_ATTACHMENT_OUTPUT, .FRAGMENT_SHADER, .TRANSFER}
+	src_access: vk.AccessFlags = {.COLOR_ATTACHMENT_WRITE, .SHADER_READ,
+		.TRANSFER_WRITE, .TRANSFER_READ}
+	mip_w, mip_h := t.w, t.h
+	for level in 1 ..< levels {
+		prev := u32(level - 1)
+		cur := u32(level)
+		// level-1: SHADER_READ_ONLY -> TRANSFER_SRC
+		vk_image_barrier_level(st.cmd, t.img, prev,
+			.SHADER_READ_ONLY_OPTIMAL, .TRANSFER_SRC_OPTIMAL,
+			src_stage, {.TRANSFER}, src_access, {.TRANSFER_READ})
+		// level i: SHADER_READ_ONLY -> TRANSFER_DST
+		vk_image_barrier_level(st.cmd, t.img, cur,
+			.SHADER_READ_ONLY_OPTIMAL, .TRANSFER_DST_OPTIMAL,
+			src_stage, {.TRANSFER}, src_access, {.TRANSFER_WRITE})
+		next_w := max(mip_w / 2, 1)
+		next_h := max(mip_h / 2, 1)
+		blit := vk.ImageBlit{
+			srcSubresource = {aspectMask = {.COLOR}, mipLevel = prev, layerCount = 1},
+			srcOffsets = {{0, 0, 0}, {i32(mip_w), i32(mip_h), 1}},
+			dstSubresource = {aspectMask = {.COLOR}, mipLevel = cur, layerCount = 1},
+			dstOffsets = {{0, 0, 0}, {i32(next_w), i32(next_h), 1}},
+		}
+		vk.CmdBlitImage(st.cmd, t.img, .TRANSFER_SRC_OPTIMAL,
+			t.img, .TRANSFER_DST_OPTIMAL, 1, &blit, .LINEAR)
+		// level-1: TRANSFER_SRC -> SHADER_READ_ONLY
+		vk_image_barrier_level(st.cmd, t.img, prev,
+			.TRANSFER_SRC_OPTIMAL, .SHADER_READ_ONLY_OPTIMAL,
+			{.TRANSFER}, {.FRAGMENT_SHADER}, {.TRANSFER_READ}, {.SHADER_READ})
+		// level i: TRANSFER_DST -> SHADER_READ_ONLY (also makes the next
+		// iteration start from SHADER_READ_ONLY and readies the last level).
+		vk_image_barrier_level(st.cmd, t.img, cur,
+			.TRANSFER_DST_OPTIMAL, .SHADER_READ_ONLY_OPTIMAL,
+			{.TRANSFER}, {.FRAGMENT_SHADER}, {.TRANSFER_WRITE}, {.SHADER_READ})
+		mip_w, mip_h = next_w, next_h
+	}
 }
 
 // end_frame: submit + present (windowed) or submit + wait (offscreen).
@@ -242,6 +382,7 @@ vk_flush_frame :: proc(dev: ^Device) {
 @(private)
 vk_submit_and_present :: proc(st: ^Vk_State, capture_staging: ^vk.Buffer) {
 	frame := &st.frames[st.frame_index]
+	diag("submit: EndCommandBuffer")
 	if !vk_check(vk.EndCommandBuffer(st.cmd), "vkEndCommandBuffer") {
 		st.frame_open = false
 		return
@@ -259,6 +400,7 @@ vk_submit_and_present :: proc(st: ^Vk_State, capture_staging: ^vk.Buffer) {
 		submit.signalSemaphoreCount = 1
 		submit.pSignalSemaphores = &st.render_finished[st.image_index]
 	}
+	diag("submit: QueueSubmit")
 	if !vk_check(vk.QueueSubmit(st.queue, 1, &submit, frame.fence),
 		"vkQueueSubmit(frame)") {
 		st.frame_open = false
@@ -274,7 +416,9 @@ vk_submit_and_present :: proc(st: ^Vk_State, capture_staging: ^vk.Buffer) {
 			pSwapchains = &st.swapchain,
 			pImageIndices = &st.image_index,
 		}
+		diag("submit: QueuePresentKHR")
 		res := vk.QueuePresentKHR(st.queue, &present)
+		diag(fmt.tprintf("submit: present result %v", res))
 		if res == .ERROR_OUT_OF_DATE_KHR || res == .SUBOPTIMAL_KHR {
 			st.swapchain_dirty = true
 		} else if res != .SUCCESS {

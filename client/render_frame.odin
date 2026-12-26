@@ -29,9 +29,11 @@ Render_Params :: struct {
 	delta:          f64,
 	delta_valid:    bool,
 	screenshot:     string,
+	record_dir:     string,
 	take_shot:      bool,
 	touch:          ^Touch_State, // alpha 1.0.3 virtual buttons
 	touch_active:   bool, // alpha 1.0.4 resolved off/on/auto
+	frame:          int, // diag: first-frame substep logging
 }
 
 render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
@@ -51,7 +53,9 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		}
 	}
 	clear := lighting.enabled ? lighting.fog_color : [3]f32{0.45, 0.65, 0.85}
+	if rp.frame < 2 { diag_log("render: begin_frame win=%dx%d scale=%.2f", rp.win_w, rp.win_h, lighting.render_scale) }
 	dev.begin_frame(dev, clear.x, clear.y, clear.z, 1)
+	if rp.frame < 2 { diag_log("render: begin_frame ok, uniforms+shadow") }
 
 	proj := mat_perspective(math.to_radians(f32(60)), f32(rp.win_w)/f32(max(rp.win_h, 1)), 0.1, 6000)
 	view: Mat4
@@ -105,7 +109,10 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	sess.stat_draws = 0
 	sess.stat_tris = 0
 	sess.stat_shadow_draws = 0
-	model := mat_translate_rotz(model_pos.x, model_pos.y, model_pos.z, f32(rst.yaw))
+	sess.stat_dyn_draws = 0
+	model := mat_car_model(car_pos, f32(rst.yaw),
+		f32(rst.pitch) * lighting.car_attitude,
+		f32(rst.roll) * lighting.car_attitude, f32(rst.stat_gc.z))
 
 	if shadows_on {
 		draw_shadow_cascade(rend, sess, light_vp, &sess.shadow_tex,
@@ -116,7 +123,18 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		}
 	}
 	timings.t_shadow1 = perf_now()
+	dyn_ready := false
+	if lighting.dyn_refl && lit {
+		center := [3]f32{model_pos.x, model_pos.y, model_pos.z + 0.5}
+		dyn_ready = dynenv_update(rend, sess, lighting, &fu, center, draw_scene, lit,
+			rp.paused || rp.show_menu)
+	}
+	if dyn_ready && dev.set_env_texture != nil {
+		dev.set_env_texture(dev, &sess.dynenv.equirect)
+	}
+	if rp.frame < 2 { diag_log("render: shadow done, begin_main_pass") }
 	dev.begin_main_pass(dev)
+	if rp.frame < 2 { diag_log("render: main pass, sky+scene") }
 
 	if lit {
 		// Sky dome: rotation-only view, far plane, no depth write.
@@ -272,6 +290,7 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		}
 	}
 
+	if rp.frame < 2 { diag_log("render: scene+car done, ui/menu") }
 	timings.t_main1 = perf_now()
 	// Composite scaled 3D to native FB; everything below (dashboard,
 	// touch UI, menu) is native resolution.
@@ -319,6 +338,16 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		draw_main_menu(dev, &rend.pipe, rend.prog, rp.menu, cat, rp.cfg, rp.win_w, rp.win_h)
 	}
 
+	if rp.record_dir != "" {
+		if rp.frame == 0 && !os.exists(rp.record_dir) {
+			if err := os.make_directory(rp.record_dir); err != nil {
+				fmt.eprintf("[client] record dir create failed: %s (%v)\n",
+					rp.record_dir, err)
+			}
+		}
+		save_ppm(dev, fmt.tprintf("%s/frame_%04d.ppm",
+			rp.record_dir, rp.frame))
+	}
 	if rp.take_shot {
 		save_ppm(dev, rp.screenshot)
 		q := track.query(sess.tr, rst.pos.x, rst.pos.y, rlast_s)
@@ -326,7 +355,9 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			rp.screenshot, speed_kmh, rst.pos.x, rst.pos.y, q.s, q.lateral)
 	}
 	timings.t_hud1 = perf_now()
+	if rp.frame < 2 { diag_log("render: end_frame (submit+present)") }
 	dev.end_frame(dev)
+	if rp.frame < 2 { diag_log("render: end_frame ok") }
 	timings.t_present1 = perf_now()
 }
 

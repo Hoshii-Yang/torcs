@@ -83,7 +83,14 @@ load :: proc(root: ^params.Node, allocator := context.allocator) -> (^Track, Err
 	}
 	cur_surface := tr.surface_name
 	cur_z := 0.0
+	cur_grade := 0.0
+	grade_known := false
+	cur_z_left := 0.0
+	cur_z_right := 0.0
+	cur_z_end_left := 0.0
+	cur_z_end_right := 0.0
 	cur_banking := 0.0
+	cur_tangent_end := 0.0
 	for node in kids {
 		seg: Segment
 		seg.name = strings.clone(node.name, allocator)
@@ -103,15 +110,101 @@ load :: proc(root: ^params.Node, allocator := context.allocator) -> (^Track, Err
 			seg.end_radius = params.get_num(node, "end radius", seg.radius)
 			seg.length = (seg.radius + seg.end_radius) / 2 * seg.arc
 		}
-		seg.z_start = params.get_num(node, "z start", cur_z)
-		seg.z_end = params.get_num(node, "z end", seg.z_start)
-		seg.banking_start = params.get_num(node, "banking start", cur_banking)
-		seg.banking_end = params.get_num(node, "banking end", seg.banking_start)
+		// Elevation, replicating upstream track3.cpp: grade carries over
+		// from the previous segment; presence is checked with params.has
+		// (grade 0 is meaningful and must not be confused with missing).
+		if params.has(node, "grade") {
+			cur_grade = params.get_num(node, "grade", 0)
+			grade_known = true
+		}
+		zsl := params.get_num(node, "z start left", cur_z_left)
+		zsr := params.get_num(node, "z start right", cur_z_right)
+		zel := params.get_num(node, "z end left", cur_z_end_left)
+		zer := params.get_num(node, "z end right", cur_z_end_right)
+		has_zsl := params.has(node, "z start left")
+		has_zsr := params.has(node, "z start right")
+		has_zel_end := params.has(node, "z end left")
+		has_zer_end := params.has(node, "z end right")
+
+		// z_start priority: explicit "z start" > explicit left/right average
+		// > carried centreline z (cur_z). The last fallback matters for the
+		// first segment (or any segment without start elevation fields).
+		if params.has(node, "z start") {
+			seg.z_start = params.get_num(node, "z start", cur_z)
+			zsl = seg.z_start
+			zsr = seg.z_start
+		} else if has_zsl || has_zsr {
+			seg.z_start = (zsl + zsr) / 2
+		} else {
+			seg.z_start = cur_z
+			zsl = seg.z_start
+			zsr = seg.z_start
+		}
+		seg.z_start_left = zsl
+		seg.z_start_right = zsr
+
+		// z_end priority: explicit "z end" > grade-derived z_start+length*grade
+		// > average of carried z end left/right. Without an explicit z end,
+		// missing left/right fields take z_end itself so grade-encoded tracks
+		// do not keep stale/zero side elevations.
+		if params.has(node, "z end") {
+			seg.z_end = params.get_num(node, "z end", seg.z_start)
+		} else if grade_known {
+			seg.z_end = seg.z_start + seg.length * cur_grade
+		} else {
+			seg.z_end = (zel + zer) / 2
+		}
+		if params.has(node, "z end") {
+			zel = seg.z_end
+			zer = seg.z_end
+		} else {
+			if !has_zel_end {
+				zel = seg.z_end
+			}
+			if !has_zer_end {
+				zer = seg.z_end
+			}
+		}
+		seg.z_end_left = zel
+		seg.z_end_right = zer
+		// Banking priority: explicit "banking start/end" > cross-slope derived
+		// from explicit left/right z fields (atan2(z_left-z_right, width)) >
+		// carried banking. Deriving ONLY when this segment has explicit side
+		// elevation fields avoids overwriting carried banking with 0 on
+		// grade-encoded segments whose left/right elevations equal z_start/z_end.
+		if params.has(node, "banking start") {
+			seg.banking_start = params.get_num(node, "banking start", cur_banking)
+		} else if has_zsl || has_zsr {
+			seg.banking_start = math.atan2(seg.z_start_left - seg.z_start_right, tr.width)
+		} else {
+			seg.banking_start = cur_banking
+		}
+		if params.has(node, "banking end") {
+			seg.banking_end = params.get_num(node, "banking end", seg.banking_start)
+		} else if has_zel_end || has_zer_end {
+			seg.banking_end = math.atan2(seg.z_end_left - seg.z_end_right, tr.width)
+		} else {
+			seg.banking_end = seg.banking_start
+		}
 		if s := params.get_str(node, "surface", ""); len(s) > 0 {
 			cur_surface = s
 		}
 		seg.surface_name = strings.clone(cur_surface, allocator)
 		seg.profil_steps_length = params.get_num(node, "profil steps length", tr.profil_steps_length)
+
+		// Longitudinal profile (upstream track3.cpp:961-1000): default is
+		// "spline". For a spline the start tangent carries the previous
+		// segment's end tangent (stgtl = etgtl); explicit centre tangents win,
+		// otherwise left/right variants are combined (see read_profil_tangent).
+		seg.profil_spline = params.get_str(node, "profil", "spline") == "spline"
+		if seg.profil_spline {
+			seg.tangent_start = read_profil_tangent(node, "profil start tangent", cur_tangent_end)
+			seg.tangent_end = read_profil_tangent(node, "profil end tangent", cur_tangent_end)
+		} else {
+			slope := seg.length > 0 ? (seg.z_end - seg.z_start) / seg.length : 0
+			seg.tangent_start = slope
+			seg.tangent_end = slope
+		}
 
 		seg.left_side = read_strip_or(node, "Left Side", tr.left_side, allocator)
 		seg.left_border = read_strip_or(node, "Left Border", tr.left_border, allocator)
@@ -122,7 +215,12 @@ load :: proc(root: ^params.Node, allocator := context.allocator) -> (^Track, Err
 
 		append(&tr.segments, seg)
 		cur_z = seg.z_end
+		cur_z_left = seg.z_end_left
+		cur_z_right = seg.z_end_right
+		cur_z_end_left = zel
+		cur_z_end_right = zer
 		cur_banking = seg.banking_end
+		cur_tangent_end = seg.tangent_end
 	}
 
 	expand_geometry(tr)
@@ -208,6 +306,62 @@ read_strip_or :: proc(
 	return out
 }
 
+// read_profil_tangent resolves one profile tangent (dz/ds ratio) in priority
+// order: explicit centre value > left/right values (average when both exist;
+// when only one side is given we use that side alone rather than averaging
+// with `carry`, which would halve an explicit one-sided slope) > `carry`.
+@(private)
+read_profil_tangent :: proc(node: ^params.Node, base: string, carry: f64) -> f64 {
+	if params.has(node, base) {
+		return params.get_num(node, base, carry)
+	}
+	lk := strings.concatenate({base, " left"}, context.temp_allocator)
+	rk := strings.concatenate({base, " right"}, context.temp_allocator)
+	has_l := params.has(node, lk)
+	has_r := params.has(node, rk)
+	if has_l && has_r {
+		return (params.get_num(node, lk, carry) + params.get_num(node, rk, carry)) / 2
+	} else if has_l {
+		return params.get_num(node, lk, carry)
+	} else if has_r {
+		return params.get_num(node, rk, carry)
+	}
+	return carry
+}
+
+// track_spline is upstream TrackSpline (trackutil.cpp:78): cubic Hermite on
+// parameter t in [0, 1] with end values p0, p1 and end tangents T0 = t0*dLen,
+// T1 = t1*dLen (i.e. tangent slopes already multiplied by segment length).
+@(private)
+track_spline :: proc(p0, p1, t0, t1, t: f64) -> f64 {
+	t2 := t * t
+	t3 := t * t2
+	h1 := 3 * t2 - 2 * t3
+	h0 := 1 - h1
+	h2 := t3 - 2 * t2 + t
+	h3 := t3 - t2
+	return h0 * p0 + h1 * p1 + h2 * t0 + h3 * t1
+}
+
+// track_spline_dzds returns dz/ds of the segment Hermite at parameter frac:
+// (dTrackSpline/dfrac) / seg.length. For a linear profile (tangent = mean
+// slope) both the spline and its derivative reduce to the straight line.
+@(private)
+track_spline_dzds :: proc(seg: ^Segment, frac: f64) -> f64 {
+	if seg.length <= 0 {
+		return 0
+	}
+	t2 := frac * frac
+	// Derivatives of h0 = 1-(3t^2-2t^3), h2 = t^3-2t^2+t, h3 = t^3-t^2.
+	dh1 := 6 * frac - 6 * t2
+	dh0 := -dh1
+	dh2 := 3 * t2 - 4 * frac + 1
+	dh3 := 3 * t2 - 2 * frac
+	t1 := seg.tangent_start * seg.length
+	t2_tan := seg.tangent_end * seg.length
+	return (dh0 * seg.z_start + dh1 * seg.z_end + dh2 * t1 + dh3 * t2_tan) / seg.length
+}
+
 // expand_geometry integrates the centreline segment by segment, replicating
 // the upstream sub-step scheme (see package comment).
 @(private)
@@ -246,8 +400,10 @@ expand_geometry :: proc(tr: ^Track) {
 					length        = piece_s_len,
 					start_pos     = pos,
 					start_heading = heading,
-					z_start       = lerp(seg.z_start, seg.z_end, frac0),
-					z_end         = lerp(seg.z_start, seg.z_end, frac1),
+					z_start       = track_spline(seg.z_start, seg.z_end, seg.tangent_start * seg.length, seg.tangent_end * seg.length, frac0),
+					z_end         = track_spline(seg.z_start, seg.z_end, seg.tangent_start * seg.length, seg.tangent_end * seg.length, frac1),
+					dz_start      = track_spline_dzds(&seg, frac0),
+					dz_end        = track_spline_dzds(&seg, frac1),
 					banking_start = lerp(seg.banking_start, seg.banking_end, frac0),
 					banking_end   = lerp(seg.banking_start, seg.banking_end, frac1),
 					arc_length    = piece_s_len,
@@ -282,8 +438,10 @@ expand_geometry :: proc(tr: ^Track) {
 					length        = piece_s_len,
 					start_pos     = pos,
 					start_heading = heading,
-					z_start       = lerp(seg.z_start, seg.z_end, frac0),
-					z_end         = lerp(seg.z_start, seg.z_end, frac1),
+					z_start       = track_spline(seg.z_start, seg.z_end, seg.tangent_start * seg.length, seg.tangent_end * seg.length, frac0),
+					z_end         = track_spline(seg.z_start, seg.z_end, seg.tangent_start * seg.length, seg.tangent_end * seg.length, frac1),
+					dz_start      = track_spline_dzds(&seg, frac0),
+					dz_end        = track_spline_dzds(&seg, frac1),
 					banking_start = lerp(seg.banking_start, seg.banking_end, frac0),
 					banking_end   = lerp(seg.banking_start, seg.banking_end, frac1),
 					center        = center,

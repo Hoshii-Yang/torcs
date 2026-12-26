@@ -25,7 +25,8 @@ Query_Result :: struct {
 	distance:      f64, // Euclidean distance to the centreline point
 	pos:           Vec2, // closest centreline point
 	heading:       f64, // centreline heading there, rad
-	z:             f64, // centreline elevation there, m
+	z:             f64, // surface elevation at (lateral), m
+	slope:         f64, // longitudinal dz/ds along centreline
 	banking:       f64, // rad
 	surface_name:  string, // surface under the query point (borrowed)
 	friction:      f64,
@@ -105,8 +106,11 @@ query :: proc(tr: ^Track, x, y: f64, hint_s: f64 = -1) -> Query_Result {
 			best.pos = closest
 			best.heading = heading
 			best.lateral = dot(p - closest, left_normal(heading))
-			best.z = lerp(piece.z_start, piece.z_end, frac)
+			// Upstream track3.cpp semantics: spline z is sampled at piece
+			// boundaries (expand_geometry); inside a piece z is linear.
 			best.banking = lerp(piece.banking_start, piece.banking_end, frac)
+			best.z = lerp(piece.z_start, piece.z_end, frac) + math.tan(best.banking) * best.lateral
+			best.slope = lerp(piece.dz_start, piece.dz_end, frac)
 		}
 	}
 
@@ -156,6 +160,7 @@ Point_At :: struct {
 	pos:           Vec2,
 	heading:       f64,
 	z:             f64,
+	slope:         f64,
 	banking:       f64,
 	segment_index: int,
 }
@@ -204,11 +209,13 @@ point_at :: proc(tr: ^Track, s_in: f64, lateral: f64 = 0) -> Point_At {
 			pos = piece.center - left_normal(heading) * (piece.sign * piece.radius)
 		}
 		pos += left_normal(heading) * lateral
+		banking := lerp(piece.banking_start, piece.banking_end, frac)
 		return Point_At{
 			pos           = pos,
 			heading       = heading,
-			z             = lerp(piece.z_start, piece.z_end, frac),
-			banking       = lerp(piece.banking_start, piece.banking_end, frac),
+			z             = lerp(piece.z_start, piece.z_end, frac) + math.tan(banking) * lateral,
+			slope         = lerp(piece.dz_start, piece.dz_end, frac),
+			banking       = banking,
 			segment_index = piece.segment_index,
 		}
 	}
@@ -217,7 +224,8 @@ point_at :: proc(tr: ^Track, s_in: f64, lateral: f64 = 0) -> Point_At {
 	return Point_At{
 		pos           = first.start_pos + left_normal(first.start_heading) * lateral,
 		heading       = first.start_heading,
-		z             = first.z_start,
+		z             = first.z_start + math.tan(first.banking_start) * lateral,
+		slope         = first.dz_start,
 		banking       = first.banking_start,
 		segment_index = first.segment_index,
 	}

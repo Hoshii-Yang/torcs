@@ -17,8 +17,8 @@ step build-release ./build.sh release
 step unit-tests ./build.sh test
 step build-golden ./build.sh golden
 if [ "$DRY" = 1 ]; then
-  echo "DRY-RUN golden-hash: ./build/golden | grep 433eadd906ac353a"
-elif ./build/golden 2>/dev/null | grep -q 433eadd906ac353a; then
+  echo "DRY-RUN golden-hash: ./build/golden | grep 0efe39548b24880a"
+elif ./build/golden 2>/dev/null | grep -q 0efe39548b24880a; then
   echo "PASS golden-hash"
 else
   echo "FAIL golden-hash"; fail=1

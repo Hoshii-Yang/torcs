@@ -18,11 +18,16 @@ Renderer :: struct {
 	prog:        rhi.Program, // Client (lit/unlit)
 	sky_prog:    rhi.Program,
 	shadow_prog: rhi.Program,
+	convert_prog: rhi.Program, // Env_Convert (face atlas -> equirect); id 0 = unavailable
 	pipe:        rhi.Pipeline,
 	pipe_cull:   rhi.Pipeline,
 	pipe_blend:  rhi.Pipeline,
 	pipe_blend_cull: rhi.Pipeline,
 	pipe_sky:    rhi.Pipeline,
+	pipe_rt:       rhi.Pipeline, // color-RT variants (dynenv face pass)
+	pipe_rt_cull:  rhi.Pipeline,
+	pipe_sky_rt:   rhi.Pipeline,
+	pipe_convert:  rhi.Pipeline, // Env_Convert quad into equirect RT
 	pipe_shadow: rhi.Pipeline,      // casters, double-sided
 	pipe_shadow_cull: rhi.Pipeline, // casters, back-face culled
 	pipe_blob:   rhi.Pipeline, // Phase 17 contact blob (blend, no depth write)
@@ -149,6 +154,13 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = fals
 	}
 	rend.sky_prog = sky_prog
 	rend.shadow_prog = shadow_prog
+	convert_prog, cok := rend.dev.create_program_kind(&rend.dev, .Env_Convert)
+	if cok && convert_prog.id != 0 {
+		rend.convert_prog = convert_prog
+	} else {
+		fmt.eprintf("[client] env convert program failed on %s, dyn refl will stay baked\n",
+			rhi.backend_name(backend))
+	}
 	if rend.dev.set_anisotropy != nil { rend.dev.set_anisotropy(&rend.dev, aniso) }
 	attrs := RENDERER_ATTRS[:]
 	rend.pipe = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
@@ -161,6 +173,15 @@ create_renderer :: proc(backend: rhi.Backend, w, h: int, fullscreen: bool = fals
 		depth_test = true, blend = true, cull_back = true}
 	rend.pipe_sky = rhi.Pipeline{program = sky_prog, attrs = attrs, stride = size_of(Vertex),
 		depth_test = true, depth_write_disable = true, depth_lequal = true}
+	rend.pipe_rt = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, rt_pass = true}
+	rend.pipe_rt_cull = rhi.Pipeline{program = prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, cull_back = true, rt_pass = true}
+	rend.pipe_sky_rt = rhi.Pipeline{program = sky_prog, attrs = attrs, stride = size_of(Vertex),
+		depth_test = true, depth_write_disable = true, depth_lequal = true,
+		rt_pass = true}
+	rend.pipe_convert = rhi.Pipeline{program = rend.convert_prog, attrs = attrs,
+		stride = size_of(Vertex), depth_test = false, rt_pass = true}
 	rend.pipe_shadow = rhi.Pipeline{program = shadow_prog, attrs = attrs, stride = size_of(Vertex),
 		depth_test = true, no_color_write = true, shadow_pass = true, depth_bias = 1}
 	rend.pipe_shadow_cull = rhi.Pipeline{program = shadow_prog, attrs = attrs, stride = size_of(Vertex),
@@ -197,6 +218,9 @@ destroy_renderer :: proc(rend: ^Renderer) {
 		}
 		if rend.shadow_prog.id != 0 {
 			rend.dev.destroy_program(&rend.dev, &rend.shadow_prog)
+		}
+		if rend.convert_prog.id != 0 {
+			rend.dev.destroy_program(&rend.dev, &rend.convert_prog)
 		}
 		rend.dev.shutdown(&rend.dev)
 	}

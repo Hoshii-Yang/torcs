@@ -442,7 +442,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 			for row in 0 ..< SETTINGS_ROWS {
 				x0, y0, x1, y1 := menu_settings_rect(2, row)
 				col := tile_cols[row % len(tile_cols)]
-				if row == 16 { col = {0.05, 0.55, 0.35} }
+				if row == 17 { col = {0.05, 0.55, 0.35} }
 				if row == m.settings_cursor {
 					col = menu_lerp_color(col, MENU_WHITE,
 						0.20 + 0.10 * menu_pulse(m))
@@ -476,7 +476,7 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 						settings_row_label(row), -0.90, y, 0.027,
 						sel_r ? MENU_ACCENT_LIGHT : MENU_WHITE)
 					val := settings_row_value(cfg, row)
-					text := (row == 15 || row == 16) ? val :
+					text := (row == 16 || row == 17) ? val :
 						fmt.tprintf("< %s >", val)
 					hud_text(&m.verts, &m.indices, text, 0.30, y,
 						len(text) > 18 ? 0.023 : 0.027, GT_BLUE)
@@ -503,10 +503,10 @@ menu_build :: proc(m: ^Menu_State, cat: ^content.Catalog, cfg: ^Client_Config) {
 					}
 					menu_quad(m, 0.26, y - 0.048, 0.80, y + 0.010, chip)
 					val := settings_row_value(cfg, row)
-					if row == 15 {
+					if row == 16 {
 						hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
 							len(val) > 16 ? 0.027 : 0.027, MENU_WHITE)
-					} else if row == 16 {
+					} else if row == 17 {
 						hud_text_bold(&m.verts, &m.indices, val, 0.30, y,
 							0.027, MENU_WHITE)
 					} else {

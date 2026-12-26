@@ -15,9 +15,13 @@
 // Conventions: x east, y north, heading in radians CCW from +x, lateral
 // offset positive to the LEFT of the direction of travel, s = distance along
 // the centreline from the start of the first segment. The first segment
-// starts at the origin heading +x. Elevation z and banking are interpolated
-// linearly within a segment (upstream uses a spline profil with tangents;
-// that refinement belongs to rendering/physics, not the data layer).
+// starts at the origin heading +x. Elevation z follows a cubic Hermite spline
+// across each segment when `profil` is "spline" (using segment start/end
+// tangents dz/ds, upstream TrackSpline), or a straight line when `profil` is
+// "linear". Matching upstream track3.cpp sub-step semantics, the spline is
+// evaluated only at piece boundaries (load.odin expand_geometry) and piece z
+// is linearly interpolated within each piece (query.odin). Banking is also
+// interpolated linearly.
 package track
 
 import "base:runtime"
@@ -70,10 +74,19 @@ Segment :: struct {
 	end_radius:   f64, // m, = radius if not specified
 	z_start:      f64, // m, centreline elevation
 	z_end:        f64,
+	// Left/right edge elevations at segment start/end, m.
+	// Also used to derive banking when banking fields are absent.
+	z_start_left:  f64,
+	z_start_right: f64,
+	z_end_left:    f64,
+	z_end_right:   f64,
 	banking_start: f64, // rad
 	banking_end:   f64, // rad
 	surface_name: string, // owned by Track; inherited if not specified
 	profil_steps_length: f64, // m, sub-step length used for geometry
+	profil_spline: bool, // true = cubic Hermite spline, false = linear profile
+	tangent_start: f64, // centreline dz/ds at segment start (dimensionless slope)
+	tangent_end:   f64, // centreline dz/ds at segment end
 
 	left_side, left_border, left_barrier:    Side_Strip,
 	right_side, right_border, right_barrier: Side_Strip,
@@ -99,6 +112,11 @@ Piece :: struct {
 	start_heading: f64,
 	z_start:       f64,
 	z_end:         f64,
+	// Segment spline dz/ds slopes at piece start/end (not the piece chord
+	// slope). Interpolated for Query_Result/Point_At slope and road normals;
+	// point elevation queries use linear interpolation between z_start/z_end.
+	dz_start:      f64,
+	dz_end:        f64,
 	banking_start: f64,
 	banking_end:   f64,
 	// Curve only (radius > 0):
