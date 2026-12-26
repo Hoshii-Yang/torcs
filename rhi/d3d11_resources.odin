@@ -220,6 +220,25 @@ float4 ps_main(VSOut i, bool front : SV_IsFrontFace) : SV_Target {
 			float rub = smoothstep(0.52, 0.88,
 				vnoise(i.world.xy * 0.045));
 			albedo *= lerp(1.0, 0.82, rub * grade_amt);
+			// alpha1.6.1 repair patches (GLSL twin).
+			float2 pcell = floor(i.world.xy / float2(9.0, 6.0));
+			if (hash12(pcell + 17.31) < 0.28) {
+				float2 pf = frac(i.world.xy / float2(9.0, 6.0));
+				float2 inset = float2(
+					0.10 + 0.14 * hash12(pcell + 3.7),
+					0.12 + 0.16 * hash12(pcell + 9.2));
+				float2 pd = min(pf - inset, (1.0 - inset) - pf) *
+					float2(9.0, 6.0);
+				float edge = min(pd.x, pd.y);
+				float pfade = 1.0 - smoothstep(60.0, 110.0,
+					length(u_cam_pos.xyz - i.world));
+				float inside = smoothstep(-0.03, 0.03, edge);
+				float seam = inside *
+					(1.0 - smoothstep(0.05, 0.19, edge));
+				float pfresh = 0.72 + 0.20 * hash12(pcell + 5.9);
+				albedo *= lerp(1.0, pfresh, inside * pfade * grade_amt);
+				albedo *= lerp(1.0, 0.62, seam * pfade * grade_amt);
+			}
 		}
 		if ((flags & 128) != 0) {
 			float3 dark = albedo * float3(0.40, 0.43, 0.46) *

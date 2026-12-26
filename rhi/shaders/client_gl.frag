@@ -203,6 +203,28 @@ void main() {
 			float rub = smoothstep(0.52, 0.88,
 				vnoise(v_world_pos.xy * 0.045));
 			albedo *= mix(1.0, 0.82, rub * grade_amt);
+			// alpha1.6.1 repair patches: sparse sharp-edged
+			// rectangles of fresher (darker) asphalt with a tar
+			// seam; matte GT4-style detail, distance-faded so
+			// seams do not shimmer far away.
+			vec2 pcell = floor(v_world_pos.xy / vec2(9.0, 6.0));
+			if (hash12(pcell + 17.31) < 0.28) {
+				vec2 pf = fract(v_world_pos.xy / vec2(9.0, 6.0));
+				vec2 inset = vec2(
+					0.10 + 0.14 * hash12(pcell + 3.7),
+					0.12 + 0.16 * hash12(pcell + 9.2));
+				vec2 pd = min(pf - inset, (1.0 - inset) - pf) *
+					vec2(9.0, 6.0);
+				float edge = min(pd.x, pd.y);
+				float pfade = 1.0 - smoothstep(60.0, 110.0,
+					length(u_cam_pos.xyz - v_world_pos));
+				float inside = smoothstep(-0.03, 0.03, edge);
+				float seam = inside *
+					(1.0 - smoothstep(0.05, 0.19, edge));
+				float pfresh = 0.72 + 0.20 * hash12(pcell + 5.9);
+				albedo *= mix(1.0, pfresh, inside * pfade * grade_amt);
+				albedo *= mix(1.0, 0.62, seam * pfade * grade_amt);
+			}
 		}
 		if ((flags & 128) != 0) { // guardrail: dark grey + bands (GT4)
 			vec3 dark = albedo * vec3(0.40, 0.43, 0.46) *

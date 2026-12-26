@@ -1,6 +1,6 @@
 # T-Odin-RCS
 
-**当前版本：alpha1.6.0_130**（[Release alpha-1.6.0](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-1.6.0)；版本号于 2026-12-26 由 alpha2.5.0_129 重置为 alpha1.6.0，旧 Release 保留）
+**当前版本：alpha1.6.1_131**（[Release alpha-1.6.1](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-1.6.1)；版本号于 2026-12-26 由 alpha2.5.0_129 重置为 alpha1.6.0，旧 Release 保留）
 
 **The Odin Racing Car Simulator（TORCS，风格化写法 T-Odin-RCS）**：用 Odin 重写 TORCS / Speed Dreams。保留原版功能与数据兼容，换编译快、支持热重载的语言重构实现。AI 全砍，单人计时。GPLv2-or-later，移植代码保留原作者署名。
 
@@ -43,14 +43,14 @@
 - Android 版已出 APK（alpha2.3.0 起带首帧诊断日志，真机验证中）
 
 
-## 下载（alpha1.6.0）
+## 下载（alpha1.6.1）
 
-到 [Releases](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-1.6.0) 下载：
+到 [Releases](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-1.6.1) 下载：
 
-- **Windows**：`t-odin-rcs-alpha1.6.0_130-windows-x86_64.zip`，解压整个文件夹，双击 `torcs-odin.exe` 直接玩（内含 SPA 赛道 + 轻量默认车 fun-racer（715kg），启动进主菜单、默认 HIGH 画质 + 动态反射开 + 自动挡开；exe 为 Linux 交叉编译，未经 Windows 真机验证，SmartScreen 提示选「更多信息 → 仍要运行」）
-- **Linux**：`t-odin-rcs-alpha1.6.0_130-linux-x86_64.tar.gz`，解压后 `./run.sh`（内容包进游戏 SETTINGS → CONTENT DOWNLOAD 拉取）
-- **Android**：`torcs-odin-alpha1.6.0_130-android-arm64.apk`
-- 源码包与 `SHA256SUMS-alpha1.6.0_130.txt` 同在 Release 页
+- **Windows**：`t-odin-rcs-alpha1.6.1_131-windows-x86_64.zip`，解压整个文件夹，双击 `torcs-odin.exe` 直接玩（内含 SPA 赛道 + 轻量默认车 fun-racer（715kg），启动进主菜单、默认 HIGH 画质 + 动态反射开 + 自动挡开；exe 为 Linux 交叉编译，未经 Windows 真机验证，SmartScreen 提示选「更多信息 → 仍要运行」）
+- **Linux**：`t-odin-rcs-alpha1.6.1_131-linux-x86_64.tar.gz`，解压后 `./run.sh`（内容包进游戏 SETTINGS → CONTENT DOWNLOAD 拉取）
+- **Android**：`torcs-odin-alpha1.6.1_131-android-arm64.apk`
+- 源码包与 `SHA256SUMS-alpha1.6.1_131.txt` 同在 Release 页
 
 画质：设置页 QUALITY 行切换 LOW SPEC / MEDIUM / HIGH / ULTRA，MEDIUM 以上开动态反射；帧数不够就降一档。
 
