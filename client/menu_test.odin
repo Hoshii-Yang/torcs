@@ -42,6 +42,8 @@ test_quality_preset :: proc(t: ^testing.T) {
 	testing.expect(t, quality_preset_name(&cfg) == "ULTRA")
 	testing.expect(t, cfg.lighting.shadow_size == 2048 &&
 		cfg.lighting.msaa == 8 && cfg.lighting.aniso == 16)
+	// Presets keep the B+ reflection default (0.68), never the old 0.45.
+	testing.expect(t, abs(cfg.lighting.reflections - 0.68) < 0.001)
 	// Editing a component row drops to CUSTOM.
 	_ = settings_adjust(&cfg, 5, -1) // MSAA 8 -> 4
 	testing.expect(t, quality_preset_name(&cfg) == "CUSTOM")
@@ -51,6 +53,7 @@ test_quality_preset :: proc(t: ^testing.T) {
 	// -1 -> MEDIUM, -1 -> LOW SPEC (iGPU 720p30 one-click).
 	_ = settings_adjust(&cfg, 3, -1)
 	testing.expect(t, quality_preset_name(&cfg) == "MEDIUM")
+	testing.expect(t, abs(cfg.lighting.reflections - 0.68) < 0.001)
 	act = settings_adjust(&cfg, 3, -1)
 	testing.expect(t, act == .Settings_LowSpec)
 	testing.expect(t, quality_preset_name(&cfg) == "LOW SPEC")

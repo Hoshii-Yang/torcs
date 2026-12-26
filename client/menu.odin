@@ -307,9 +307,11 @@ Quality_Preset :: struct {
 
 QUALITY_PRESETS := [?]Quality_Preset{
 	{"LOW SPEC", 1024, 0, 1, 0.5, 0, 0, false}, // iGPU 720p30: see apply
-	{"MEDIUM", 1024, 2, 4, 0.85, 0.45, 0.30, true},
-	{"HIGH", 1024, 4, 8, 1, 0.45, 0.30, true},
-	{"ULTRA", 2048, 8, 16, 1, 0.45, 0.30, true},
+	// reflections 0.68 = B+ default (星 2026-12-25): presets must not
+	// stomp the calibrated paint reflection back to the old 0.45.
+	{"MEDIUM", 1024, 2, 4, 0.85, 0.68, 0.30, true},
+	{"HIGH", 1024, 4, 8, 1, 0.68, 0.30, true},
+	{"ULTRA", 2048, 8, 16, 1, 0.68, 0.30, true},
 }
 
 quality_preset_index :: proc(cfg: ^Client_Config) -> int {
