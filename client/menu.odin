@@ -18,7 +18,7 @@ import "core:strings"
 import "../content"
 import "../rhi"
 
-MENU_VERSION :: "ALPHA 2.5.0"
+MENU_VERSION :: "ALPHA 1.6.0"
 SETTINGS_PATH :: "settings.cfg"
 
 Menu_Page :: enum { Home, Tracks, Cars, Settings }
