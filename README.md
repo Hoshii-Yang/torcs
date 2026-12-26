@@ -1,6 +1,6 @@
 # T-Odin-RCS
 
-**当前版本：alpha2.0.0_107**
+**当前版本：alpha2.3.0_126**（[Release alpha-2.3.0](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-2.3.0)）
 
 **The Odin Racing Car Simulator（TORCS，风格化写法 T-Odin-RCS）**：用 Odin 重写 TORCS / Speed Dreams。保留原版功能与数据兼容，换编译快、支持热重载的语言重构实现。AI 全砍，单人计时。GPLv2-or-later，移植代码保留原作者署名。
 
@@ -10,7 +10,7 @@
 - SimuV2.1 完整移植（500Hz 步进），与原版遥测对账：加速误差 0.026%、刹车 0.116%、转向 0.002%
 - SimuV4 功能开关：ABS / TCL / ESP / 单轮制动 / 胎温胎耗 / 空气刹车，全关与 V2.1 黄金 hash 一致
 - 确定性回放（逐比特一致）、物理独立线程 + 快照双缓冲
-- 黄金 hash 回归：物理指纹 `433eadd906ac353a`，改画面不误伤物理
+- 黄金 hash 回归：物理指纹 `0efe39548b24880a`（alpha2.3.0 赛道高程修正后重刷，记录在 golden.txt），改画面不误伤物理
 
 ### 内容
 - 75 条赛道（circuit/road/speedway/dirt/karting，含 Corkscrew、Nordschleife 22.46km）
@@ -19,8 +19,9 @@
 - 内容包脚本拉取（166 包 sha256 校验），不进 git
 
 ### 画面（目标 RR3 水准，GT4 打底）
-- 自研 RHI 三后端：OpenGL 4.6 / Vulkan / D3D11 同数学，GL↔Vulkan 运行时 B 键切换
-- 烘焙环境反射（静态 env map + Fresnel + 金属漆片 + 清漆高光带），非实时反射
+- 自研 RHI 双后端：OpenGL 4.6 / Vulkan 同数学，GL↔Vulkan 运行时 B 键切换（D3D11 代码保留、未启用）
+- 动态反射（alpha2.3.0）：AC 式分面摊销环境捕获（每帧 1–2 面）转 equirect 环境图，车漆实时映出赛道场景；MEDIUM/HIGH/ULTRA 预设默认开，设置页 DYN REFL 行可单独开关，关时回退烘焙环境图
+- 赛道高程完整解析（alpha2.3.0）：显式 z 与 grade 坡度两种编码都支持，profil 样条 + banking 横向高差 + 真路面法线 + 车身俯仰，Aalborg/Corkscrew/SPA 等起伏赛道不再压平
 - 双级联 CSM 阴影 + Blob 柔影（随太阳仰角联动，正午偏深、黄昏柔灰）
 - 天空全景/渐变 + 太阳辉光 + 高度雾，场景档：时段（白天/黄昏；黑夜本版隐藏，代码保留）× 天气（晴/阴/雾），菜单与 `--time day|dusk --weather clear|overcast|fog` 可调、settings.cfg 持久化（旧 night 值自动回退白天）
 - ACES 色调映射、MSAA 4x、各向异性 8x、程序化路面细节、烘焙 AO
@@ -35,12 +36,23 @@
 - Odin 版本锁定 dev-2026-12-nightly，API 严格对齐 core/vendor 源码
 
 ### 平台
-- Linux / Windows（VS Build Tools + SDL3），目标硬件 i7-4702MQ / GTX 950M 2GB / 8GB
-- 推荐：1080p + GL + shadows low + MSAA4 + aniso8
+- Windows / Linux / Android（arm64 APK，Vulkan + 触控）；性能基准 Snapdragon 8s Gen3 至少 60 帧
+- 推荐：1080p + GL + HIGH 预设（动态反射开）
 - 低配预设 `--preset low`（720p + render_scale 0.5 + MSAA/反射/bloom/AO 关，目标一体机核显 30 帧）；`--preset medium|high|ultra` 同菜单 QUALITY bundle
 - 动态分辨率 `--dynamic-res on --dyn-target-ms 33`：帧时 EMA 自动步降 render_scale（下限 0.5），UI 原生分辨率；low 预设默认开
-- 手机版理论可行（Android+Vulkan）
+- Android 版已出 APK（alpha2.3.0 起带首帧诊断日志，真机验证中）
 
+
+## 下载（alpha2.3.0）
+
+到 [Releases](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-2.3.0) 下载：
+
+- **Windows**：`t-odin-rcs-alpha2.3.0_126-windows-x86_64.zip`，解压整个文件夹，双击 `torcs-odin.exe` 直接玩（内含 Aalborg 赛道 + Kanagawa GT-R，默认 HIGH 画质 + 动态反射开；exe 为 Linux 交叉编译，未经 Windows 真机验证，SmartScreen 提示选「更多信息 → 仍要运行」）
+- **Linux**：`t-odin-rcs-alpha2.3.0_126-linux-x86_64.tar.gz`，解压后 `./run.sh`（内容包进游戏 SETTINGS → CONTENT DOWNLOAD 拉取）
+- **Android**：`torcs-odin-alpha2.3.0_126-android-arm64.apk`
+- 源码包与 `SHA256SUMS-alpha2.3.0_126.txt` 同在 Release 页
+
+画质：设置页 QUALITY 行切换 LOW SPEC / MEDIUM / HIGH / ULTRA，MEDIUM 以上开动态反射；帧数不够就降一档。
 
 ## 截图
 
@@ -82,7 +94,7 @@ build\torcs-odin.exe --menu
 
 ## 操作
 
-驾驶：方向键/WASD、手柄；R 重置、P 暂停、M 菜单、B 切后端、F11 全屏、T 场景、L 光照。菜单：Tab 切列、↑↓ 选择、PgUp/PgDn 翻页、Enter 进入（alpha 主菜单已落地：GT蓝/静态背景/键盘手柄/英文/持久化）。
+驾驶：W/↑ 油门、S/↓ 刹车、A/D 或 ←/→ 转向、空格手刹、E/Q 升降挡；R 重置、P 暂停、Esc/M 菜单、B 切 GL/Vulkan 后端、F11 全屏。菜单：方向键选择、Enter 确认、Esc 返回、PgUp/PgDn 翻页；三主题菜单（XMB / RGUI / WP Metro）设置页切换。
 
 手柄（DualShock 4 / DualSense / Xbox 360 XInput，SDL3 标准映射，热插拔）：左摇杆/十字键转向，R2/RT 油门、L2/LT 刹车（模拟量，右摇杆上下为备用油门/刹车），R1/RB 升挡、L1/LB 降挡，叉/A 油门、圈/B 手刹、方/X 离合、三角/Y 切视角（近/远/俯视），Options/Start 暂停菜单，Share/Back 重置。菜单：十字键/左摇杆选择，叉/A 确认、圈/B 返回、三角/Y 切页、L1/R1 翻页。死区与转向/踏板灵敏度在 `input.cfg` 调（`pad_deadzone`/`pad_trigger_deadzone`/`pad_steer_sensitivity`/`pad_steer_curve`/`pad_pedal_sensitivity`）；设置页 GAMEPAD 行显示当前手柄类型。
 
