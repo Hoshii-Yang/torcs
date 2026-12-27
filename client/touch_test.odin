@@ -120,6 +120,64 @@ test_touch_edge_buttons :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_touch_hold_hysteresis :: proc(t: ^testing.T) {
+	l := touch_layout(1)
+	st: Touch_State
+	left := l.rects[.Steer_Left]
+	right := l.rects[.Steer_Right]
+	gas := l.rects[.Gas]
+	brake := l.rects[.Brake]
+	// Hold LEFT, drift into the LEFT/RIGHT gap: still steering.
+	_ = touch_down(&st, 1, (left.x0 + left.x1) / 2,
+		(left.y0 + left.y1) / 2, &l)
+	touch_motion(&st, 1, (left.x1 + right.x0) / 2,
+		(left.y0 + left.y1) / 2, &l)
+	testing.expect(t, touch_held(&st, .Steer_Left))
+	// Drift above the button within the y margin: still held.
+	touch_motion(&st, 1, (left.x0 + left.x1) / 2,
+		left.y0 - TOUCH_HOLD_MARGIN_Y / 2, &l)
+	testing.expect(t, touch_held(&st, .Steer_Left))
+	// Drift clearly away: released.
+	touch_motion(&st, 1, (left.x0 + left.x1) / 2,
+		left.y0 - TOUCH_HOLD_MARGIN_Y - 0.05, &l)
+	testing.expect(t, !touch_held(&st, .Steer_Left))
+	// From the gap, sliding into RIGHT switches at once.
+	_ = touch_down(&st, 2, (left.x0 + left.x1) / 2,
+		(left.y0 + left.y1) / 2, &l)
+	touch_motion(&st, 2, (left.x1 + right.x0) / 2,
+		(left.y0 + left.y1) / 2, &l)
+	testing.expect(t, touch_held(&st, .Steer_Left))
+	touch_motion(&st, 2, (right.x0 + right.x1) / 2,
+		(right.y0 + right.y1) / 2, &l)
+	testing.expect(t, touch_held(&st, .Steer_Right) &&
+		!touch_held(&st, .Steer_Left))
+	// Hold GAS, drift into the GAS/gear gap above it: throttle
+	// stays on; drift into the BRAKE/GAS gap: still GAS, then
+	// entering BRAKE switches.
+	_ = touch_down(&st, 3, (gas.x0 + gas.x1) / 2,
+		(gas.y0 + gas.y1) / 2, &l)
+	touch_motion(&st, 3, (gas.x0 + gas.x1) / 2, gas.y0 - 0.01, &l)
+	testing.expect(t, touch_control(&st).throttle == 1)
+	touch_motion(&st, 3, (brake.x1 + gas.x0) / 2,
+		(gas.y0 + gas.y1) / 2, &l)
+	testing.expect(t, touch_control(&st).throttle == 1 &&
+		touch_control(&st).brake == 0)
+	touch_motion(&st, 3, (brake.x0 + brake.x1) / 2,
+		(brake.y0 + brake.y1) / 2, &l)
+	testing.expect(t, touch_control(&st).throttle == 0 &&
+		touch_control(&st).brake == 1)
+	// A finger that started on empty screen gains no hysteresis:
+	// passing through a gap acquires nothing.
+	touch_up(&st, 2)
+	touch_up(&st, 3)
+	_ = touch_down(&st, 4, 0.5, 0.5, &l)
+	touch_motion(&st, 4, (left.x1 + right.x0) / 2,
+		(left.y0 + left.y1) / 2, &l)
+	testing.expect(t, !touch_held(&st, .Steer_Left) &&
+		!touch_held(&st, .Steer_Right))
+}
+
+@(test)
 test_touch_merge_rule :: proc(t: ^testing.T) {
 	base := sim.Control{steer = -0.3, throttle = 0.4, brake = 0}
 	tc := sim.Control{steer = 0.8, throttle = 1, brake = 0.5}

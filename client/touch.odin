@@ -166,6 +166,18 @@ touch_down :: proc(st: ^Touch_State, id: i64, x, y: f32,
 	return .None
 }
 
+// Hold hysteresis (alpha1.7.0): a held button keeps the finger
+// while it drifts within this margin outside the rect -- the gaps
+// between LEFT/RIGHT and BRAKE/GAS are 0.015 wide and GAS sits
+// 0.02 below the gear keys, so a thumb wandering into a gap used
+// to cut the throttle / recentre the steering mid-corner. x/y
+// margins differ because normalized coords stretch over a ~2.2:1
+// landscape screen; physically they are about equal (~7mm on a
+// 6.7" phone). Entering another hold button still switches at
+// once, entering an edge button still releases without firing.
+TOUCH_HOLD_MARGIN_X :: f32(0.025)
+TOUCH_HOLD_MARGIN_Y :: f32(0.05)
+
 // Finger moved: hold buttons follow the finger (slide GAS<->BRAKE
 // or LEFT<->RIGHT without lifting); edge buttons never trigger here.
 touch_motion :: proc(st: ^Touch_State, id: i64, x, y: f32,
@@ -177,10 +189,23 @@ touch_motion :: proc(st: ^Touch_State, id: i64, x, y: f32,
 	switch btn {
 	case .Steer_Left, .Steer_Right, .Brake, .Gas:
 		f.btn = btn
-	case .None, .Gear_Down, .Gear_Up, .Pause:
-		// Sliding off a hold button (or onto an edge button)
-		// releases the hold.
+	case .Gear_Down, .Gear_Up, .Pause:
+		// Sliding onto an edge button releases the hold (and
+		// never retriggers it).
 		f.btn = .None
+	case .None:
+		// Keep the hold while the finger is still within the
+		// hysteresis margin of the held button; release only
+		// once it has clearly left.
+		if f.btn != .None {
+			r := l.rects[f.btn]
+			if x < r.x0 - TOUCH_HOLD_MARGIN_X ||
+			   x > r.x1 + TOUCH_HOLD_MARGIN_X ||
+			   y < r.y0 - TOUCH_HOLD_MARGIN_Y ||
+			   y > r.y1 + TOUCH_HOLD_MARGIN_Y {
+				f.btn = .None
+			}
+		}
 	}
 }
 
