@@ -507,8 +507,48 @@ settings_save :: proc(cfg: ^Client_Config, path: string = SETTINGS_PATH) {
 		l.road_reflection, l.blob_alpha, l.exposure, l.saturation,
 		l.dyn_refl ? "on" : "off", l.dyn_refl_face, l.dyn_refl_rate,
 		cfg.auto_gear ? "on" : "off")
-	if err := os.write_entire_file(path, transmute([]byte)text); err != nil {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, text)
+	fmt.sbprintf(&b, "dynamic_res=%s\n", cfg.dyn_res ? "on" : "off")
+	if cfg.dyn_target_ms > 0 {
+		fmt.sbprintf(&b, "dyn_target_ms=%.1f\n", cfg.dyn_target_ms)
+	}
+	switch quality_preset_index(cfg) {
+	case 0: strings.write_string(&b, "preset=low\n")
+	case 1: strings.write_string(&b, "preset=medium\n")
+	case 2: strings.write_string(&b, "preset=high\n")
+	case 3: strings.write_string(&b, "preset=ultra\n")
+	}
+	if data, err := os.read_entire_file(path, context.temp_allocator); err == nil {
+		for raw in strings.split_lines(string(data), context.temp_allocator) {
+			line := strings.trim_space(raw)
+			if line == "" || strings.has_prefix(line, "#") { continue }
+			eq := strings.index_byte(line, '=')
+			if eq < 0 { continue }
+			switch strings.trim_space(line[:eq]) {
+			case "backend", "res", "fullscreen", "shadows", "msaa", "aniso",
+			     "time", "weather", "reflections", "bloom", "render_scale",
+			     "contact_ao", "touch_ui", "menu_theme", "track", "car",
+			     "road_reflection", "blob_alpha", "exposure", "saturation",
+			     "dyn_refl", "dyn_refl_face", "dyn_refl_rate", "auto_gear",
+			     "preset", "dynamic_res", "dyn_target_ms":
+				continue
+			}
+			strings.write_string(&b, line)
+			strings.write_byte(&b, '\n')
+		}
+	}
+	tmp_path := fmt.tprintf("%s.tmp", path)
+	if err := os.write_entire_file(tmp_path, transmute([]byte)strings.to_string(b)); err != nil {
 		fmt.eprintf("[menu] settings save failed: %v\n", err)
+		return
+	}
+	if err := os.rename(tmp_path, path); err != nil {
+		// Windows os.rename fails if destination exists: remove old file and retry.
+		_ = os.remove(path)
+		if err2 := os.rename(tmp_path, path); err2 != nil {
+			fmt.eprintf("[menu] settings rename failed: %v\n", err2)
+		}
 	}
 }
 
@@ -541,10 +581,12 @@ settings_apply_text :: proc(cfg: ^Client_Config, text: string) {
 		case "res":
 			if w, h, ok := parse_res(val); ok { cfg.win_w, cfg.win_h = w, h }
 		case "fullscreen": cfg.fullscreen = val == "on"
-		case "shadows": l.shadow_size, _ = strconv.parse_int(val)
-		case "msaa": l.msaa, _ = strconv.parse_int(val)
+		case "shadows":
+			if v, ok := strconv.parse_int(val); ok { l.shadow_size = clamp(v, 0, 2048) } else { fmt.eprintf("settings: invalid %s=%s\n", key, val) }
+		case "msaa":
+			if v, ok := strconv.parse_int(val); ok { l.msaa = clamp(v, 0, 8) } else { fmt.eprintf("settings: invalid %s=%s\n", key, val) }
 		case "aniso":
-			v, _ := strconv.parse_f32(val); l.aniso = v
+			if v, ok := strconv.parse_f32(val); ok { l.aniso = clamp(v, 1, 16) } else { fmt.eprintf("settings: invalid %s=%s\n", key, val) }
 		case "time":
 			// Legacy night/morning/noon/track fall back to DAY.
 			if v, ok := scene_time_canonical(val); ok {
@@ -552,8 +594,10 @@ settings_apply_text :: proc(cfg: ^Client_Config, text: string) {
 			}
 		case "weather":
 			for v in WEATHER_OPTIONS { if v == val { l.weather = strings.clone(val) } }
-		case "reflections": l.reflections, _ = strconv.parse_f32(val)
-		case "bloom": l.bloom, _ = strconv.parse_f32(val)
+		case "reflections":
+			if v, ok := strconv.parse_f32(val); ok { l.reflections = clamp(v, 0, 2) } else { fmt.eprintf("settings: invalid %s=%s\n", key, val) }
+		case "bloom":
+			if v, ok := strconv.parse_f32(val); ok { l.bloom = clamp(v, 0, 2) } else { fmt.eprintf("settings: invalid %s=%s\n", key, val) }
 		case "render_scale":
 			cfg.render_scale_from_settings = true
 			v, _ := strconv.parse_f32(val)

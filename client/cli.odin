@@ -599,9 +599,8 @@ scene_apply_overlay :: proc(l: ^Lighting, cli_skip: bit_set[Graphics_Field]) {
 // drift. Persistence: settings_save writes the component fields
 // (shadows/msaa/aniso/render_scale/reflections/bloom/contact_ao/
 // res), so the preset re-derives via quality_preset_index on the
-// next load; a hand-written preset= key (below) also works but
-// menu settings_save does not preserve unknown keys yet
-// (coordination: menu line to persist preset=/dynamic_res=).
+// next load; settings_save also writes preset= (when non-CUSTOM),
+// dynamic_res=/dyn_target_ms= and preserves unknown keys.
 preset_apply_cli :: proc(cfg: ^Client_Config, name: string) -> bool {
 	idx := -1
 	switch name {
