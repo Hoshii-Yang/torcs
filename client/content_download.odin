@@ -296,3 +296,15 @@ content_dl_demo :: proc(pct: f32) {
 	delete(d.current)
 	d.current = strings.clone("tracks:nordschleife")
 }
+
+// Stop any active fetch child and free owned progress strings on exit.
+content_dl_shutdown :: proc() {
+	d := &content_dl
+	if d.proc_running {
+		_ = os.process_kill(d.child)
+		_, _ = os.process_wait(d.child)
+		d.proc_running = false
+	}
+	delete(d.current); d.current = ""
+	delete(d.message); d.message = ""
+}

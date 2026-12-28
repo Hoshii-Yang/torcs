@@ -5,6 +5,7 @@ package main
 
 import "core:c"
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:strings"
 import sdl "vendor:sdl3"
@@ -71,6 +72,14 @@ Session :: struct {
 	track_label: string, // owned
 	car_label:   string, // owned
 	car_category: string, // owned; taillight gate (0.2.3)
+	cam:           Chase_Cam,
+	skids:         Skidmarks,
+	minimap_pts:    [][2]f32, // normalized [-0.5, 0.5] track centerline for HUD
+	minimap_cx:     f32,
+	minimap_cy:     f32,
+	minimap_scale:  f32,
+	minimap_closed: bool,
+	reset_seq:      u32, // incremented on session_reset; main thread resets cam/skids
 }
 
 session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
@@ -118,6 +127,7 @@ session_destroy :: proc(dev: ^rhi.Device, s: ^Session) {
 	delete(s.track_label)
 	delete(s.car_label)
 	delete(s.car_category)
+	delete(s.minimap_pts)
 	s^ = {}
 }
 
@@ -472,6 +482,23 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	s.bounds_cx = (min_x + max_x) / 2
 	s.bounds_cy = (min_y + max_y) / 2
 	s.bounds_span = max(max_x - min_x, max_y - min_y)
+	// Pre-sample normalized track centerline once for the HUD minimap.
+	if tr.total_length > 1 && s.bounds_span > 1 {
+		MINIMAP_N :: 180
+		s.minimap_pts = make([][2]f32, MINIMAP_N)
+		s.minimap_cx = s.bounds_cx
+		s.minimap_cy = s.bounds_cy
+		s.minimap_scale = 1.0 / s.bounds_span
+		s.minimap_closed = tr.closure_error < 25
+		denom := s.minimap_closed ? f64(MINIMAP_N) : f64(MINIMAP_N - 1)
+		for i in 0 ..< MINIMAP_N {
+			pt := track.point_at(tr, tr.total_length * f64(i) / denom, 0)
+			s.minimap_pts[i] = {
+				(f32(pt.pos.x) - s.minimap_cx) * s.minimap_scale,
+				(f32(pt.pos.y) - s.minimap_cy) * s.minimap_scale,
+			}
+		}
+	}
 	diag_log("session_load: reset")
 	session_reset(s)
 	diag_log("session_load: return true")
@@ -496,6 +523,7 @@ session_reset :: proc(s: ^Session) {
 	s.auto_st = {}
 	s.lt = {}
 	s.launch = 0
+	s.reset_seq += 1
 }
 
 // Runtime backend switch: tear down session GPU resources + renderer,
@@ -599,22 +627,172 @@ build_car :: proc(dev: ^rhi.Device, ci: ^content.Car_Info, veh: ^vehicle.Vehicle
 // unit size and not centred (e.g. 36gp-silber-w25b wheel0:
 // z -0.557..0.614, span 1.17): keep it as authored, do not
 // normalise it to 1 or recentre it, or hub offset/width break.
+// Procedural unit 3D wheel fallback (radius 0.5 in XZ, width [-0.5, 0.5]
+// along Y, +Y = outward hub face with 5-spoke silver rim so spin and
+// front-wheel steering read clearly even without external wheel0.acc).
+build_procedural_wheel :: proc(dev: ^rhi.Device) -> Mesh {
+	N :: 30 // divisible by 5 spokes (6 segments per spoke)
+	verts: [dynamic]Vertex
+	indices: [dynamic]u32
+	defer delete(verts)
+	defer delete(indices)
+
+	add_quad :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32,
+		p0, p1, p2, p3, n0, n1, n2, n3, col: [3]f32) {
+		base := u32(len(verts))
+		append(verts,
+			Vertex{p0, col, {0, 0}, n0},
+			Vertex{p1, col, {1, 0}, n1},
+			Vertex{p2, col, {1, 1}, n2},
+			Vertex{p3, col, {0, 1}, n3})
+		append(indices, base, base + 1, base + 2, base, base + 2, base + 3)
+	}
+
+	add_tri :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32,
+		p0, p1, p2, n, col: [3]f32) {
+		base := u32(len(verts))
+		append(verts,
+			Vertex{p0, col, {0, 0}, n},
+			Vertex{p1, col, {1, 0}, n},
+			Vertex{p2, col, {0.5, 1}, n})
+		append(indices, base, base + 1, base + 2)
+	}
+
+	r_tread  :: f32(0.50)
+	r_should :: f32(0.46)
+	r_rim_o  :: f32(0.32)
+	r_rim_i  :: f32(0.28)
+	r_hub    :: f32(0.10)
+	y_tread  :: f32(0.42)
+	y_side   :: f32(0.50)
+	y_rim    :: f32(0.44)
+	y_cavity :: f32(0.35)
+	y_hub    :: f32(0.46)
+
+	col_tread_a :: [3]f32{0.13, 0.13, 0.14}
+	col_tread_b :: [3]f32{0.17, 0.17, 0.19}
+	col_side    :: [3]f32{0.18, 0.18, 0.20}
+	col_rim     :: [3]f32{0.82, 0.84, 0.88}
+	col_spoke   :: [3]f32{0.76, 0.78, 0.83}
+	col_cavity  :: [3]f32{0.09, 0.09, 0.11}
+	col_hub     :: [3]f32{0.34, 0.36, 0.40}
+	col_inner   :: [3]f32{0.12, 0.12, 0.14}
+
+	for i in 0 ..< N {
+		a0 := f32(i) * (2 * math.PI / f32(N))
+		a1 := f32(i + 1) * (2 * math.PI / f32(N))
+		c0, s0 := math.cos(a0), math.sin(a0)
+		c1, s1 := math.cos(a1), math.sin(a1)
+		n0 := [3]f32{c0, 0, s0}
+		n1 := [3]f32{c1, 0, s1}
+
+		// 1. Main tread band (subtle alternating blocks so spin reads)
+		tcol := (i / 3) % 2 == 0 ? col_tread_a : col_tread_b
+		add_quad(&verts, &indices,
+			{c0 * r_tread, -y_tread, s0 * r_tread},
+			{c0 * r_tread,  y_tread, s0 * r_tread},
+			{c1 * r_tread,  y_tread, s1 * r_tread},
+			{c1 * r_tread, -y_tread, s1 * r_tread},
+			n0, n0, n1, n1, tcol)
+
+		// 2. Outer (+Y) and inner (-Y) shoulder bevels
+		n0_o := norm3({c0, 0.5, s0})
+		n1_o := norm3({c1, 0.5, s1})
+		add_quad(&verts, &indices,
+			{c0 * r_tread,  y_tread, s0 * r_tread},
+			{c0 * r_should, y_side,  s0 * r_should},
+			{c1 * r_should, y_side,  s1 * r_should},
+			{c1 * r_tread,  y_tread, s1 * r_tread},
+			n0, n0_o, n1_o, n1, col_side)
+
+		n0_i := norm3({c0, -0.5, s0})
+		n1_i := norm3({c1, -0.5, s1})
+		add_quad(&verts, &indices,
+			{c0 * r_should, -y_side,  s0 * r_should},
+			{c0 * r_tread,  -y_tread, s0 * r_tread},
+			{c1 * r_tread,  -y_tread, s1 * r_tread},
+			{c1 * r_should, -y_side,  s1 * r_should},
+			n0_i, n0, n1, n1_i, col_inner)
+
+		// 3. Outer (+Y) tire sidewall
+		ny_pos := [3]f32{0, 1, 0}
+		add_quad(&verts, &indices,
+			{c0 * r_should, y_side, s0 * r_should},
+			{c0 * r_rim_o,  y_side, s0 * r_rim_o},
+			{c1 * r_rim_o,  y_side, s1 * r_rim_o},
+			{c1 * r_should, y_side, s1 * r_should},
+			ny_pos, ny_pos, ny_pos, ny_pos, col_side)
+
+		// 4. Outer metallic rim lip (recessed slightly inward)
+		add_quad(&verts, &indices,
+			{c0 * r_rim_o, y_side, s0 * r_rim_o},
+			{c0 * r_rim_i, y_rim,  s0 * r_rim_i},
+			{c1 * r_rim_i, y_rim,  s1 * r_rim_i},
+			{c1 * r_rim_o, y_side, s1 * r_rim_o},
+			ny_pos, ny_pos, ny_pos, ny_pos, col_rim)
+
+		// 5. Outer 5-spoke face (2 bright spoke segs + 4 dark recessed segs)
+		is_spoke := (i % 6) < 2
+		y_face := is_spoke ? y_rim : y_cavity
+		fcol := is_spoke ? col_spoke : col_cavity
+		add_quad(&verts, &indices,
+			{c0 * r_rim_i, y_face, s0 * r_rim_i},
+			{c0 * r_hub,   y_face, s0 * r_hub},
+			{c1 * r_hub,   y_face, s1 * r_hub},
+			{c1 * r_rim_i, y_face, s1 * r_rim_i},
+			ny_pos, ny_pos, ny_pos, ny_pos, fcol)
+
+		// 6. Outer center hub cap
+		add_tri(&verts, &indices,
+			{0, y_hub, 0},
+			{c1 * r_hub, y_rim, s1 * r_hub},
+			{c0 * r_hub, y_rim, s0 * r_hub},
+			ny_pos, col_hub)
+
+		// 7. Inner (-Y) cap
+		ny_neg := [3]f32{0, -1, 0}
+		add_tri(&verts, &indices,
+			{0, -y_side, 0},
+			{c0 * r_should, -y_side, s0 * r_should},
+			{c1 * r_should, -y_side, s1 * r_should},
+			ny_neg, col_inner)
+	}
+	return upload_mesh(dev, verts[:], indices[:])
+}
+
 build_wheels :: proc(dev: ^rhi.Device, ci: ^content.Car_Info) -> ([2]Mesh, [2]rhi.Texture, bool) {
 	mesh: [2]Mesh
 	tex: [2]rhi.Texture
+	model_dir := ci.dir
+	if ci.acc_path != "" {
+		if slash := strings.last_index(ci.acc_path, "/"); slash > 0 {
+			model_dir = ci.acc_path[:slash]
+		}
+	}
 	names := [2]string{"wheel0.acc", "wheelr0.acc"}
+	found_acc := true
 	for name, i in names {
-		path := strings.concatenate({ci.dir, "/", name})
-		acc, ok := assets.load_acc(path)
-		delete(path)
-		if !ok && i == 1 {
-			// rear model absent: load the front one again as its
-			// own copy (shared handles would double-destroy).
-			path = strings.concatenate({ci.dir, "/wheel0.acc"})
+		// Try car dir first, then template model_dir (same fallback as build_car).
+		acc: assets.Acc_Mesh
+		ok := false
+		tex_dir := ci.dir
+		cand_dirs := [2]string{ci.dir, model_dir}
+		for dir, di in cand_dirs {
+			if di == 1 && dir == ci.dir { continue }
+			path := strings.concatenate({dir, "/", name})
 			acc, ok = assets.load_acc(path)
 			delete(path)
+			if !ok && i == 1 {
+				path = strings.concatenate({dir, "/wheel0.acc"})
+				acc, ok = assets.load_acc(path)
+				delete(path)
+			}
+			if ok { tex_dir = dir; break }
 		}
-		if !ok { return mesh, tex, false }
+		if !ok {
+			found_acc = false
+			break
+		}
 		defer assets.destroy_acc(&acc)
 		verts := make([]Vertex, len(acc.vertices))
 		defer delete(verts)
@@ -629,11 +807,28 @@ build_wheels :: proc(dev: ^rhi.Device, ci: ^content.Car_Info) -> ([2]Mesh, [2]rh
 		mesh[i] = upload_mesh(dev, verts, indices)
 		if acc.texture != "" {
 			tex[i] = load_texture(dev,
-				strings.concatenate({ci.dir, "/", acc.texture}))
+				strings.concatenate({tex_dir, "/", acc.texture}))
 		}
 		fmt.printf("[client] wheel model %s: %d verts, texture %s\n",
 			name, len(verts), acc.texture)
 	}
+	if found_acc && mesh[0].index_count > 0 {
+		return mesh, tex, true
+	}
+	// Clean up any partial front mesh/tex before falling back to procedural wheels.
+	for &wm in mesh {
+		dev.destroy_buffer(dev, &wm.vbuf)
+		dev.destroy_buffer(dev, &wm.ibuf)
+		wm = {}
+	}
+	for &wt in tex {
+		if wt.id != 0 { dev.destroy_texture(dev, &wt) }
+	}
+	// Independent GPU meshes for front/rear so session_destroy never double-frees.
+	mesh[0] = build_procedural_wheel(dev)
+	mesh[1] = build_procedural_wheel(dev)
+	fmt.printf("[client] procedural 3D wheels built for %s (%d indices)\n",
+		ci.id, mesh[0].index_count)
 	return mesh, tex, mesh[0].index_count > 0
 }
 

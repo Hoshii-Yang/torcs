@@ -143,9 +143,7 @@ main :: proc() {
 	graphics_watcher_init(&app.gw, app.cfg.graphics_cfg, &app.cfg.lighting, skip_graphics)
 	// session_load already ran lighting_apply_track + env bake;
 	// layer night/fog on top and rebake so reflections match.
-	scene_apply_overlay(&app.cfg.lighting, app.cfg.cli_graphics)
-	session_rebake_env(&app.rend.dev, &app.sess, &app.cfg.lighting)
-	app.applied_preset, app.applied_weather = app.cfg.lighting.preset, app.cfg.lighting.weather
+	app_apply_scene_env(&app)
 	fmt.printf("[client] scene time=%s weather=%s\n",
 		app.applied_preset == "" ? "track" : app.applied_preset, app.applied_weather)
 	// alpha2 Phase5 dynamic resolution (base = starting scale;
@@ -181,6 +179,7 @@ main :: proc() {
 	case "settings": app.menu.page = .Settings
 	}
 	content_dl_set_catalog(len(app.cat.tracks), len(app.cat.cars))
+	defer content_dl_shutdown()
 	if app.cfg.content_dl_demo >= 0 {
 		content_dl_demo(app.cfg.content_dl_demo)
 		app.menu.settings_cursor = 17
@@ -215,387 +214,13 @@ main :: proc() {
 	app.frame = 0
 	app.running = true
 	for app.running {
-		menu_action := Menu_Action.None
-		ev: sdl.Event
-		for sdl.PollEvent(&ev) {
-			if ev.type == .QUIT { app.running = false }
-			// Gamepad hotplug: adopt the first pad that appears,
-			// drop + rescan when ours is unplugged.
-			if ev.type == .GAMEPAD_ADDED && app.gamepad == nil {
-				app.gamepad = sdl.OpenGamepad(ev.gdevice.which)
-				if app.gamepad != nil {
-					app.pad_kind = pad_kind_of(app.gamepad)
-					app.pad_tracker = {}
-					fmt.printf("[client] gamepad connected: %s [%s]\n",
-						sdl.GetGamepadName(app.gamepad), pad_kind_name(app.pad_kind))
-					pad_set_display(app.pad_kind,
-						string(sdl.GetGamepadName(app.gamepad)))
-					app.menu.dirty = true
-				}
-			}
-			if ev.type == .GAMEPAD_REMOVED && app.gamepad != nil &&
-			   sdl.GetGamepadID(app.gamepad) == ev.gdevice.which {
-				fmt.printf("[client] gamepad disconnected: %s\n",
-					sdl.GetGamepadName(app.gamepad))
-				sdl.CloseGamepad(app.gamepad)
-				app.gamepad = pad_open_first()
-				app.pad_kind = pad_kind_of(app.gamepad)
-				app.pad_tracker = {}
-				if app.gamepad != nil {
-					pad_set_display(app.pad_kind,
-						string(sdl.GetGamepadName(app.gamepad)))
-				} else {
-					pad_set_display(.None, "")
-				}
-				app.menu.dirty = true
-			}
-			// Alpha 1.0.3 touch: SDL fingers (mobile, normalized
-			// coords) and desktop mouse (points -> normalized)
-			// feed the same state machine; in the menu a tap/hover
-			// hits menu items instead of driving buttons.
-			{
-				tid: i64 = -2
-				tx, ty: f32
-				kind := 0 // 1 down, 2 motion, 3 up
-				#partial switch ev.type {
-				case .FINGER_DOWN:
-					app.touch_seen_finger = true
-					tid = i64(ev.tfinger.fingerID)
-					tx, ty = ev.tfinger.x, ev.tfinger.y
-					kind = 1
-				case .FINGER_MOTION:
-					tid = i64(ev.tfinger.fingerID)
-					tx, ty = ev.tfinger.x, ev.tfinger.y
-					kind = 2
-				case .FINGER_UP:
-					tid = i64(ev.tfinger.fingerID)
-					tx, ty = ev.tfinger.x, ev.tfinger.y
-					kind = 3
-				case .FINGER_CANCELED:
-					tid = i64(ev.tfinger.fingerID)
-					tx, ty = ev.tfinger.x, ev.tfinger.y
-					kind = 4 // cancel: end drag/hold, never tap
-				case .MOUSE_BUTTON_DOWN:
-					if ev.button.button == sdl.BUTTON_LEFT {
-						tid = TOUCH_MOUSE_ID
-						tx = ev.button.x / f32(max(app.win_pts_w, 1))
-						ty = ev.button.y / f32(max(app.win_pts_h, 1))
-						kind = 1
-					}
-				case .MOUSE_BUTTON_UP:
-					if ev.button.button == sdl.BUTTON_LEFT {
-						tid = TOUCH_MOUSE_ID
-						tx = ev.button.x / f32(max(app.win_pts_w, 1))
-						ty = ev.button.y / f32(max(app.win_pts_h, 1))
-						kind = 3
-					}
-				case .MOUSE_MOTION:
-					tx = ev.motion.x / f32(max(app.win_pts_w, 1))
-					ty = ev.motion.y / f32(max(app.win_pts_h, 1))
-					if app.show_menu && app.menu.drag_active &&
-					   app.menu.drag_id == TOUCH_MOUSE_ID {
-						// Mouse drag-scroll: motion feeds the
-						// drag, not hover row selection.
-						tid = TOUCH_MOUSE_ID
-						kind = 2
-					} else if app.show_menu {
-						menu_touch_hover(&app.menu, app.cat, tx, ty)
-					} else if touch_find(&app.touch, TOUCH_MOUSE_ID) != nil {
-						tid = TOUCH_MOUSE_ID
-						kind = 2
-					}
-				case:
-				}
-				if kind != 0 {
-					if app.show_menu {
-						// Drag/swipe state machine: tap fires
-						// on release if it never became a drag.
-						switch kind {
-						case 1: menu_drag_down(&app.menu, &app.cfg, tid, tx, ty)
-						case 2: menu_drag_motion(&app.menu, app.cat, &app.cfg, tid, tx, ty)
-						case 3:
-							menu_action = menu_drag_up(&app.menu, app.cat, &app.cfg, tid, tx, ty)
-						case 4: menu_drag_cancel(&app.menu, &app.cfg, tid)
-						}
-					} else if touch_ui_active(app.cfg.lighting.touch_ui, app.touch_seen_finger) {
-						layout := touch_layout(app.cfg.lighting.touch_scale)
-						switch kind {
-						case 1:
-							tev := touch_down(&app.touch, tid, tx, ty, &layout)
-							fmt.printf("[touch] down id=%d %.2f,%.2f event=%v\n", tid, tx, ty, tev)
-							switch tev {
-							case .Gear_Up:
-								if app.cfg.physics_thread { phys_thread_request(&app.pt, 1, false) } else { session_shift_gear(&app.sess, 1) }
-							case .Gear_Down:
-								if app.cfg.physics_thread { phys_thread_request(&app.pt, -1, false) } else { session_shift_gear(&app.sess, -1) }
-							case .Pause:
-								if touch_pause_action(app.paused) == .Open_Menu {
-									app.show_menu = true; app.paused = true; app.menu.page = .Home; app.menu.dirty = true
-								} else {
-									app.paused = true
-								}
-							case .None:
-							}
-						case 2:
-							touch_motion(&app.touch, tid, tx, ty, &layout)
-						case 3, 4:
-							touch_up(&app.touch, tid)
-						}
-					}
-					continue
-				}
-			}
-			if ev.type == .MOUSE_WHEEL && app.show_menu {
-				// SDL: y > 0 = wheel up (FLIPPED = natural scroll).
-				dy := ev.wheel.y
-				if ev.wheel.direction == .FLIPPED { dy = -dy }
-				menu_wheel(&app.menu, app.cat, dy)
-				continue
-			}
-			if ev.type != .KEY_DOWN { continue }
-			key := ev.key.key
-			if key == sdl.K_F11 {
-				app.fullscreen = toggle_fullscreen(app.rend.window, app.fullscreen,
-					&app.windowed_w, &app.windowed_h)
-				continue
-			}
-			if app.show_menu {
-				if key == sdl.K_B && app.menu.page == .Home {
-					target := app.rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
-					app.cfg.backend = target
-					menu_action = .Settings_Renderer
-				} else {
-					menu_action = menu_handle_key(&app.menu, app.cat, &app.cfg, key)
-				}
-			} else {
-				switch key {
-				case sdl.K_ESCAPE: app.show_menu = true; app.paused = true; app.menu.page = .Home; app.menu.dirty = true
-				case sdl.K_P: app.paused = !app.paused
-				case sdl.K_M: app.show_menu = true; app.paused = true; app.menu.page = .Home; app.menu.dirty = true
-				case sdl.K_T: app.use_scene = !app.use_scene
-				case sdl.K_L: app.cfg.lighting.enabled = !app.cfg.lighting.enabled
-				case sdl.K_B:
-					target := app.rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
-					phys_thread_stop(&app.pt)
-					sw_ok := switch_backend(&app.rend, &app.sess, app.cat, app.loaded_track, app.loaded_car, target, app.windowed_w, app.windowed_h, app.fullscreen, &app.cfg.lighting)
-					if app.cfg.physics_thread && sw_ok { phys_thread_start(&app.pt, &app.sess) }
-					if !sw_ok { app.running = false }
-				case sdl.K_R:
-					if app.cfg.physics_thread { phys_thread_request(&app.pt, 0, true) } else { session_reset(&app.sess) }
-				case sdl.K_E:
-					if app.cfg.physics_thread { phys_thread_request(&app.pt, 1, false) } else { session_shift_gear(&app.sess, 1) }
-				case sdl.K_Q:
-					if app.cfg.physics_thread { phys_thread_request(&app.pt, -1, false) } else { session_shift_gear(&app.sess, -1) }
-				}
-			}
-		}
-
-		// Scripted menu keys (headless flow verification): one key
-		// every 5 frames starting at frame 5.
-		if app.show_menu && len(app.script_keys) > 0 && app.frame >= 5 && (app.frame - 5) % 5 == 0 {
-			idx := (app.frame - 5) / 5
-			if idx < len(app.script_keys) {
-				menu_action = menu_handle_key(&app.menu, app.cat, &app.cfg, app.script_keys[idx])
-				fmt.printf("[menu] script key %d -> action %v page %v\n", idx, menu_action, app.menu.page)
-			}
-		}
-		// Scripted touch injection (headless acceptance): hold
-		// virtual fingers on named buttons / tap / hover once.
-		if app.frame == 5 && (app.cfg.touch_hold != "" || app.cfg.touch_tap != "" ||
-		   app.cfg.touch_hover != "") {
-			layout := touch_layout(app.cfg.lighting.touch_scale)
-			if app.cfg.touch_hover != "" {
-				if hx, hy, ok := parse_touch_xy(app.cfg.touch_hover); ok {
-					if app.show_menu { menu_touch_hover(&app.menu, app.cat, hx, hy) }
-					fmt.printf("[touch] script hover %.2f,%.2f\n", hx, hy)
-				}
-			}
-			if app.cfg.touch_tap != "" {
-				if hx, hy, ok := parse_touch_xy(app.cfg.touch_tap); ok {
-					if app.show_menu {
-						menu_action = menu_touch_tap(&app.menu, app.cat, &app.cfg, hx, hy)
-					} else {
-						_ = touch_down(&app.touch, 200, hx, hy, &layout)
-					}
-					fmt.printf("[touch] script tap %.2f,%.2f action=%v\n", hx, hy, menu_action)
-				}
-			}
-			fid: i64 = 100
-			for tok in strings_split(app.cfg.touch_hold) {
-				btn := Touch_Button.None
-				switch tok {
-				case "gas": btn = .Gas
-				case "brake": btn = .Brake
-				case "left": btn = .Steer_Left
-				case "right": btn = .Steer_Right
-				case "gear+": btn = .Gear_Up
-				case "gear-": btn = .Gear_Down
-				case "pause": btn = .Pause
-				}
-				if btn != .None {
-					r := layout.rects[btn]
-					tev := touch_down(&app.touch, fid,
-						(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, &layout)
-					fmt.printf("[touch] script hold %s event=%v\n", tok, tev)
-					fid += 1
-				}
-			}
-		}
+		menu_action := app_poll_events(&app)
+		app_apply_scripted_input(&app, &menu_action)
 		if app.show_menu { touch_reset(&app.touch) }
-		// Gamepad poll every frame (menu + driving share the edge
-		// tracker, input_gamepad.odin): menu = dpad/stick/face
-		// keys; driving = gear/camera/pause/reset edges, analog
-		// steer/pedals read later via pad_state.
-		app.pad_state = pad_read(app.gamepad, app.pad_kind)
-		pad_pressed := pad_poll_edges(&app.pad_tracker, &app.pad_state)
-		if app.show_menu {
-			for b in Pad_Button {
-				if b in pad_pressed {
-					if key := pad_menu_key(b); key != 0 {
-						menu_action = menu_handle_key(&app.menu, app.cat, &app.cfg, key)
-					}
-				}
-			}
-			if key := pad_menu_stick_key(&app.pad_tracker); key != 0 {
-				menu_action = menu_handle_key(&app.menu, app.cat, &app.cfg, key)
-			}
-		} else if !app.cfg.autopilot {
-			evs := pad_drive_events(pad_pressed)
-			if .Gear_Up in evs {
-				if app.cfg.physics_thread { phys_thread_request(&app.pt, 1, false) } else { session_shift_gear(&app.sess, 1) }
-			}
-			if .Gear_Down in evs {
-				if app.cfg.physics_thread { phys_thread_request(&app.pt, -1, false) } else { session_shift_gear(&app.sess, -1) }
-			}
-			if .Camera in evs {
-				// close -> far -> topdown -> close
-				if app.cfg.topdown {
-					app.cfg.topdown = false; app.cfg.camera_close = true
-				} else if app.cfg.camera_close {
-					app.cfg.camera_close = false
-				} else {
-					app.cfg.topdown = true
-				}
-				fmt.printf("[pad] camera %s\n", app.cfg.topdown ? "topdown" :
-					app.cfg.camera_close ? "close" : "far")
-			}
-			if .Reset in evs {
-				if app.cfg.physics_thread { phys_thread_request(&app.pt, 0, true) } else { session_reset(&app.sess) }
-			}
-			if .Pause_Menu in evs {
-				app.show_menu = true; app.paused = true
-				app.menu.page = .Home; app.menu.dirty = true
-			}
-		}
-		if content_dl_poll() {
-			// Download finished: rescan so the new tracks/cars are
-			// selectable immediately (no restart), preserving the
-			// current selection + loaded session by id.
-			sel_t_id := app.cat.tracks[app.menu.sel_track].id
-			sel_c_id := app.cat.cars[app.menu.sel_car].id
-			load_t_id := app.cat.tracks[app.loaded_track].id
-			load_c_id := app.cat.cars[app.loaded_car].id
-			new_cat := content.scan()
-			if len(new_cat.tracks) > 0 && len(new_cat.cars) > 0 {
-				content.destroy(app.cat)
-				app.cat = new_cat
-				for t, i in app.cat.tracks {
-					if t.id == sel_t_id { app.menu.sel_track = i }
-					if t.id == load_t_id { app.loaded_track = i }
-				}
-				for c, i in app.cat.cars {
-					if c.id == sel_c_id { app.menu.sel_car = i }
-					if c.id == load_c_id { app.loaded_car = i }
-				}
-				page, cursor := app.menu.page, app.menu.settings_cursor
-				st, sc := app.menu.sel_track, app.menu.sel_car
-				menu_destroy(&app.rend.dev, &app.menu)
-				menu_init(&app.menu, app.cat, st, sc)
-				app.menu.page = page
-				app.menu.settings_cursor = cursor
-				content_dl_set_catalog(len(app.cat.tracks), len(app.cat.cars))
-				fmt.printf("[content] catalog rescanned: %d tracks %d cars\n",
-					len(app.cat.tracks), len(app.cat.cars))
-			} else {
-				content.destroy(new_cat)
-			}
-			app.menu.dirty = true
-		}
+		app_poll_gamepad(&app, &menu_action)
+		if content_dl_poll() { app_rescan_catalog(&app) }
 		app.sel_track, app.sel_car = app.menu.sel_track, app.menu.sel_car
-		switch menu_action {
-		case .None:
-		case .Quit:
-			app.running = false
-		case .Content_Download:
-			content_dl_start() // no-op while already running
-			app.menu.dirty = true
-		case .Start:
-			phys_thread_stop(&app.pt)
-			if session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.sel_track], &app.cat.cars[app.sel_car], &app.cfg.lighting) {
-				app.loaded_track, app.loaded_car = app.sel_track, app.sel_car
-				app.cfg.track_key = app.cat.tracks[app.sel_track].id
-				app.cfg.car_key = app.cat.cars[app.sel_car].id
-				settings_save(&app.cfg)
-				if app.cfg.physics_thread { phys_thread_start(&app.pt, &app.sess) }
-				app.show_menu = false
-				app.paused = false
-				app.accum = 0
-				fmt.printf("[menu] start %s + %s\n", app.cfg.track_key, app.cfg.car_key)
-			} else if session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.loaded_track], &app.cat.cars[app.loaded_car], &app.cfg.lighting) {
-				if app.cfg.physics_thread { phys_thread_start(&app.pt, &app.sess) }
-			} else {
-				app.running = false
-			}
-		case .Settings_Light:
-			lighting_apply_track(&app.cfg.lighting, app.sess.tr)
-			scene_apply_overlay(&app.cfg.lighting, app.cfg.cli_graphics)
-			session_rebake_env(&app.rend.dev, &app.sess, &app.cfg.lighting)
-			app.applied_preset, app.applied_weather =
-				app.cfg.lighting.preset, app.cfg.lighting.weather
-			app.menu.dirty = true
-		case .Settings_Reload:
-			phys_thread_stop(&app.pt)
-			if session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.loaded_track], &app.cat.cars[app.loaded_car], &app.cfg.lighting) {
-				if app.cfg.physics_thread { phys_thread_start(&app.pt, &app.sess) }
-			} else {
-				app.running = false
-			}
-			app.menu.dirty = true
-		case .Settings_LowSpec:
-			// 720p window first, then renderer recreate below.
-			if app.fullscreen {
-				app.fullscreen = toggle_fullscreen(app.rend.window, app.fullscreen,
-					&app.windowed_w, &app.windowed_h)
-			}
-			sdl.SetWindowSize(app.rend.window, i32(app.cfg.win_w), i32(app.cfg.win_h))
-			app.windowed_w, app.windowed_h = app.cfg.win_w, app.cfg.win_h
-			fallthrough
-		case .Settings_Renderer:
-			phys_thread_stop(&app.pt)
-			app.menu.mesh_ok = false // old device buffers die with it
-			sw_ok := switch_backend(&app.rend, &app.sess, app.cat, app.loaded_track, app.loaded_car,
-				app.cfg.backend, app.windowed_w, app.windowed_h, app.fullscreen, &app.cfg.lighting, true)
-			app.cfg.backend = app.rend.backend
-			if app.cfg.physics_thread && sw_ok { phys_thread_start(&app.pt, &app.sess) }
-			if !sw_ok { app.running = false }
-			app.menu.dirty = true
-		case .Settings_Window:
-			if app.cfg.fullscreen != app.fullscreen {
-				app.fullscreen = toggle_fullscreen(app.rend.window, app.fullscreen, &app.windowed_w, &app.windowed_h)
-			}
-			if !app.fullscreen {
-				sdl.SetWindowSize(app.rend.window, i32(app.cfg.win_w), i32(app.cfg.win_h))
-				app.windowed_w, app.windowed_h = app.cfg.win_w, app.cfg.win_h
-			}
-			app.menu.dirty = true
-		}
-		// Session reloads above re-ran lighting_apply_track,
-		// wiping the night/fog overlay: force re-apply below.
-		if menu_action == .Start || menu_action == .Settings_Reload ||
-		   menu_action == .Settings_LowSpec ||
-		   menu_action == .Settings_Renderer {
-			app.applied_preset = "\x00force"
-		}
+		app_handle_menu_action(&app, menu_action)
 		if !app.running { break }
 		if app.cfg.backend_test {
 			run_backend_test_step(app.frame, &app.rend, &app.sess, &app.pt, app.cat, app.loaded_track, app.loaded_car,
@@ -642,10 +267,7 @@ main :: proc() {
 		// time/weather, session reload sentinel) -> overlay + rebake.
 		if app.cfg.lighting.preset != app.applied_preset ||
 		   app.cfg.lighting.weather != app.applied_weather {
-			scene_apply_overlay(&app.cfg.lighting, app.cfg.cli_graphics)
-			session_rebake_env(&app.rend.dev, &app.sess, &app.cfg.lighting)
-			app.applied_preset, app.applied_weather =
-				app.cfg.lighting.preset, app.cfg.lighting.weather
+			app_apply_scene_env(&app)
 			fmt.printf("[client] scene time=%s weather=%s\n",
 				app.applied_preset == "" ? "track" : app.applied_preset,
 				app.applied_weather)
@@ -679,6 +301,9 @@ main :: proc() {
 		rst: sim.Car_State
 		rlt: race.Lap_Timer
 		rlast_s: f64
+		frame_col := 0
+		max_susp_v: f64 = 0
+		cur_reset_seq: u32 = app.seen_reset_seq
 		audio_throttle := 0.0
 		app.sess.auto_gear = app.cfg.auto_gear
 		if !app.paused {
@@ -687,7 +312,7 @@ main :: proc() {
 			app.accum -= f64(n_steps) * sim.DT_500HZ
 			ctrl_tmpl: sim.Control
 			if !app.cfg.autopilot {
-				ctrl_tmpl = read_manual_control(&app.pad_state, &app.pad_cfg)
+				ctrl_tmpl = read_manual_control(&app.pad_state, &app.pad_cfg, app.last_speed_ms, dt_frame, &app.kbd_steer)
 				if touch_ui_active(app.cfg.lighting.touch_ui, app.touch_seen_finger) {
 					touch_update(&app.touch, dt_frame)
 					ctrl_tmpl = merge_touch_control(ctrl_tmpl,
@@ -706,27 +331,76 @@ main :: proc() {
 				rst = snap.st
 				rlt = snap.lt
 				rlast_s = snap.last_s
+				frame_col = snap.frame_collision
+				max_susp_v = snap.max_susp_v
+				cur_reset_seq = snap.reset_seq
 			} else {
-				step_physics_inline(&app.sess, n_steps, app.cfg.autopilot, ctrl_tmpl)
+				frame_col, max_susp_v = step_physics_inline(&app.sess, n_steps, app.cfg.autopilot, ctrl_tmpl)
 				rst = app.sess.car.st
 				rlt = app.sess.lt
 				rlast_s = app.sess.binding.last_s
+				cur_reset_seq = app.sess.reset_seq
 			}
 		} else if app.cfg.physics_thread {
 			snap := phys_thread_snapshot(&app.pt)
 			rst = snap.st
 			rlt = snap.lt
 			rlast_s = snap.last_s
+			cur_reset_seq = snap.reset_seq
 		} else {
 			rst = app.sess.car.st
 			rlt = app.sess.lt
 			rlast_s = app.sess.binding.last_s
+			cur_reset_seq = app.sess.reset_seq
+		}
+		if cur_reset_seq != app.seen_reset_seq {
+			chase_cam_reset(&app.sess.cam)
+			skidmarks_reset(&app.sess.skids)
+			app.kbd_steer = 0
+			app.seen_reset_seq = cur_reset_seq
 		}
 		if app.cfg.hot_reload {
 			hr_speed_kmh := math.sqrt(rst.vel_local.x*rst.vel_local.x + rst.vel_local.y*rst.vel_local.y) * 3.6
 			fmt.printf("[hotreload] frame=%d ver=%d target_speed_scale=%.2f steer_gain=%.2f throttle_gain=%.2f speed_kmh=%.1f pos=%.1f,%.1f time=%.2f\n",
 				app.frame, app.hr.version, app.hr.params.target_speed_scale, app.hr.params.steer_gain,
 				app.hr.params.throttle_gain, hr_speed_kmh, rst.pos.x, rst.pos.y, rst.time)
+		}
+		app.last_speed_ms = math.sqrt(rst.vel_local.x*rst.vel_local.x + rst.vel_local.y*rst.vel_local.y)
+		if app.paused { app.kbd_steer = 0 }
+		// Gamepad rumble (no camera shake): low-freq for wall impacts /
+		// heavy curb bumps, high-freq for tire slip and rough off-track.
+		if app.gamepad != nil {
+			low: f32 = 0
+			high: f32 = 0
+			if !app.paused && !app.show_menu {
+				if frame_col != 0 {
+					low = max(low, f32(0.85))
+					high = max(high, f32(0.60))
+				}
+				if max_susp_v > 0.35 {
+					bump := clamp(f32((max_susp_v - 0.35) / 2.2), 0, 1)
+					low = max(low, bump * 0.65)
+				}
+				for i in 0 ..< 4 {
+					w := rst.wheels[i]
+					skid := skid_wheel_intensity(&w, app.last_speed_ms)
+					high = max(high, skid * 0.55)
+					if app.last_speed_ms > 3.0 && w.surface.k_roll_res > 0.025 {
+						rough := clamp(f32(app.last_speed_ms / 35.0), 0.15, 0.55)
+						high = max(high, rough)
+						low = max(low, rough * 0.5)
+					}
+				}
+			}
+			if low > 0 || high > 0 {
+				_ = sdl.RumbleGamepad(app.gamepad,
+					u16(clamp(low, 0, 1) * 65535),
+					u16(clamp(high, 0, 1) * 65535), 80)
+				app.rumble_active = true
+			} else if app.rumble_active {
+				_ = sdl.RumbleGamepad(app.gamepad, 0, 0, 0)
+				app.rumble_active = false
+			}
 		}
 		timings.t_phys1 = perf_now()
 
@@ -740,7 +414,7 @@ main :: proc() {
 			win_w          = app.win_w,
 			win_h          = app.win_h,
 			topdown        = app.cfg.topdown,
-			camera_close   = app.cfg.camera_close,
+			camera_mode    = app.cfg.camera_mode,
 			use_scene      = app.use_scene,
 			scene_both     = app.cfg.scene_both,
 			paused         = app.paused && !app.accept.enabled,
@@ -760,6 +434,7 @@ main :: proc() {
 			touch          = &app.touch,
 			touch_active   = touch_ui_active(app.cfg.lighting.touch_ui, app.touch_seen_finger),
 			frame          = app.frame,
+			dt             = f32(dt_frame),
 		}
 		rhi.diag_hook = proc(msg: string) { diag_log("%s", msg) }
 		rhi.diag_enabled = app.frame < 2
@@ -792,4 +467,3 @@ main :: proc() {
 	session_destroy(&app.rend.dev, &app.sess)
 	destroy_renderer(&app.rend)
 }
-

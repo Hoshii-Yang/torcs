@@ -15,7 +15,7 @@ Render_Params :: struct {
 	win_w:          int,
 	win_h:          int,
 	topdown:        bool,
-	camera_close:   bool,
+	camera_mode:    Camera_Mode,
 	use_scene:      bool,
 	scene_both:     bool,
 	paused:         bool,
@@ -34,6 +34,7 @@ Render_Params :: struct {
 	touch:          ^Touch_State, // alpha 1.0.3 virtual buttons
 	touch_active:   bool, // alpha 1.0.4 resolved off/on/auto
 	frame:          int, // diag: first-frame substep logging
+	dt:             f32, // frame delta seconds for chase camera smoothing
 }
 
 render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
@@ -57,31 +58,59 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	dev.begin_frame(dev, clear.x, clear.y, clear.z, 1)
 	if rp.frame < 2 { diag_log("render: begin_frame ok, uniforms+shadow") }
 
-	proj := mat_perspective(math.to_radians(f32(60)), f32(rp.win_w)/f32(max(rp.win_h, 1)), 0.1, 6000)
+	cam_mode := rp.camera_mode
+	if rp.topdown { cam_mode = .Topdown }
+	car_pos := [3]f32{f32(rst.pos.x), f32(rst.pos.y), f32(rst.pos.z)}
+	model := mat_car_model(car_pos, f32(rst.yaw),
+		f32(rst.pitch) * lighting.car_attitude,
+		f32(rst.roll) * lighting.car_attitude, f32(rst.stat_gc.z))
+	xform_pt :: proc(m: Mat4, p: [3]f32) -> [3]f32 {
+		return {
+			m[0]*p.x + m[4]*p.y + m[8]*p.z + m[12],
+			m[1]*p.x + m[5]*p.y + m[9]*p.z + m[13],
+			m[2]*p.x + m[6]*p.y + m[10]*p.z + m[14],
+		}
+	}
 	view: Mat4
 	eye: [3]f32
-	if rp.topdown {
+	fov_deg: f32 = 60
+	switch cam_mode {
+	case .Topdown:
 		eye = {sess.bounds_cx, sess.bounds_cy, sess.bounds_span * 0.75}
 		view = mat_look_at(eye, {sess.bounds_cx, sess.bounds_cy, 0}, {0, 1, 0})
-	} else {
-		h := f32(rst.yaw)
-		// GT4-style chase framing (Phase 17): car large in the
-		// lower centre, roof/wing and ground shadow readable.
-		// GT4 chase (graphics.cfg camera_*): slightly farther/
-		// higher than the old 6.2/2.3/7 so the car sits lower-
-		// centre with more road ahead, GT4 reference framing.
-		back: f32 = rp.camera_close ? lighting.camera_back : 8.5
-		eye_h: f32 = rp.camera_close ? lighting.camera_height : 3.2
-		ahead: f32 = rp.camera_close ? lighting.camera_ahead : 11
-		eye = {f32(rst.pos.x) - math.cos(h)*back, f32(rst.pos.y) - math.sin(h)*back, f32(rst.pos.z) + eye_h}
-		tgt := [3]f32{f32(rst.pos.x) + math.cos(h)*ahead, f32(rst.pos.y) + math.sin(h)*ahead, f32(rst.pos.z) + 1}
+	case .Hood:
+		chase_cam_update(&sess.cam, rst, rp.dt, rp.paused || rp.show_menu)
+		fov_deg = sess.cam.fov + 4.0
+		eye = xform_pt(model, {sess.car_len * 0.08, 0, sess.car_hgt * 0.90})
+		tgt := xform_pt(model, {sess.car_len * 0.08 + 20.0, 0, sess.car_hgt * 0.78})
+		view = mat_look_at(eye, tgt, {0, 0, 1})
+	case .Bumper:
+		chase_cam_update(&sess.cam, rst, rp.dt, rp.paused || rp.show_menu)
+		fov_deg = sess.cam.fov + 6.0
+		eye = xform_pt(model, {sess.car_len * 0.52, 0, 0.52})
+		tgt := xform_pt(model, {sess.car_len * 0.52 + 20.0, 0, 0.48})
+		view = mat_look_at(eye, tgt, {0, 0, 1})
+	case .Close, .Far:
+		chase_cam_update(&sess.cam, rst, rp.dt, rp.paused || rp.show_menu)
+		fov_deg = sess.cam.fov
+		h := sess.cam.yaw
+		car_yaw := f32(rst.yaw)
+		// Aim slightly toward the car nose into corners so the apex stays
+		// framed while the lagging camera reveals body yaw & front wheels.
+		tgt_h := angle_wrap(h + angle_diff(car_yaw, h) * 0.35)
+		is_close := cam_mode == .Close
+		back: f32 = (is_close ? lighting.camera_back : 8.5) + sess.cam.accel_off
+		eye_h: f32 = is_close ? lighting.camera_height : 3.2
+		ahead: f32 = is_close ? lighting.camera_ahead : 11
+		eye = {car_pos.x - math.cos(h)*back, car_pos.y - math.sin(h)*back, car_pos.z + eye_h}
+		tgt := [3]f32{car_pos.x + math.cos(tgt_h)*ahead, car_pos.y + math.sin(tgt_h)*ahead, car_pos.z + 1}
 		view = mat_look_at(eye, tgt, {0, 0, 1})
 	}
+	proj := mat_perspective(math.to_radians(fov_deg), f32(rp.win_w)/f32(max(rp.win_h, 1)), 0.1, 6000)
 	vp := mat_mul(proj, view)
 	draw_scene := rp.use_scene && sess.scene_ok
 	lit := lighting.enabled
 	shadows_on := lit && sess.shadow_tex.id != 0
-	car_pos := [3]f32{f32(rst.pos.x), f32(rst.pos.y), f32(rst.pos.z)}
 	// Body/wheel model origin: sim pos is the GC, but the ACC model
 	// and wheel rel_pos live in model coords whose origin sits
 	// stat_gc.z below the GC (original TORCS/SD placement). Drawing
@@ -110,9 +139,6 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	sess.stat_tris = 0
 	sess.stat_shadow_draws = 0
 	sess.stat_dyn_draws = 0
-	model := mat_car_model(car_pos, f32(rst.yaw),
-		f32(rst.pitch) * lighting.car_attitude,
-		f32(rst.roll) * lighting.car_attitude, f32(rst.stat_gc.z))
 
 	if shadows_on {
 		draw_shadow_cascade(rend, sess, light_vp, &sess.shadow_tex,
@@ -186,6 +212,12 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	// 0.1.1_74: the car no longer casts into CSM (its true shadow
 	// stretched metres past the body); like GT4 the car shadow is
 	// this dark block tight under the body, all times of day.
+	skid_intensity: f32 = 0
+	if !rp.paused && !rp.show_menu {
+		skid_intensity = skidmarks_update(&sess.skids, rst, &sess.params)
+	}
+	skidmarks_draw(&sess.skids, rend, vp)
+	if cam_mode != .Bumper {
 	if lit && lighting.blob_shadow {
 		draw_blob_shadow(rend, sess, lighting, vp, model_pos, f32(rst.yaw))
 	}
@@ -266,8 +298,9 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			0.9)
 		dev.draw(dev, &rend.pipe_blob, sess.car_mesh.vbuf,
 			sess.car_mesh.ibuf, sess.car_mesh.index_count, &sess.car_tex)
-		draw_taillight_glow(rend, sess, lighting, vp, model_pos, f32(rst.yaw))
+		draw_taillight_glow(rend, sess, lighting, vp, model_pos, f32(rst.yaw), f32(sess.last_ctrl.brake))
 	}
+	} // end cam_mode != .Bumper
 	if draw_scene {
 		// Translucent scene batches last (glass, water).
 		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &vp)
@@ -322,13 +355,18 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			touch_layout = rp.touch_active,
 			scale = lighting.dashboard_scale,
 			alpha = lighting.dashboard_alpha,
+			minimap_pts = sess.minimap_pts,
+			minimap_closed = sess.minimap_closed,
+			car_map_x = (f32(rst.pos.x) - sess.minimap_cx) * sess.minimap_scale,
+			car_map_y = (f32(rst.pos.y) - sess.minimap_cy) * sess.minimap_scale,
+			car_yaw = f32(rst.yaw),
 		}, rp.win_w, rp.win_h)
 	} else if rp.paused && !rp.show_menu {
 		draw_hud(dev, &rend.pipe, rend.prog, speed_kmh,
 			rst.engine.rads / race.RPM, rst.trans.gear, cur_lap,
 			rlt.best_lap, true, rp.win_w, rp.win_h)
 	}
-	audio_update(&sess.audio, rst.engine.rads / race.RPM, rp.audio_throttle)
+	audio_update(&sess.audio, rst.engine.rads / race.RPM, rp.audio_throttle, skid_intensity, rp.dt)
 	if rp.touch_active && !rp.show_menu && rp.touch != nil {
 		draw_touch_ui(dev, &rend.pipe, rend.prog, rp.touch,
 			lighting.touch_scale, lighting.touch_alpha,
@@ -419,7 +457,7 @@ draw_blob_shadow :: proc(rend: ^Renderer, sess: ^Session,
 // Phase 17 taillight glow (1214 stage 3.2): two small additive-feel
 // radial sprites on the rear face instead of a bloom pass.
 draw_taillight_glow :: proc(rend: ^Renderer, sess: ^Session,
-		lighting: ^Lighting, vp: Mat4, car_pos: [3]f32, yaw: f32) {
+		lighting: ^Lighting, vp: Mat4, car_pos: [3]f32, yaw: f32, brake: f32 = 0) {
 	// 0.2.3 gate: vintage classes have no such taillights; the
 	// unconditional sprite grew two red blobs on 36GP cars.
 	if lighting.taillight_glow <= 0 { return }
@@ -441,8 +479,10 @@ draw_taillight_glow :: proc(rend: ^Renderer, sess: ^Session,
 		// chase distance; scale x by width, y by height in plane.
 		m := mat_identity()
 		// columns: right = car left axis, up = world z, normal = -fwd
-		gw := sess.car_wid * 0.30 // sprite width follows car width
-		gh := sess.car_hgt * 0.30
+		brk := clamp(brake, 0, 1)
+		grow := 1.0 + 0.30 * brk
+		gw := sess.car_wid * 0.30 * grow // sprite width follows car width
+		gh := sess.car_hgt * 0.30 * grow
 		m[0] = -s * gw; m[1] = c * gw; m[2] = 0
 		m[4] = 0; m[5] = 0; m[6] = gh
 		m[8] = -c; m[9] = -s; m[10] = 0
@@ -451,8 +491,9 @@ draw_taillight_glow :: proc(rend: ^Renderer, sess: ^Session,
 		dev.set_uniform_mat4(dev, rend.prog, "u_mvp", &mvp)
 		dev.set_uniform_vec4(dev, rend.prog, "u_model_pos_yaw",
 			{center.x, center.y, center.z, yaw})
+		glow := lighting.taillight_glow * (0.55 + 1.35 * brk)
 		set_material(dev, rend.prog, {0.5, 0, 0},
-			{lighting.taillight_glow, 0.08, 0.05}, {0, 0, 0}, 1,
+			{glow, 0.08 + 0.06 * brk, 0.05}, {0, 0, 0}, 1,
 			rhi.FLAG_GLOW)
 		dev.draw(dev, &rend.pipe_blob, rend.quad_mesh.vbuf,
 			rend.quad_mesh.ibuf, rend.quad_mesh.index_count, nil)

@@ -35,6 +35,7 @@ Client_Config :: struct {
 	graphics_cfg:   string,
 	cli_graphics:   bit_set[Graphics_Field],
 	camera_close:   bool,
+	camera_mode:    Camera_Mode,
 	game_lib_path:  string,
 	acceptance:     string, // --acceptance cmdfile (resident mode)
 	accept_freeze:  int, // autopilot frames before freezing
@@ -179,7 +180,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 			if i + 1 < len(args) { cfg.screenshot = args[i+1]; i += 1 }
 		case "--record-dir":
 			if i + 1 < len(args) { cfg.record_dir = args[i+1]; i += 1 }
-		case "--topdown": cfg.topdown = true
+		case "--topdown": camera_set_mode(&cfg, .Topdown)
 		case "--autopilot": cfg.autopilot = true
 		case "--auto-gear":
 			if i + 1 < len(args) { cfg.auto_gear = args[i+1] != "off"; i += 1 }
@@ -391,7 +392,16 @@ parse_args :: proc(args: []string) -> Client_Config {
 				i += 1
 			}
 		case "--camera":
-			if i + 1 < len(args) { cfg.camera_close = args[i+1] != "far" && args[i+1] != "chase"; i += 1 }
+			if i + 1 < len(args) {
+				switch args[i+1] {
+				case "far", "chase": camera_set_mode(&cfg, .Far)
+				case "hood":         camera_set_mode(&cfg, .Hood)
+				case "bumper":       camera_set_mode(&cfg, .Bumper)
+				case "topdown":      camera_set_mode(&cfg, .Topdown)
+				case:                camera_set_mode(&cfg, .Close)
+				}
+				i += 1
+			}
 		case "--time":
 			if i + 1 < len(args) {
 				if args[i+1] == "night" || args[i+1] == "morning" {

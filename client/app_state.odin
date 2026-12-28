@@ -33,6 +33,10 @@ App_State :: struct {
 	pad_kind:         Pad_Kind,
 	pad_state:        Pad_State,
 	pad_tracker:      Pad_Tracker,
+	kbd_steer:        f64,
+	last_speed_ms:    f64,
+	rumble_active:    bool,
+	seen_reset_seq:   u32,
 	sess:             Session,
 	loaded_track:     int,
 	loaded_car:       int,
@@ -95,18 +99,38 @@ toggle_fullscreen :: proc(window: ^sdl.Window, fullscreen: bool,
 
 // Keyboard + gamepad (input_gamepad.odin: DualShock 4/DualSense/
 // Xbox 360 XInput positional map, input.cfg dead zone/sensitivity).
-read_manual_control :: proc(pad: ^Pad_State, pad_cfg: ^Pad_Config) -> sim.Control {
+// Keyboard steering applies a smooth ramp and speed-sensitive authority
+// clamp so highway driving stays controllable; analog gamepad stick is
+// merged directly without keyboard damping.
+// Pure keyboard steering step: speed-sensitive authority clamp + smooth ramp.
+kbd_steer_step :: proc(raw_steer, speed_ms, dt, cur: f64) -> f64 {
+	speed_scale := clamp(1.0 - max(speed_ms - 12.0, 0.0) / 70.0, 0.35, 1.0)
+	target := raw_steer * speed_scale
+	rate: f64 = raw_steer == 0 || (raw_steer * cur < 0) ? 8.5 : 5.5
+	step := rate * clamp(dt, 0.0, 0.1)
+	diff := target - cur
+	if diff > step { return cur + step }
+	if diff < -step { return cur - step }
+	return target
+}
+
+read_manual_control :: proc(pad: ^Pad_State, pad_cfg: ^Pad_Config,
+	speed_ms: f64, dt: f64, kbd_steer: ^f64) -> sim.Control {
 	ctrl: sim.Control
 	keys := sdl.GetKeyboardState(nil)
 	if keys[sdl.Scancode.W] || keys[sdl.Scancode.UP] { ctrl.throttle = 1 }
 	if keys[sdl.Scancode.S] || keys[sdl.Scancode.DOWN] { ctrl.brake = 1 }
-	if keys[sdl.Scancode.A] || keys[sdl.Scancode.LEFT] { ctrl.steer = 1 }
-	if keys[sdl.Scancode.D] || keys[sdl.Scancode.RIGHT] { ctrl.steer = -1 }
+	raw_steer: f64 = 0
+	if keys[sdl.Scancode.A] || keys[sdl.Scancode.LEFT] { raw_steer += 1 }
+	if keys[sdl.Scancode.D] || keys[sdl.Scancode.RIGHT] { raw_steer -= 1 }
 	if keys[sdl.Scancode.SPACE] { ctrl.ebrake = 1 }
+
+	kbd_steer^ = kbd_steer_step(raw_steer, speed_ms, dt, kbd_steer^)
+	ctrl.steer = kbd_steer^
 	return pad_merge_control(ctrl, pad_control(pad, pad_cfg))
 }
 
-step_physics_inline :: proc(sess: ^Session, n_steps: int, autopilot: bool, ctrl_tmpl: sim.Control) {
+step_physics_inline :: proc(sess: ^Session, n_steps: int, autopilot: bool, ctrl_tmpl: sim.Control) -> (frame_col: int, max_susp_v: f64) {
 	for _ in 0 ..< n_steps {
 		ctrl: sim.Control
 		if autopilot {
@@ -119,11 +143,17 @@ step_physics_inline :: proc(sess: ^Session, n_steps: int, autopilot: bool, ctrl_
 		sess.launch += 1
 		sess.last_ctrl = ctrl
 		sim.step(&sess.car, ctrl, sim.DT_500HZ)
+		frame_col |= sess.car.st.collision
+		for w in sess.car.st.wheels {
+			sv := abs(w.susp.v)
+			if sv > max_susp_v { max_susp_v = sv }
+		}
 	}
 	if n_steps > 0 {
 		q := track.query(sess.tr, sess.car.st.pos.x, sess.car.st.pos.y, sess.binding.last_s)
 		race.lap_update(&sess.lt, q.s, sess.tr.total_length, sess.car.st.time)
 	}
+	return
 }
 
 run_backend_test_step :: proc(frame: int, rend: ^Renderer, sess: ^Session, pt: ^Phys_Thread,
@@ -176,14 +206,6 @@ index_of_car :: proc(cat: ^content.Catalog, key: string) -> int {
 		for &x, i in cat.cars { if &x == c { return i } }
 	}
 	return -1
-}
-
-menu_move :: proc(sel_track, sel_car: ^int, col, delta: int, cat: ^content.Catalog) {
-	if col == 0 {
-		sel_track^ = clamp(sel_track^ + delta, 0, len(cat.tracks) - 1)
-	} else {
-		sel_car^ = clamp(sel_car^ + delta, 0, len(cat.cars) - 1)
-	}
 }
 
 strings_split :: proc(text: string) -> []string {

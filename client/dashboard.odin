@@ -9,6 +9,7 @@ package main
 // hot-reload with the rest of Graphics_Params.
 
 import "core:fmt"
+import "core:math"
 import "../rhi"
 
 Dashboard_Data :: struct {
@@ -31,8 +32,13 @@ Dashboard_Data :: struct {
 	time:       f64, // sim time, redline blink phase
 	paused:     bool,
 	touch_layout: bool, // alpha 1.0.4: buttons own the bottom corners
-	scale:      f32,
-	alpha:      f32,
+	scale:       f32,
+	alpha:       f32,
+	minimap_pts:    [][2]f32,
+	minimap_closed: bool,
+	car_map_x:   f32,
+	car_map_y:   f32,
+	car_yaw:     f32,
 }
 
 DASH_WHITE :: [3]f32{1, 1, 1}
@@ -55,6 +61,37 @@ dash_rect :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32,
 		Vertex{{x + w, y, 0}, color, {0, 0}, {}},
 		Vertex{{x, y, 0}, color, {0, 0}, {}})
 	append(indices, base, base + 1, base + 2, base, base + 2, base + 3)
+}
+
+// 2D line segment expanded to a quad in NDC space (thickness in NDC units).
+dash_line :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32,
+		x0, y0, x1, y1, half_w_x, half_w_y: f32, color: [3]f32) {
+	if half_w_x <= 0 || half_w_y <= 0 { return }
+	// Compute perpendicular in isotropic (aspect-corrected) space so
+	// horizontal, vertical, and diagonal segments share uniform width.
+	ux := (x1 - x0) / half_w_x
+	uy := (y1 - y0) / half_w_y
+	l := math.sqrt(ux * ux + uy * uy)
+	if l < 1e-6 { return }
+	nx := -uy / l * half_w_x
+	ny :=  ux / l * half_w_y
+	base := u32(len(verts))
+	append(verts,
+		Vertex{{x0 - nx, y0 - ny, 0}, color, {0, 0}, {}},
+		Vertex{{x0 + nx, y0 + ny, 0}, color, {0, 0}, {}},
+		Vertex{{x1 + nx, y1 + ny, 0}, color, {0, 0}, {}},
+		Vertex{{x1 - nx, y1 - ny, 0}, color, {0, 0}, {}})
+	append(indices, base, base + 1, base + 2, base, base + 2, base + 3)
+}
+
+dash_tri :: proc(verts: ^[dynamic]Vertex, indices: ^[dynamic]u32,
+		p0, p1, p2: [2]f32, color: [3]f32) {
+	base := u32(len(verts))
+	append(verts,
+		Vertex{{p0.x, p0.y, 0}, color, {0, 0}, {}},
+		Vertex{{p1.x, p1.y, 0}, color, {0, 0}, {}},
+		Vertex{{p2.x, p2.y, 0}, color, {0, 0}, {}})
+	append(indices, base, base + 1, base + 2)
 }
 
 // Width hud_text will occupy (mirrors its advance rules).
@@ -285,6 +322,46 @@ draw_dashboard :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline,
 		dash_text_right(&verts, &indices,
 			fmt.tprintf("%.0f FPS", d.fps), x + w - pad,
 			y - 0.02 * yh * k, 0.045 * k, DASH_BLUE)
+	}
+
+	// ---- top-left (below track/car panel): track minimap ----
+	if len(d.minimap_pts) >= 2 {
+		mw, mh := 0.36 * xw * k, 0.36 * yh * k
+		mx, my := f32(-0.97), f32(0.97) - 0.19 * yh * k
+		dash_rect(&panels, &panel_idx, mx, my, mw, mh, DASH_PANEL)
+		cx := mx + mw * 0.5
+		cy := my - mh * 0.5
+		sx := mw * 0.80
+		sy := mh * 0.80
+		hwx := 0.0045 * xw * k
+		hwy := 0.0045 * yh * k
+		n := len(d.minimap_pts)
+		seg_count := d.minimap_closed ? n : n - 1
+		for i in 0 ..< seg_count {
+			p0 := d.minimap_pts[i]
+			p1 := d.minimap_pts[(i + 1) % n]
+			dash_line(&verts, &indices,
+				cx + p0.x * sx, cy + p0.y * sy,
+				cx + p1.x * sx, cy + p1.y * sy,
+				hwx, hwy, DASH_GREY)
+		}
+		// Start/finish dot
+		sf := d.minimap_pts[0]
+		dr_x, dr_y := 0.009 * xw * k, 0.009 * yh * k
+		dash_rect(&verts, &indices,
+			cx + sf.x * sx - dr_x * 0.5, cy + sf.y * sy + dr_y * 0.5,
+			dr_x, dr_y, DASH_WHITE)
+		// Player heading arrow
+		px := cx + clamp(d.car_map_x, -0.55, 0.55) * sx
+		py := cy + clamp(d.car_map_y, -0.55, 0.55) * sy
+		c, sn := math.cos(d.car_yaw), math.sin(d.car_yaw)
+		fwd_x, fwd_y := c * 0.022 * xw * k, sn * 0.022 * yh * k
+		rgt_x, rgt_y := -sn * 0.013 * xw * k, c * 0.013 * yh * k
+		dash_tri(&verts, &indices,
+			{px + fwd_x, py + fwd_y},
+			{px - fwd_x * 0.65 + rgt_x, py - fwd_y * 0.65 + rgt_y},
+			{px - fwd_x * 0.65 - rgt_x, py - fwd_y * 0.65 - rgt_y},
+			DASH_RED)
 	}
 
 	if d.paused {

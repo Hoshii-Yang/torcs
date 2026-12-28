@@ -24,8 +24,6 @@
 package params
 
 import "core:os"
-import "base:runtime"
-import "core:strconv"
 import "core:strings"
 
 Kind :: enum {

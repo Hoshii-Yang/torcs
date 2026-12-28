@@ -171,8 +171,13 @@ acceptance_serve :: proc(a: ^Acceptance, dev: ^rhi.Device, sess: ^Session,
 			session_rebake_env(dev, sess, &cfg.lighting)
 			fmt.printf("[accept] weather %s\n", cmd.arg)
 		case .Camera:
-			cfg.topdown = cmd.arg == "topdown"
-			cfg.camera_close = cmd.arg != "far" && cmd.arg != "chase"
+			switch cmd.arg {
+			case "topdown":      camera_set_mode(cfg, .Topdown)
+			case "far", "chase": camera_set_mode(cfg, .Far)
+			case "hood":         camera_set_mode(cfg, .Hood)
+			case "bumper":       camera_set_mode(cfg, .Bumper)
+			case:                camera_set_mode(cfg, .Close)
+			}
 			fmt.printf("[accept] camera %s\n", cmd.arg)
 		}
 	}

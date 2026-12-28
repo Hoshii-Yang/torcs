@@ -20,7 +20,10 @@ Phys_Snapshot :: struct {
 	gear:     int,
 	ctrl:     sim.Control, // last executed (dashboard)
 	steps:    i64, // total steps executed
-	last_s:   f64,
+	last_s:          f64,
+	frame_collision: int, // OR of st.collision across substeps (latched until read)
+	max_susp_v:      f64, // peak |w.susp.v| across substeps (latched until read)
+	reset_seq:       u32, // mirrors sess.reset_seq so main thread resets cam/skids safely
 }
 
 Phys_Thread :: struct {
@@ -46,7 +49,7 @@ phys_thread_start :: proc(pt: ^Phys_Thread, sess: ^Session) {
 	pt.pending = 0
 	pt.posted = 0
 	pt.snap = Phys_Snapshot{st = sess.car.st, lt = sess.lt, gear = sess.gear,
-		last_s = sess.binding.last_s}
+		last_s = sess.binding.last_s, reset_seq = sess.reset_seq}
 	pt.th = thread.create_and_start_with_data(pt, proc(data: rawptr) {
 		phys_thread_loop((^Phys_Thread)(data))
 	})
@@ -84,6 +87,8 @@ phys_thread_snapshot :: proc(pt: ^Phys_Thread, wait_steps: i64 = -1) -> Phys_Sna
 		sync.cond_wait(&pt.cond, &pt.mu)
 	}
 	snap := pt.snap
+	pt.snap.frame_collision = 0
+	pt.snap.max_susp_v = 0
 	sync.mutex_unlock(&pt.mu)
 	return snap
 }
@@ -134,6 +139,8 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 			session_reset(sess)
 		}
 		sess.driver.tuning = tuning
+		batch_col := 0
+		batch_susp_v: f64 = 0
 		for _ in 0 ..< n {
 			ctrl: sim.Control
 			if autopilot {
@@ -146,6 +153,11 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 			sess.launch += 1
 			sess.last_ctrl = ctrl
 			sim.step(&sess.car, ctrl, sim.DT_500HZ)
+			batch_col |= sess.car.st.collision
+			for w in sess.car.st.wheels {
+				sv := abs(w.susp.v)
+				if sv > batch_susp_v { batch_susp_v = sv }
+			}
 		}
 		if n > 0 || reset || gear_changed {
 			if n > 0 || reset {
@@ -163,6 +175,14 @@ phys_thread_loop :: proc(pt: ^Phys_Thread) {
 			pt.snap.ctrl = sess.last_ctrl
 			pt.snap.steps += i64(n)
 			pt.snap.last_s = sess.binding.last_s
+			pt.snap.reset_seq = sess.reset_seq
+			if reset {
+				pt.snap.frame_collision = 0
+				pt.snap.max_susp_v = 0
+			} else {
+				pt.snap.frame_collision |= batch_col
+				if batch_susp_v > pt.snap.max_susp_v { pt.snap.max_susp_v = batch_susp_v }
+			}
 			sync.cond_signal(&pt.cond)
 			sync.mutex_unlock(&pt.mu)
 		}
