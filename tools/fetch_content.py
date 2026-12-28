@@ -204,10 +204,24 @@ def download_resumable(entry, part, key, prog):
     return h.hexdigest(), have
 
 
+def _safe_segment(val):
+    if not isinstance(val, str) or not val or val in (".", ".."):
+        return False
+    return "/" not in val and "\\" not in val and os.sep not in val
+
+
 def fetch_one(data, kind, entry, prog):
-    directory = entry["directory"]
+    directory = entry.get("directory", "")
+    category = entry.get("category", "misc") if kind == "tracks" else "models"
     key = f"{kind}:{directory}"
     size = int(entry.get("size") or 0)
+    if not _safe_segment(directory) or not _safe_segment(category):
+        prog.entry_done(key, size, ok=False)
+        return (kind, str(directory), "UNSAFE ENTRY PATH", 0)
+    url = entry.get("url", "")
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        prog.entry_done(key, size, ok=False)
+        return (kind, directory, f"UNSAFE URL {url}", 0)
     if already_fetched(data, kind, entry):
         prog.entry_done(key, size, ok=True)
         return (kind, directory, "skip", 0)

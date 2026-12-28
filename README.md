@@ -1,6 +1,6 @@
 # T-Odin-RCS
 
-**当前版本：alpha1.6.1_133**（[Release alpha-1.6.1](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-1.6.1)；版本号于 2026-12-26 由 alpha2.5.0_129 重置为 alpha1.6.0，2026-12-27 回退 alpha1.6.1（别叠第二位、只改最后一位），旧 Release 保留）
+**当前版本：alpha1.6.1_135**（[Release alpha-1.6.1](https://github.com/Hoshii-Yang/torcs/releases/tag/alpha-1.6.1)；版本号于 2026-12-26 由 alpha2.5.0_129 重置为 alpha1.6.0，2026-12-27 回退 alpha1.6.1（别叠第二位、只改最后一位），旧 Release 保留）
 
 **The Odin Racing Car Simulator（TORCS，风格化写法 T-Odin-RCS）**：用 Odin 重写 TORCS / Speed Dreams。保留原版功能与数据兼容，换编译快、支持热重载的语言重构实现。AI 全砍，单人计时。GPLv2-or-later，移植代码保留原作者署名。
 
@@ -32,7 +32,7 @@
 - 仪表盘（alpha 1.0.2）：CMRT 极简风，半透明黑面板，彩色转速段条（红线闪烁）、大档位/速度、油门刹车条、方向转角、圈速与 delta（最佳圈参考轨迹）、赛道/车辆/FPS；`graphics.cfg` 里 `dashboard/dashboard_scale/dashboard_alpha` 热调
 - 热重载：game.dll 参数 + shader 热重载 + `graphics.cfg` 画面参数热读，改画面不重启
 - 常驻验收进程：定格截图批量对照，反射三档 1 秒出图
-- 一键验证 `tools/verify.sh`：55 测试 + 黄金 hash + 内容 sweep + backend-test
+- 一键验证 `tools/verify.sh`：117 测试 + 黄金 hash + 内容 sweep + backend-test
 - Odin 版本锁定 dev-2026-12-nightly，API 严格对齐 core/vendor 源码
 
 ### 平台
@@ -97,9 +97,9 @@ build\torcs-odin.exe --menu
 
 默认车为轻量 fun-racer（715 kg、5 挡），默认赛道为 SPA（ardennen-spa），Aalborg 与 GT-R 等仍在车库可选；未下载内容包时需先跑 CONTENT DOWNLOAD（`reference/` 的 Jarama/Cavallo 仅作基础贴图与引擎声回退）。
 
-驾驶：W/↑ 油门、S/↓ 刹车、A/D 或 ←/→ 转向、空格手刹、E/Q 升降挡（默认开自动挡 AUTO GEAR，E/Q 手动换挡临时干预并暂停自动换挡 3 秒，刹停踩住刹车约 0.3 秒进倒挡；设置页或 `--auto-gear on|off` 切换）；R 重置、P 暂停、Esc/M 菜单、B 切 GL/Vulkan 后端、F11 全屏。菜单：方向键选择、Enter 确认、Esc 返回、PgUp/PgDn 翻页；三主题菜单（XMB / RGUI / WP Metro）设置页切换。
+驾驶：W/↑ 油门、S/↓ 刹车、A/D 或 ←/→ 转向、空格手刹、E/Q 升降挡（默认开自动挡 AUTO GEAR，E/Q 手动换挡临时干预并暂停自动换挡 3 秒，刹停踩住刹车约 0.3 秒进倒挡；设置页或 `--auto-gear on|off` 切换）；C 切视角（近/远/机盖/保险杠/俯视）、R 重置、P 暂停、Esc/M 菜单、B 切 GL/Vulkan 后端、F11 全屏。菜单：方向键选择、Enter 确认、Esc 返回、PgUp/PgDn 翻页；三主题菜单（XMB / RGUI / WP Metro）设置页切换。
 
-手柄（DualShock 4 / DualSense / Xbox 360 XInput，SDL3 标准映射，热插拔）：左摇杆/十字键转向，R2/RT 油门、L2/LT 刹车（模拟量，右摇杆上下为备用油门/刹车），R1/RB 升挡、L1/LB 降挡，叉/A 油门、圈/B 手刹、方/X 离合、三角/Y 切视角（近/远/俯视），Options/Start 暂停菜单，Share/Back 重置。菜单：十字键/左摇杆选择，叉/A 确认、圈/B 返回、三角/Y 切页、L1/R1 翻页。死区与转向/踏板灵敏度在 `input.cfg` 调（`pad_deadzone`/`pad_trigger_deadzone`/`pad_steer_sensitivity`/`pad_steer_curve`/`pad_pedal_sensitivity`）；设置页 GAMEPAD 行显示当前手柄类型。
+手柄（DualShock 4 / DualSense / Xbox 360 XInput，SDL3 标准映射，热插拔）：左摇杆/十字键转向，R2/RT 油门、L2/LT 刹车（模拟量，右摇杆上下为备用油门/刹车），R1/RB 升挡、L1/LB 降挡，叉/A 油门、圈/B 手刹、方/X 离合、三角/Y 切视角（近/远/机盖/保险杠/俯视），Options/Start 暂停菜单，Share/Back 重置。菜单：十字键/左摇杆选择，叉/A 确认、圈/B 返回、三角/Y 切页、L1/R1 翻页。死区与转向/踏板灵敏度在 `input.cfg` 调（`pad_deadzone`/`pad_trigger_deadzone`/`pad_steer_sensitivity`/`pad_steer_curve`/`pad_pedal_sensitivity`）；设置页 GAMEPAD 行显示当前手柄类型。
 
 开发准则见 `docs/开发准则.md`。
 

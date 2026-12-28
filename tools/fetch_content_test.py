@@ -119,8 +119,23 @@ def main():
         assert prog["state"] == "failed" and prog["failed"] == 1, prog
         assert not os.path.exists(os.path.join(
             part_dir, "cars-badcar.zip.part"))
+
+        # Unsafe category/directory traversal and non-HTTP(S) URL are rejected.
+        bad_dir = entry("evil", "gt", "/c.zip", car_zip)
+        bad_dir["directory"] = "../escape"
+        bad_cat = entry("eviltrack", "../../escape", "/t.zip", track_zip)
+        bad_url = entry("filecar", "gt", "/c.zip", car_zip)
+        bad_url["url"] = "file:///etc/passwd"
+        assets = {"tracks": [bad_cat], "cars": [bad_dir, bad_url]}
+        with open(assets_path, "w") as f:
+            json.dump(assets, f)
+        rc = fc.main(["--assets-file", assets_path, "--data-dir", data,
+                      "--progress-file", prog_path])
+        assert rc == 1, rc
+        prog = json.load(open(prog_path))
+        assert prog["state"] == "failed" and prog["failed"] == 3, prog
     srv.shutdown()
-    print("fetch_content_test OK (resume Range, sha256, progress, skip)")
+    print("fetch_content_test OK (resume Range, sha256, progress, skip, safety)")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 ODIN="${ODIN:-$HOME/workspace/tools/odin/odin}"
+SDL3_LIB_DIR="${SDL3_LIB_DIR:-$HOME/workspace/tools/sdl3/lib}"
+SDL3_LINK_ARGS=()
+if [ -d "$SDL3_LIB_DIR" ]; then
+	SDL3_LINK_ARGS=(-extra-linker-flags:"-L$SDL3_LIB_DIR -Wl,-rpath,$SDL3_LIB_DIR")
+fi
 MODE="${1:-all}"
 
 mkdir -p "$ROOT/build"
@@ -19,7 +24,7 @@ build_host() {
 }
 
 build_client() {
-	"$ODIN" build "$ROOT/client" -out:"$ROOT/build/client" -extra-linker-flags:"-L$HOME/workspace/tools/sdl3/lib -Wl,-rpath,$HOME/workspace/tools/sdl3/lib"
+	"$ODIN" build "$ROOT/client" -out:"$ROOT/build/client" "${SDL3_LINK_ARGS[@]}"
 	echo "[build] build/client"
 }
 
@@ -29,7 +34,7 @@ build_sweep() {
 }
 
 build_vkprobe() {
-	"$ODIN" build "$ROOT/tools/vkprobe" -out:"$ROOT/build/vkprobe" -extra-linker-flags:"-L$HOME/workspace/tools/sdl3/lib -Wl,-rpath,$HOME/workspace/tools/sdl3/lib"
+	"$ODIN" build "$ROOT/tools/vkprobe" -out:"$ROOT/build/vkprobe" "${SDL3_LINK_ARGS[@]}"
 	echo "[build] build/vkprobe"
 }
 
@@ -40,7 +45,7 @@ build_golden() {
 
 build_release() {
 	# Static single binary, optimized, no hot-reload machinery.
-	"$ODIN" build "$ROOT/client" -o:speed -out:"$ROOT/build/torcs-odin" -extra-linker-flags:"-L$HOME/workspace/tools/sdl3/lib -Wl,-rpath,$HOME/workspace/tools/sdl3/lib"
+	"$ODIN" build "$ROOT/client" -o:speed -out:"$ROOT/build/torcs-odin" "${SDL3_LINK_ARGS[@]}"
 	echo "[build] build/torcs-odin (release)"
 }
 
@@ -52,7 +57,7 @@ build_test() {
 	# client tests (touch state machine, acceptance parse) need the
 	# SDL3 link flags like build_client.
 	echo "== test client"
-	"$ODIN" test "$ROOT/client" -extra-linker-flags:"-L$HOME/workspace/tools/sdl3/lib -Wl,-rpath,$HOME/workspace/tools/sdl3/lib"
+	"$ODIN" test "$ROOT/client" "${SDL3_LINK_ARGS[@]}"
 }
 
 case "$MODE" in

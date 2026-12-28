@@ -17,6 +17,7 @@ app_switch_backend :: proc(app: ^App_State, target: rhi.Backend, recreate_same :
 	phys_thread_stop(&app.pt)
 	sw_ok := switch_backend(&app.rend, &app.sess, app.cat, app.loaded_track, app.loaded_car,
 		target, app.windowed_w, app.windowed_h, app.fullscreen, &app.cfg.lighting, recreate_same)
+	if sw_ok { app.cfg.backend = app.rend.backend }
 	if app.cfg.physics_thread && sw_ok { phys_thread_start(&app.pt, &app.sess) }
 	if !sw_ok { app.running = false }
 	return sw_ok

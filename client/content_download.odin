@@ -18,6 +18,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 
 CONTENT_PROGRESS_PATH :: "data/.download-progress.json"
 CONTENT_FETCH_SCRIPT :: "tools/fetch_content.py"
@@ -40,6 +41,7 @@ content_dl: struct {
 	catalog_cars:   int,
 	child:          os.Process,
 	proc_running:   bool,
+	last_poll:      time.Tick,
 	demo:           bool, // --content-download-demo: static shot state
 }
 
@@ -154,6 +156,7 @@ content_dl_start :: proc() -> bool {
 		if err == nil {
 			d.child = child
 			d.proc_running = true
+			d.last_poll = {}
 			d.state = .Running
 			d.percent = 0
 			d.done_bytes, d.total_bytes = 0, 0
@@ -256,7 +259,11 @@ content_dl_poll :: proc() -> bool {
 	if d.demo || !d.proc_running { return false }
 	state, err := os.process_wait(d.child, timeout = 0)
 	if err == .Timeout {
-		content_dl_read_progress()
+		now := time.tick_now()
+		if d.last_poll._nsec == 0 || time.tick_diff(d.last_poll, now) >= 250 * time.Millisecond {
+			d.last_poll = now
+			content_dl_read_progress()
+		}
 		return false
 	}
 	d.proc_running = false

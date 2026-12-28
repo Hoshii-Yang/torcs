@@ -391,7 +391,7 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 	l := &cfg.lighting
 	switch row {
 	case 0:
-		opts := [?]rhi.Backend{.OpenGL46, .Vulkan, .D3D11}
+		opts := [?]rhi.Backend{.OpenGL46, .Vulkan}
 		pos := 0
 		for v, i in opts { if v == cfg.backend { pos = i; break } }
 		cfg.backend = opts[(pos + delta) %% len(opts)]

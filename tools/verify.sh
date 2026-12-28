@@ -30,6 +30,15 @@ if [ -d data ] && [ -n "$(ls data 2>/dev/null)" ]; then
 else
   skip sweep "data/ not fetched"
 fi
+spirv_drift=0
+for s in rhi/shaders/*.vert rhi/shaders/*.frag; do
+  case "$s" in *_gl.*) continue ;; esac
+  if [ "$s" -nt rhi/vulkan_spirv.odin ]; then
+    echo "FAIL spirv-sync ($s newer than rhi/vulkan_spirv.odin; run tools/spirv/gen_spirv.py)"
+    spirv_drift=1
+  fi
+done
+if [ "$spirv_drift" = 1 ]; then fail=1; else echo "PASS spirv-sync"; fi
 if command -v xvfb-run >/dev/null 2>&1; then
   step backend-test xvfb-run -a ./build/torcs-odin --backend-test --frames 180
 else

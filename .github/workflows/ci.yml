@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Odin
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libsdl3-dev || sudo apt-get install -y -qq clang
+          ODIN_TAG="dev-2026-12"
+          curl -fsSL "https://github.com/odin-lang/Odin/releases/latest/download/odin-linux-amd64-nightly.tar.gz" -o /tmp/odin.tar.gz || true
+          mkdir -p "$HOME/odin"
+          if [ -s /tmp/odin.tar.gz ]; then
+            tar -xzf /tmp/odin.tar.gz -C "$HOME/odin" --strip-components=1
+          fi
+          echo "$HOME/odin" >> "$GITHUB_PATH"
+
+      - name: Odin check all packages
+        run: |
+          for pkg in assets content game params race rhi sim track vehicle; do
+            echo "== check $pkg"
+            odin check "$pkg" -no-entry-point -vet-unused-imports
+          done
+          echo "== check client"
+          odin check client -vet-unused-imports
+
+      - name: Odin unit tests (headless packages)
+        run: |
+          for pkg in game params track vehicle sim race assets content; do
+            echo "== test $pkg"
+            odin test "$pkg"
+          done
+
+      - name: Python content fetcher tests
+        run: python3 tools/fetch_content_test.py
