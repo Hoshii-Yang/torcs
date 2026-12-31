@@ -43,6 +43,66 @@ import "../race"
 import "../rhi"
 import "../sim"
 
+Loading_Ctx :: struct { app: ^App_State, title: string }
+
+// Presents staged loading frames on the main thread instead of a black screen;
+// loading_draw failures are silently ignored.
+loading_progress :: proc(user: rawptr, stage: string, frac: f32) {
+	ctx := (^Loading_Ctx)(user)
+	app := ctx.app
+	pw, ph: c.int
+	if sdl.GetWindowSizeInPixels(app.rend.window, &pw, &ph) && pw > 0 && ph > 0 {
+		app.win_w, app.win_h = int(pw), int(ph)
+	}
+	diag_log("loading %.0f%% %s", frac * 100, stage)
+	text := stage
+	if ctx.title != "" { text = fmt.tprintf("%s - %s", ctx.title, stage) }
+	loading_draw(&app.rend.dev, &app.rend.pipe, app.rend.prog, &app.menu,
+		app.win_w, app.win_h, text, frac)
+}
+
+make_loading_ctx :: proc(app: ^App_State, track_idx, car_idx: int) -> Loading_Ctx {
+	title := fmt.tprintf("%s + %s", app.cat.tracks[track_idx].name, app.cat.cars[car_idx].name)
+	if len(title) > 26 { title = title[:26] }
+	return Loading_Ctx{app = app, title = title}
+}
+
+open_pause :: proc(app: ^App_State) {
+	app.pause_open = true
+	app.paused = true
+	app.pause_cursor = 0
+	app.menu.dirty = true
+}
+
+apply_pause_action :: proc(app: ^App_State, action: Pause_Action) {
+	if action != .None { fmt.printf("[pause] action %v\n", action) }
+	switch action {
+	case .None:
+	case .Resume:
+		app.pause_open = false
+		app.paused = false
+		app.accum = 0
+	case .Restart:
+		if app.cfg.physics_thread { phys_thread_request(&app.pt, 0, true) } else { session_reset(&app.sess) }
+		app.pause_open = false
+		app.paused = false
+		app.accum = 0
+	case .Settings:
+		app.pause_open = false
+		app.show_menu = true
+		app.menu.page = .Settings
+		app.paused = true
+		app.menu.dirty = true
+	case .Quit_To_Menu:
+		app.pause_open = false
+		app.show_menu = true
+		app.menu.page = .Home
+		app.paused = true
+		app.menu.dirty = true
+	}
+}
+
+
 main :: proc() {
 	app: App_State
 	diag_log("main entry")
@@ -105,6 +165,9 @@ main :: proc() {
 	}
 	if !rend_ok { os.exit(1) }
 
+	load_ctx := make_loading_ctx(&app, app.sel_track, app.sel_car)
+	loading_progress(&load_ctx, "LOADING...", 0.05)
+
 	_ = sdl.InitSubSystem(sdl.INIT_GAMEPAD)
 	app.pad_cfg = pad_config_load()
 	app.gamepad = pad_open_first()
@@ -123,7 +186,7 @@ main :: proc() {
 	load_t0 := sdl.GetTicks()
 	diag_log("session_load start: track=%s car=%s",
 		app.cat.tracks[app.sel_track].id, app.cat.cars[app.sel_car].id)
-	if !session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.sel_track], &app.cat.cars[app.sel_car], &app.cfg.lighting) {
+	if !session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.sel_track], &app.cat.cars[app.sel_car], &app.cfg.lighting, loading_progress, &load_ctx) {
 		os.exit(1)
 	}
 	diag_log("session_load ok in %d ms", sdl.GetTicks() - load_t0)
@@ -143,6 +206,7 @@ main :: proc() {
 	graphics_watcher_init(&app.gw, app.cfg.graphics_cfg, &app.cfg.lighting, skip_graphics)
 	// session_load already ran lighting_apply_track + env bake;
 	// layer night/fog on top and rebake so reflections match.
+	loading_progress(&load_ctx, "BAKING LIGHTING...", 0.98)
 	app_apply_scene_env(&app)
 	fmt.printf("[client] scene time=%s weather=%s\n",
 		app.applied_preset == "" ? "track" : app.applied_preset, app.applied_weather)
@@ -197,6 +261,8 @@ main :: proc() {
 			case "right": append(&app.script_keys, sdl.K_RIGHT)
 			case "enter": append(&app.script_keys, sdl.K_RETURN)
 			case "esc": append(&app.script_keys, sdl.K_ESCAPE)
+			case "p": append(&app.script_keys, sdl.K_P)
+			case "m": append(&app.script_keys, sdl.K_M)
 			case "tab": append(&app.script_keys, sdl.K_TAB)
 			case "pgdn": append(&app.script_keys, sdl.K_PAGEDOWN)
 			case "pgup": append(&app.script_keys, sdl.K_PAGEUP)
@@ -216,7 +282,7 @@ main :: proc() {
 	for app.running {
 		menu_action := app_poll_events(&app)
 		app_apply_scripted_input(&app, &menu_action)
-		if app.show_menu { touch_reset(&app.touch) }
+		if app.show_menu || app.pause_open { touch_reset(&app.touch) }
 		app_poll_gamepad(&app, &menu_action)
 		if content_dl_poll() { app_rescan_catalog(&app) }
 		app.sel_track, app.sel_car = app.menu.sel_track, app.menu.sel_car
@@ -419,6 +485,8 @@ main :: proc() {
 			scene_both     = app.cfg.scene_both,
 			paused         = app.paused && !app.accept.enabled,
 			show_menu      = app.show_menu,
+			pause_open     = app.pause_open,
+			pause_cursor   = app.pause_cursor,
 			sel_track      = app.sel_track,
 			sel_car        = app.sel_car,
 			menu           = &app.menu,

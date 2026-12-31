@@ -15,8 +15,11 @@ app_apply_scene_env :: proc(app: ^App_State) {
 
 app_switch_backend :: proc(app: ^App_State, target: rhi.Backend, recreate_same := false) -> bool {
 	phys_thread_stop(&app.pt)
+	app.menu.mesh_ok = false // old device buffers die with it
+	load_ctx := make_loading_ctx(app, app.loaded_track, app.loaded_car)
+	loading_progress(&load_ctx, "RELOADING...", 0.05)
 	sw_ok := switch_backend(&app.rend, &app.sess, app.cat, app.loaded_track, app.loaded_car,
-		target, app.windowed_w, app.windowed_h, app.fullscreen, &app.cfg.lighting, recreate_same)
+		target, app.windowed_w, app.windowed_h, app.fullscreen, &app.cfg.lighting, recreate_same, loading_progress, &load_ctx)
 	if sw_ok { app.cfg.backend = app.rend.backend }
 	if app.cfg.physics_thread && sw_ok { phys_thread_start(&app.pt, &app.sess) }
 	if !sw_ok { app.running = false }
@@ -67,7 +70,9 @@ app_handle_menu_action :: proc(app: ^App_State, menu_action: Menu_Action) {
 		app.menu.dirty = true
 	case .Start:
 		phys_thread_stop(&app.pt)
-		if session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.sel_track], &app.cat.cars[app.sel_car], &app.cfg.lighting) {
+		load_ctx := make_loading_ctx(app, app.sel_track, app.sel_car)
+		loading_progress(&load_ctx, "LOADING...", 0.05)
+		if session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.sel_track], &app.cat.cars[app.sel_car], &app.cfg.lighting, loading_progress, &load_ctx) {
 			app.loaded_track, app.loaded_car = app.sel_track, app.sel_car
 			app.cfg.track_key = app.cat.tracks[app.sel_track].id
 			app.cfg.car_key = app.cat.cars[app.sel_car].id
@@ -77,10 +82,14 @@ app_handle_menu_action :: proc(app: ^App_State, menu_action: Menu_Action) {
 			app.paused = false
 			app.accum = 0
 			fmt.printf("[menu] start %s + %s\n", app.cfg.track_key, app.cfg.car_key)
-		} else if session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.loaded_track], &app.cat.cars[app.loaded_car], &app.cfg.lighting) {
-			if app.cfg.physics_thread { phys_thread_start(&app.pt, &app.sess) }
 		} else {
-			app.running = false
+			load_ctx = make_loading_ctx(app, app.loaded_track, app.loaded_car)
+			loading_progress(&load_ctx, "LOADING...", 0.05)
+			if session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.loaded_track], &app.cat.cars[app.loaded_car], &app.cfg.lighting, loading_progress, &load_ctx) {
+				if app.cfg.physics_thread { phys_thread_start(&app.pt, &app.sess) }
+			} else {
+				app.running = false
+			}
 		}
 	case .Settings_Light:
 		lighting_apply_track(&app.cfg.lighting, app.sess.tr)
@@ -88,7 +97,9 @@ app_handle_menu_action :: proc(app: ^App_State, menu_action: Menu_Action) {
 		app.menu.dirty = true
 	case .Settings_Reload:
 		phys_thread_stop(&app.pt)
-		if session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.loaded_track], &app.cat.cars[app.loaded_car], &app.cfg.lighting) {
+		load_ctx := make_loading_ctx(app, app.loaded_track, app.loaded_car)
+		loading_progress(&load_ctx, "RELOADING...", 0.05)
+		if session_load(&app.rend.dev, &app.sess, &app.cat.tracks[app.loaded_track], &app.cat.cars[app.loaded_car], &app.cfg.lighting, loading_progress, &load_ctx) {
 			if app.cfg.physics_thread { phys_thread_start(&app.pt, &app.sess) }
 		} else {
 			app.running = false

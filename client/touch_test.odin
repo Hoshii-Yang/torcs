@@ -111,8 +111,6 @@ test_touch_edge_buttons :: proc(t: ^testing.T) {
 	testing.expect(t, touch_down(&st, 3,
 		(pause.x0 + pause.x1) / 2, (pause.y0 + pause.y1) / 2,
 		&l) == .Pause)
-	testing.expect(t, touch_pause_action(false) == .Pause)
-	testing.expect(t, touch_pause_action(true) == .Open_Menu)
 	// Finger table full: extra downs ignored, no crash.
 	for i in 0 ..< TOUCH_MAX_FINGERS + 5 {
 		_ = touch_down(&st, i64(100 + i), 0.5, 0.5, &l)
@@ -298,17 +296,17 @@ test_menu_back_button :: proc(t: ^testing.T) {
 			testing.expect(t, m.page == .Home)
 		}
 	}
-	// Metro settings tile hit: row 16 tile centre selects, tap
+	// RGUI settings row hit: row 17 centre selects, tap
 	// again on right half triggers CONTENT DOWNLOAD.
-	cfg.menu_theme = 2
+	cfg.menu_theme = 1
 	m: Menu_State
 	m.page = .Settings
-	x0, y0, x1, y1 := menu_settings_rect(2, 17)
+	x0, y0, x1, y1 := menu_settings_rect(1, 17)
 	tnx := ((x0 + x1) / 2 + 1) / 2
 	tny := (1 - (y0 + y1) / 2) / 2
 	_ = menu_touch_tap(&m, &cat, &cfg, tnx, tny, tmp_path)
 	testing.expect(t, m.settings_cursor == 17)
-	act := menu_touch_tap(&m, &cat, &cfg, tnx + 0.05, tny, tmp_path)
+	act := menu_touch_tap(&m, &cat, &cfg, 0.75, tny, tmp_path)
 	testing.expect(t, act == .Content_Download)
 }
 
@@ -437,13 +435,4 @@ test_menu_slider_drag :: proc(t: ^testing.T) {
 	_ = menu_drag_up(&m, &cat, &cfg, 1, 0.9, 0.462, tmp_path)
 	testing.expect(t, abs(cfg.lighting.reflections - 0.93) < 0.01)
 	testing.expect(t, m.settings_cursor == 10)
-	// Metro tile: narrower row, same relative mapping (tile
-	// width 0.3125 normalized; +0.156 travel = +50% of range).
-	cfg.menu_theme = 2
-	cfg.lighting.reflections = 0.2
-	menu_drag_down(&m, &cfg, 1, 0.171, 0.7225)
-	testing.expect(t, m.slider_row == 18)
-	menu_drag_motion(&m, &cat, &cfg, 1, 0.171 + 0.156, 0.7225)
-	testing.expect(t, abs(cfg.lighting.reflections - 0.7) < 0.02)
-	_ = menu_drag_up(&m, &cat, &cfg, 1, 0.327, 0.7225, tmp_path)
 }

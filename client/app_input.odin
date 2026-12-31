@@ -111,6 +111,8 @@ app_poll_events :: proc(app: ^App_State) -> Menu_Action {
 					kind = 2
 				} else if app.show_menu {
 					menu_touch_hover(&app.menu, app.cat, tx, ty)
+				} else if app.pause_open {
+					if i := pause_item_at(tx, ty); i >= 0 { app.pause_cursor = i }
 				} else if touch_find(&app.touch, TOUCH_MOUSE_ID) != nil {
 					tid = TOUCH_MOUSE_ID
 					kind = 2
@@ -128,6 +130,13 @@ app_poll_events :: proc(app: ^App_State) -> Menu_Action {
 						menu_action = menu_drag_up(&app.menu, app.cat, &app.cfg, tid, tx, ty)
 					case 4: menu_drag_cancel(&app.menu, &app.cfg, tid)
 					}
+				} else if app.pause_open {
+					if kind == 3 {
+						if i := pause_item_at(tx, ty); i >= 0 {
+							app.pause_cursor = i
+							apply_pause_action(app, Pause_Action(i + 1))
+						}
+					}
 				} else if touch_ui_active(app.cfg.lighting.touch_ui, app.touch_seen_finger) {
 					layout := touch_layout(app.cfg.lighting.touch_scale)
 					switch kind {
@@ -140,11 +149,7 @@ app_poll_events :: proc(app: ^App_State) -> Menu_Action {
 						case .Gear_Down:
 							app_shift_gear(app, -1)
 						case .Pause:
-							if touch_pause_action(app.paused) == .Open_Menu {
-								app.show_menu = true; app.paused = true; app.menu.page = .Home; app.menu.dirty = true
-							} else {
-								app.paused = true
-							}
+							open_pause(app)
 						case .None:
 						}
 					case 2:
@@ -170,7 +175,9 @@ app_poll_events :: proc(app: ^App_State) -> Menu_Action {
 				&app.windowed_w, &app.windowed_h)
 			continue
 		}
-		if app.show_menu {
+		if app.pause_open {
+			apply_pause_action(app, pause_handle_key(&app.pause_cursor, key))
+		} else if app.show_menu {
 			if key == sdl.K_B && app.menu.page == .Home {
 				target := app.rend.backend == .Vulkan ? rhi.Backend.OpenGL46 : rhi.Backend.Vulkan
 				app.cfg.backend = target
@@ -180,9 +187,9 @@ app_poll_events :: proc(app: ^App_State) -> Menu_Action {
 			}
 		} else {
 			switch key {
-			case sdl.K_ESCAPE: app.show_menu = true; app.paused = true; app.menu.page = .Home; app.menu.dirty = true
+			case sdl.K_ESCAPE: open_pause(app)
 			case sdl.K_P: app.paused = !app.paused
-			case sdl.K_M: app.show_menu = true; app.paused = true; app.menu.page = .Home; app.menu.dirty = true
+			case sdl.K_M: app.show_menu = true; app.paused = true; app.pause_open = false; app.menu.page = .Home; app.menu.dirty = true
 			case sdl.K_T: app.use_scene = !app.use_scene
 			case sdl.K_L: app.cfg.lighting.enabled = !app.cfg.lighting.enabled
 			case sdl.K_C:
@@ -203,11 +210,21 @@ app_poll_events :: proc(app: ^App_State) -> Menu_Action {
 // Scripted menu keys and touch injection for headless flow verification.
 app_apply_scripted_input :: proc(app: ^App_State, menu_action: ^Menu_Action) {
 	// One menu key every 5 frames starting at frame 5.
-	if app.show_menu && len(app.script_keys) > 0 && app.frame >= 5 && (app.frame - 5) % 5 == 0 {
+	if len(app.script_keys) > 0 && app.frame >= 5 && (app.frame - 5) % 5 == 0 {
 		idx := (app.frame - 5) / 5
 		if idx < len(app.script_keys) {
-			menu_action^ = menu_handle_key(&app.menu, app.cat, &app.cfg, app.script_keys[idx])
-			fmt.printf("[menu] script key %d -> action %v page %v\n", idx, menu_action^, app.menu.page)
+			skey := app.script_keys[idx]
+			if app.show_menu {
+				menu_action^ = menu_handle_key(&app.menu, app.cat, &app.cfg, skey)
+				fmt.printf("[menu] script key %d -> action %v page %v\n", idx, menu_action^, app.menu.page)
+			} else if app.pause_open {
+				pact := pause_handle_key(&app.pause_cursor, skey)
+				apply_pause_action(app, pact)
+				fmt.printf("[menu] script key %d (pause) -> action %v cursor %d\n", idx, pact, app.pause_cursor)
+			} else if skey == sdl.K_ESCAPE {
+				open_pause(app)
+				fmt.printf("[menu] script key %d (race) -> pause open\n", idx)
+			}
 		}
 	}
 	// Hold virtual fingers on named buttons / tap / hover once.
@@ -222,10 +239,15 @@ app_apply_scripted_input :: proc(app: ^App_State, menu_action: ^Menu_Action) {
 		}
 		if app.cfg.touch_tap != "" {
 			if hx, hy, ok := parse_touch_xy(app.cfg.touch_tap); ok {
-				if app.show_menu {
+				if app.pause_open {
+					if i := pause_item_at(hx, hy); i >= 0 {
+						app.pause_cursor = i
+						apply_pause_action(app, Pause_Action(i + 1))
+					}
+				} else if app.show_menu {
 					menu_action^ = menu_touch_tap(&app.menu, app.cat, &app.cfg, hx, hy)
 				} else {
-					_ = touch_down(&app.touch, 200, hx, hy, &layout)
+					if touch_down(&app.touch, 200, hx, hy, &layout) == .Pause { open_pause(app) }
 				}
 				fmt.printf("[touch] script tap %.2f,%.2f action=%v\n", hx, hy, menu_action^)
 			}
@@ -246,6 +268,7 @@ app_apply_scripted_input :: proc(app: ^App_State, menu_action: ^Menu_Action) {
 				r := layout.rects[btn]
 				tev := touch_down(&app.touch, fid,
 					(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, &layout)
+				if tev == .Pause { open_pause(app) }
 				fmt.printf("[touch] script hold %s event=%v\n", tok, tev)
 				fid += 1
 			}
@@ -270,6 +293,18 @@ app_poll_gamepad :: proc(app: ^App_State, menu_action: ^Menu_Action) {
 		if key := pad_menu_stick_key(&app.pad_tracker); key != 0 {
 			menu_action^ = menu_handle_key(&app.menu, app.cat, &app.cfg, key)
 		}
+	} else if app.pause_open {
+		if .Pause_Menu in pad_drive_events(pad_pressed) {
+			apply_pause_action(app, .Resume)
+		} else {
+			for b in Pad_Button {
+				if b in pad_pressed {
+					if key := pad_menu_key(b); key != 0 {
+						apply_pause_action(app, pause_handle_key(&app.pause_cursor, key))
+					}
+				}
+			}
+		}
 	} else if !app.cfg.autopilot {
 		evs := pad_drive_events(pad_pressed)
 		if .Gear_Up in evs { app_shift_gear(app, 1) }
@@ -280,8 +315,7 @@ app_poll_gamepad :: proc(app: ^App_State, menu_action: ^Menu_Action) {
 		}
 		if .Reset in evs { app_reset_session(app) }
 		if .Pause_Menu in evs {
-			app.show_menu = true; app.paused = true
-			app.menu.page = .Home; app.menu.dirty = true
+			open_pause(app)
 		}
 	}
 }

@@ -3,7 +3,6 @@ package main
 // Menu pages: info cards, previews, draw_main_menu (split from menu.odin, behaviour unchanged).
 
 import "core:fmt"
-import "core:math"
 import "../content"
 import "../track"
 import "../rhi"
@@ -93,48 +92,6 @@ menu_draw_track_preview :: proc(m: ^Menu_State, x0, y0, x1, y1: f32) {
 		first.x + 0.012, first.y + 0.012, MENU_WHITE)
 }
 
-// Stylised GT-blue side silhouette (cheap static car preview) with
-// wheels, ground line; box (x0,y0)-(x1,y1) NDC.
-menu_draw_car_preview :: proc(m: ^Menu_State, x0, y0, x1, y1: f32) {
-	w, h := x1 - x0, y1 - y0
-	// body outline, x 0..1 nose-left, y 0..1
-	shape := [?][2]f32{{0.02, 0.20}, {0.05, 0.40}, {0.20, 0.48},
-		{0.36, 0.80}, {0.57, 0.84}, {0.73, 0.56}, {0.93, 0.50},
-		{0.98, 0.32}, {0.98, 0.18}, {0.86, 0.18}, {0.70, 0.18},
-		{0.30, 0.18}, {0.14, 0.18}}
-	hub := [2]f32{x0 + 0.5 * w, y0 + 0.38 * h}
-	for i in 0 ..< len(shape) {
-		a := shape[i]
-		b := shape[(i + 1) % len(shape)]
-		menu_tri(m, hub,
-			{x0 + a.x * w, y0 + a.y * h},
-			{x0 + b.x * w, y0 + b.y * h}, GT_BLUE)
-	}
-	// glasshouse
-	menu_tri(m, {x0 + 0.40 * w, y0 + 0.52 * h},
-		{x0 + 0.47 * w, y0 + 0.76 * h}, {x0 + 0.56 * w, y0 + 0.76 * h},
-		MENU_ACCENT_LIGHT)
-	menu_tri(m, {x0 + 0.40 * w, y0 + 0.52 * h},
-		{x0 + 0.56 * w, y0 + 0.76 * h}, {x0 + 0.68 * w, y0 + 0.52 * h},
-		MENU_ACCENT_LIGHT)
-	// wheels: octagon discs (ry compensates 16:9 NDC anisotropy)
-	for wx in ([?]f32{0.22, 0.78}) {
-		cx, cy := x0 + wx * w, y0 + 0.16 * h
-		rx, ry := 0.055 * w, 0.16 * h
-		for i in 0 ..< 8 {
-			a0 := f32(i) * 0.7853982
-			a1 := f32(i + 1) * 0.7853982
-			menu_tri(m, {cx, cy},
-				{cx + rx * math.cos(a0), cy + ry * math.sin(a0)},
-				{cx + rx * math.cos(a1), cy + ry * math.sin(a1)},
-				{0.05, 0.06, 0.09})
-		}
-		menu_quad(m, cx - rx * 0.35, cy - ry * 0.35,
-			cx + rx * 0.35, cy + ry * 0.35, MENU_GREY)
-	}
-	menu_line(m, x0, y0 + 0.01 * h, x1, y0 + 0.01 * h, 0.006, MENU_DIM)
-}
-
 // Label + GT-blue bar (frac clamped 0..1) for car spec preview.
 menu_spec_bar :: proc(m: ^Menu_State, label: string, frac: f32, y: f32) {
 	hud_text_bold(&m.verts, &m.indices, label, 0.22, y, 0.045, MENU_GREY)
@@ -167,4 +124,125 @@ draw_main_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
 	pipe2.depth_test = false
 	pipe2.vao = 0
 	dev.draw(dev, &pipe2, m.mesh.vbuf, m.mesh.ibuf, m.mesh.index_count, nil)
+}
+
+draw_pause_menu :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
+	m: ^Menu_State, cursor, win_w, win_h: int) {
+	hud_set_viewport(win_w, win_h)
+	menu_apply_theme(1)
+	ident := mat_identity()
+	dev.set_uniform_mat4(dev, prog, "u_mvp", &ident)
+	dev.set_uniform_vec4(dev, prog, "u_model_pos_yaw", {})
+
+	// Pass 1: translucent dim over the frozen race scene (FLAG_UI alpha).
+	clear(&m.verts)
+	clear(&m.indices)
+	menu_quad(m, -1, -1, 1, 1, MENU_PANEL_BOT)
+	{
+		mesh := upload_mesh(dev, m.verts[:], m.indices[:])
+		dev.set_uniform_vec4(dev, prog, "u_mat_amb", {0.62, 0, 0, 1})
+		dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags", {0, 0, 0, rhi.FLAG_UI})
+		pipe2 := pipe^
+		pipe2.depth_test = false
+		pipe2.blend = true
+		pipe2.vao = 0
+		dev.draw(dev, &pipe2, mesh.vbuf, mesh.ibuf, mesh.index_count, nil)
+		dev.destroy_buffer(dev, &mesh.vbuf)
+		dev.destroy_buffer(dev, &mesh.ibuf)
+	}
+
+	// Pass 2: opaque panel (temp mesh; m.mesh cache untouched).
+	clear(&m.verts)
+	clear(&m.indices)
+	menu_quad(m, -0.34, -0.44, 0.34, 0.44, MENU_PANEL_TOP)
+	menu_line(m, -0.34, -0.44, 0.34, -0.44, 0.008, GT_BLUE)
+	menu_line(m, -0.34, 0.44, 0.34, 0.44, 0.008, GT_BLUE)
+	menu_line(m, -0.34, -0.44, -0.34, 0.44, 0.008, GT_BLUE)
+	menu_line(m, 0.34, -0.44, 0.34, 0.44, 0.008, GT_BLUE)
+	ts: f32 = 0.085
+	hud_text_bold(&m.verts, &m.indices, "PAUSED",
+		-dash_text_width("PAUSED", ts) / 2, 0.30, ts, MENU_ACCENT_LIGHT)
+	menu_line(m, -0.30, 0.215, 0.30, 0.215, 0.006, GT_BLUE)
+	for label, i in PAUSE_ITEMS {
+		x0, y0, x1, y1 := pause_item_rect(i)
+		sel := i == cursor
+		col := sel ? MENU_ACCENT_LIGHT : MENU_GREY
+		if sel { menu_quad(m, x0, y0, x1, y1, {0.12, 0.08, 0.30}) }
+		ty := (y0 + y1) / 2 + 0.055 * hud_y_shrink / 2
+		if sel { hud_text_bold(&m.verts, &m.indices, ">", x0 + 0.015, ty, 0.055, col) }
+		hud_text_bold(&m.verts, &m.indices, label, x0 + 0.065, ty, 0.055, col)
+	}
+	f1 := "NOTE: START FROM SETTINGS RELOADS THE RACE"
+	f2 := "UP/DN SELECT  ENTER OK  ESC RESUME"
+	hud_text_bold(&m.verts, &m.indices, f1, -dash_text_width(f1, 0.021) / 2, -0.34, 0.021, MENU_DIM)
+	hud_text_bold(&m.verts, &m.indices, f2, -dash_text_width(f2, 0.026) / 2, -0.40, 0.026, MENU_DIM)
+
+	mesh := upload_mesh(dev, m.verts[:], m.indices[:])
+	dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags", {0, 0, 0, rhi.draw_flags(false, false, false)})
+	pipe2 := pipe^
+	pipe2.depth_test = false
+	pipe2.vao = 0
+	dev.draw(dev, &pipe2, mesh.vbuf, mesh.ibuf, mesh.index_count, nil)
+	dev.destroy_buffer(dev, &mesh.vbuf)
+	dev.destroy_buffer(dev, &mesh.ibuf)
+}
+
+loading_build :: proc(m: ^Menu_State, stage: string, frac: f32) {
+	clear(&m.verts)
+	clear(&m.indices)
+	menu_apply_theme(1)
+	menu_rgui_backdrop(m)
+	center_text :: proc(m: ^Menu_State, text: string, y, scale: f32, col: [3]f32, bold := false) {
+		x := -f32(len(text)) * 0.78 * scale / 2
+		if bold {
+			hud_text_bold(&m.verts, &m.indices, text, x, y, scale, col)
+		} else {
+			hud_text(&m.verts, &m.indices, text, x, y, scale, col)
+		}
+	}
+	center_text(m, "TORCS-ODIN", 0.38, 0.11, MENU_ACCENT_LIGHT, true)
+	center_text(m, MENU_VERSION, 0.22, 0.045, GT_BLUE)
+	if stage != "" {
+		center_text(m, stage, -0.02, 0.05, MENU_GREY)
+	}
+	f := clamp(frac, 0, 1)
+	menu_quad(m, -0.24, -0.16, 0.24, -0.11, MENU_STRIPE)
+	if f > 0 {
+		menu_quad(m, -0.24, -0.16, -0.24 + 0.48 * f, -0.11, GT_BLUE)
+	}
+	menu_quad(m, -0.24, -0.11, 0.24, -0.106, MENU_BORDER)
+	center_text(m, fmt.tprintf("%d%%", int(f * 100 + 0.5)), -0.24, 0.04, GT_BLUE)
+	center_text(m, "TIP: ESC OPENS MENU IN RACE", -0.88, 0.036, MENU_DIM)
+}
+
+loading_draw :: proc(dev: ^rhi.Device, pipe: ^rhi.Pipeline, prog: rhi.Program,
+	m: ^Menu_State, win_w, win_h: int, stage: string, frac: f32) {
+	if dev == nil || pipe == nil || m == nil || win_w <= 0 || win_h <= 0 { return }
+	hud_set_viewport(win_w, win_h)
+	loading_build(m, stage, frac)
+	if m.mesh_ok {
+		dev.destroy_buffer(dev, &m.mesh.vbuf)
+		dev.destroy_buffer(dev, &m.mesh.ibuf)
+	}
+	m.mesh = upload_mesh(dev, m.verts[:], m.indices[:])
+	m.mesh_ok = true
+	m.mesh_w, m.mesh_h = win_w, win_h
+	m.dirty = true // force menu rebuild on return to menu
+
+	dev.set_viewport(dev, win_w, win_h)
+	if dev.set_render_scale != nil {
+		// loading renders at full resolution; render_frame resets scale per lighting
+		dev.set_render_scale(dev, 1)
+	}
+	dev.begin_frame(dev, MENU_PANEL_BOT.x, MENU_PANEL_BOT.y, MENU_PANEL_BOT.z, 1)
+	dev.begin_main_pass(dev)
+	ident := mat_identity()
+	dev.set_uniform_vec4(dev, prog, "u_mat_emis_flags", {0, 0, 0, rhi.draw_flags(false, false, false)})
+	dev.set_uniform_vec4(dev, prog, "u_model_pos_yaw", {})
+	dev.set_uniform_mat4(dev, prog, "u_mvp", &ident)
+	pipe2 := pipe^
+	pipe2.depth_test = false
+	pipe2.vao = 0
+	dev.draw(dev, &pipe2, m.mesh.vbuf, m.mesh.ibuf, m.mesh.index_count, nil)
+	dev.end_frame(dev)
 }

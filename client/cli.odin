@@ -44,7 +44,7 @@ Client_Config :: struct {
 	touch_hover:    string, // --touch-hover x,y normalized (menu test)
 	touch_from_settings: bool, // settings.cfg touch_ui beats graphics.cfg
 	render_scale_from_settings: bool, // settings.cfg render_scale beats graphics.cfg
-	menu_theme:     int, // 0 XMB (default) 1 RGUI 2 Metro
+	menu_theme:     int, // 1 RGUI only
 	content_download: bool, // --content-download: start fetch at boot
 	content_dl_demo: f32, // --content-download-demo PCT (-1 off)
 	dyn_res:        bool, // alpha2 Phase5 dynamic resolution
@@ -150,6 +150,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 		content_dl_demo = -1,
 		auto_gear      = true,
 		show_menu      = true,
+		menu_theme     = 1,
 		// 0.1.1: close GT4 chase framing is the default (user kept
 		// the frontend-close composition); --camera far restores 8.5m.
 		camera_close   = true,
@@ -190,12 +191,7 @@ parse_args :: proc(args: []string) -> Client_Config {
 			if i + 1 < len(args) { cfg.menu_page = args[i+1]; i += 1 }
 		case "--menu-theme":
 			if i + 1 < len(args) {
-				switch args[i+1] {
-				case "xmb": cfg.menu_theme = 0
-				case "rgui": cfg.menu_theme = 1
-				case "metro": cfg.menu_theme = 2
-				case: fmt.eprintf("[client] unknown --menu-theme %q (xmb|rgui|metro)\n", args[i+1])
-				}
+				cfg.menu_theme = 1
 				i += 1
 			}
 		case "--content-download":

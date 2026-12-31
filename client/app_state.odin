@@ -52,6 +52,8 @@ App_State :: struct {
 	show_menu:        bool,
 	use_scene:        bool,
 	paused:           bool,
+	pause_open:       bool,
+	pause_cursor:     int, // 0 resume 1 restart 2 settings 3 quit to menu
 	menu:             Menu_State,
 	script_keys:      [dynamic]sdl.Keycode,
 	touch:            Touch_State,

@@ -15,6 +15,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import sdl "vendor:sdl3"
 import "../content"
 import "../rhi"
 
@@ -85,6 +86,42 @@ Menu_State :: struct {
 }
 
 HOME_ITEMS := [?]string{"START DRIVING", "TRACK SELECT", "CAR SELECT", "SETTINGS", "QUIT"}
+
+PAUSE_ITEMS :: [4]string{"RESUME", "RESTART", "SETTINGS", "QUIT TO MENU"}
+Pause_Action :: enum { None, Resume, Restart, Settings, Quit_To_Menu }
+
+// NDC rect shared by draw_pause_menu and pause_item_at. Fits inside
+// the panel between title rule (~0.20) and footnotes (-0.34/-0.40).
+pause_item_rect :: proc(i: int) -> (x0, y0, x1, y1: f32) {
+	y1 = 0.18 - f32(i) * 0.12
+	return -0.30, y1 - 0.10, 0.30, y1
+}
+
+// Normalized coords (0..1, y down, same as touch tx/ty).
+pause_item_at :: proc(nx, ny: f32) -> int {
+	x, y := menu_ndc(nx, ny)
+	for i in 0 ..< len(PAUSE_ITEMS) {
+		x0, y0, x1, y1 := pause_item_rect(i)
+		if x >= x0 && x <= x1 && y >= y0 && y <= y1 { return i }
+	}
+	return -1
+}
+
+pause_handle_key :: proc(cursor: ^int, key: sdl.Keycode) -> Pause_Action {
+	switch key {
+	case sdl.K_UP: cursor^ = (cursor^ + 3) %% 4
+	case sdl.K_DOWN: cursor^ = (cursor^ + 1) %% 4
+	case sdl.K_RETURN:
+		switch cursor^ {
+		case 0: return .Resume
+		case 1: return .Restart
+		case 2: return .Settings
+		case 3: return .Quit_To_Menu
+		}
+	case sdl.K_ESCAPE, sdl.K_P: return .Resume
+	}
+	return .None
+}
 SETTINGS_ROWS :: 24
 SETTINGS_TOP :: 0.560
 SETTINGS_STEP :: 0.047
@@ -466,8 +503,8 @@ settings_adjust :: proc(cfg: ^Client_Config, row, delta: int) -> Menu_Action {
 		l.touch_ui = f32(order[(pos + delta) %% len(order)])
 		return .None
 	case 15:
-		cfg.menu_theme = (cfg.menu_theme + delta) %% 3
-		return .None // next menu rebuild picks the theme up
+		cfg.menu_theme = 1
+		return .None
 	case 16:
 		return .None // GAMEPAD row is read-only (detected type)
 	case 18, 19, 20, 21, 22:
@@ -611,11 +648,7 @@ settings_apply_text :: proc(cfg: ^Client_Config, text: string) {
 			case "off", "0": l.touch_ui = 0
 			}
 		case "menu_theme":
-			switch val {
-			case "rgui": cfg.menu_theme = 1
-			case "metro": cfg.menu_theme = 2
-			case: cfg.menu_theme = 0
-			}
+			cfg.menu_theme = 1
 		case "road_reflection":
 			v, _ := strconv.parse_f32(val); l.road_reflection = clamp(v, 0, 1)
 		case "blob_alpha":

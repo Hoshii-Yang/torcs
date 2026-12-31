@@ -388,10 +388,18 @@ find_engine_wav :: proc(car_dir: string) -> string {
 	return os.exists(base) ? strings.clone(base) : ""
 }
 
-session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci: ^content.Car_Info, lighting: ^Lighting) -> bool {
+// Optional stage progress callback for loading screens; nil = zero behavior change.
+Load_Progress :: proc(user: rawptr, stage: string, frac: f32)
+
+load_progress :: proc(progress: Load_Progress, user: rawptr, stage: string, frac: f32) {
+	if progress != nil { progress(user, stage, frac) }
+}
+
+session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci: ^content.Car_Info, lighting: ^Lighting, progress: Load_Progress = nil, progress_user: rawptr = nil) -> bool {
 	diag_log("session_load: destroy old")
 	session_destroy(dev, s)
 	diag_log("session_load: load track xml %s", ti.xml_path)
+	load_progress(progress, progress_user, "LOADING TRACK...", 0.15)
 	tr, terr := track.load_file(ti.xml_path)
 	if terr != .None {
 		fmt.eprintf("[client] track load failed: %v (%s)\n", terr, ti.xml_path)
@@ -416,12 +424,16 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 		ci.name, ci.category, s.params.mass, s.gear_max)
 
 	diag_log("session_load: build_track_parts")
+	load_progress(progress, progress_user, "BUILDING TRACK...", 0.30)
 	s.track_parts = build_track_parts(dev, tr)
 	diag_log("session_load: load_track_textures")
+	load_progress(progress, progress_user, "LOADING TEXTURES...", 0.45)
 	s.track_tex = load_track_textures(dev, &s.track_parts, ti.dir)
 	diag_log("session_load: load_scene (ACC)")
+	load_progress(progress, progress_user, "LOADING SCENE...", 0.60)
 	session_load_scene(dev, s, ti)
 	diag_log("session_load: scene done, build_car")
+	load_progress(progress, progress_user, "LOADING CAR...", 0.75)
 	s.car_len = f32(max(veh.body_length, 2))
 	s.car_wid = f32(max(veh.body_width, 1))
 	s.car_hgt = f32(max(veh.body_height, 0.5))
@@ -429,6 +441,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	diag_log("session_load: build_wheels")
 	s.wheel_mesh, s.wheel_tex, s.has_wheels = build_wheels(dev, ci)
 	diag_log("session_load: sky")
+	load_progress(progress, progress_user, "LOADING SKY...", 0.85)
 	sky_v_top: f32 = 0
 	sky_pixels: Sky_Pixels
 	sky_path := strings.concatenate({ti.dir, "/background-sky.png"})
@@ -454,6 +467,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 	// no realtime reflection rendering). Regenerated on every
 	// session load, so track/preset/backend switches stay correct.
 	diag_log("session_load: env bake")
+	load_progress(progress, progress_user, "BAKING LIGHTING...", 0.92)
 	s.env_tex = build_env_map(dev, lighting,
 		sky_pixels.w > 0 ? &sky_pixels : nil)
 	fmt.printf("[client] sun dir (%.2f, %.2f, %.2f) ambient (%.2f, %.2f, %.2f) sky_tex %v shadow %d\n",
@@ -462,6 +476,7 @@ session_load :: proc(dev: ^rhi.Device, s: ^Session, ti: ^content.Track_Info, ci:
 		s.sky_tex.id != 0, s.shadow_tex.width)
 
 	diag_log("session_load: audio init")
+	load_progress(progress, progress_user, "LOADING AUDIO...", 0.97)
 	wav := find_engine_wav(ci.dir)
 	if wav != "" {
 		cwav := strings.clone_to_cstring(wav)
@@ -534,7 +549,8 @@ session_reset :: proc(s: ^Session) {
 // fullscreen state is carried over to the recreated window.
 switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 	sel_track, sel_car: int, target: rhi.Backend, win_w, win_h: int,
-	fullscreen: bool, lighting: ^Lighting, force: bool = false) -> bool {
+	fullscreen: bool, lighting: ^Lighting, force: bool = false,
+	progress: Load_Progress = nil, progress_user: rawptr = nil) -> bool {
 	if target == rend.backend && !force { return true }
 	saved_car := sess.car
 	saved_lt := sess.lt
@@ -553,7 +569,7 @@ switch_backend :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 		if !ok { return false }
 	}
 	rend^ = new_rend
-	if !session_load(&rend.dev, sess, &cat.tracks[sel_track], &cat.cars[sel_car], lighting) {
+	if !session_load(&rend.dev, sess, &cat.tracks[sel_track], &cat.cars[sel_car], lighting, progress, progress_user) {
 		return false
 	}
 	sess.car = saved_car

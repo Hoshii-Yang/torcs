@@ -1,6 +1,7 @@
 package main
 
 import "core:testing"
+import sdl "vendor:sdl3"
 import "../content"
 
 @(test)
@@ -116,21 +117,27 @@ test_settings_ao_render_rows :: proc(t: ^testing.T) {
 
 @(test)
 test_menu_theme_row :: proc(t: ^testing.T) {
-	cfg: Client_Config
-	testing.expect(t, cfg.menu_theme == 0 &&
-		menu_theme_name(cfg.menu_theme) == "XMB")
+	cfg := parse_args([]string{"client"})
+	testing.expect(t, cfg.menu_theme == 1 &&
+		menu_theme_name(cfg.menu_theme) == "RGUI")
+	testing.expect(t, menu_theme_name(0) == "RGUI" &&
+		menu_theme_name(2) == "RGUI")
 	testing.expect(t, settings_row_label(15) == "MENU THEME")
-	_ = settings_adjust(&cfg, 15, 1)
-	testing.expect(t, settings_row_value(&cfg, 15) == "RGUI")
-	_ = settings_adjust(&cfg, 15, 1)
-	testing.expect(t, settings_row_value(&cfg, 15) == "METRO")
-	_ = settings_adjust(&cfg, 15, 1)
-	testing.expect(t, settings_row_value(&cfg, 15) == "XMB")
-	_ = settings_adjust(&cfg, 15, -1)
-	testing.expect(t, menu_theme_key(cfg.menu_theme) == "metro")
-	// Metro tile rects are disjoint-ish and inside the screen.
+	testing.expect(t, settings_adjust(&cfg, 15, 1) == .None &&
+		cfg.menu_theme == 1 && settings_row_value(&cfg, 15) == "RGUI")
+	testing.expect(t, settings_adjust(&cfg, 15, -1) == .None &&
+		cfg.menu_theme == 1 && settings_row_value(&cfg, 15) == "RGUI")
+	testing.expect(t, menu_theme_key(cfg.menu_theme) == "rgui" &&
+		menu_theme_key(0) == "rgui" && menu_theme_key(2) == "rgui")
+	settings_apply_text(&cfg, "menu_theme=xmb\n")
+	testing.expect(t, cfg.menu_theme == 1)
+	settings_apply_text(&cfg, "menu_theme=metro\n")
+	testing.expect(t, cfg.menu_theme == 1)
+	testing.expect(t, parse_args([]string{"client", "--menu-theme", "metro"}).menu_theme == 1)
+	testing.expect(t, parse_args([]string{"client", "--menu-theme", "bogus"}).menu_theme == 1)
+	// RGUI home row rects are inside the screen.
 	for i in 0 ..< 5 {
-		x0, y0, x1, y1 := menu_home_rect(2, i)
+		x0, y0, x1, y1 := menu_home_rect(1, i)
 		testing.expect(t, x0 >= -1 && x1 <= 1 && y0 >= -1 && y1 <= 1 &&
 			x1 > x0 && y1 > y0)
 	}
@@ -208,22 +215,18 @@ test_gamepad_settings_row :: proc(t: ^testing.T) {
 
 @(test)
 test_settings_rows_clear_download_status :: proc(t: ^testing.T) {
-	for theme in 0 ..< 3 {
-		detail_y, bar_y0, bar_y1, saved_y := menu_settings_download_layout(theme)
-		_, row_y0, _, _ := menu_settings_rect(theme, SETTINGS_ROWS - 1)
-		// Detail text (height 0.036) clears the last row's touch rect,
-		// its selected background, and the progress bar below it.
-		testing.expect(t, detail_y < row_y0 - 0.01)
-		testing.expect(t, detail_y - 0.036 > bar_y1)
-		testing.expect(t, bar_y0 < bar_y1)
-		if theme == 0 {
-			sel_bottom := (SETTINGS_TOP - f32(SETTINGS_ROWS - 1) * SETTINGS_STEP) - 0.052
-			testing.expect(t, detail_y < sel_bottom)
-		}
-		// Footer hint sits between bar and footer accent (-0.88).
-		testing.expect(t, bar_y0 > saved_y)
-		testing.expect(t, saved_y - 0.040 > -0.88)
-	}
+	detail_y, bar_y0, bar_y1, saved_y := menu_settings_download_layout(1)
+	_, row_y0, _, _ := menu_settings_rect(1, SETTINGS_ROWS - 1)
+	// Detail text (height 0.036) clears the last row's touch rect,
+	// its selected background, and the progress bar below it.
+	testing.expect(t, detail_y < row_y0 - 0.01)
+	testing.expect(t, detail_y - 0.036 > bar_y1)
+	testing.expect(t, bar_y0 < bar_y1)
+	sel_bottom := (SETTINGS_TOP - f32(SETTINGS_ROWS - 1) * SETTINGS_STEP) - 0.052
+	testing.expect(t, detail_y < sel_bottom)
+	// Footer hint sits between bar and footer accent (-0.88).
+	testing.expect(t, bar_y0 > saved_y)
+	testing.expect(t, saved_y - 0.040 > -0.88)
 }
 
 @(test)
@@ -294,4 +297,49 @@ test_gt4_tune_sliders :: proc(t: ^testing.T) {
 	for _ in 0 ..< 40 { _ = settings_adjust(&cfg, 21, -1) }
 	testing.expect(t, cfg.lighting.exposure == 0.5)
 	testing.expect(t, len(settings_row_value(&cfg, 18)) > 10)
+}
+
+@(test)
+test_loading_build :: proc(t: ^testing.T) {
+	m: Menu_State
+	defer delete(m.verts)
+	defer delete(m.indices)
+	loading_build(&m, "LOADING TRACK...", 0.5)
+	testing.expect(t, len(m.verts) > 0)
+	testing.expect(t, len(m.indices) > 0)
+	testing.expect(t, len(m.indices) % 3 == 0)
+	loading_build(&m, "", -1)
+	testing.expect(t, len(m.verts) > 0)
+	loading_build(&m, "X", 2)
+	testing.expect(t, len(m.verts) > 0)
+}
+
+@(test)
+test_pause_logic :: proc(t: ^testing.T) {
+	cursor := 0
+	testing.expect(t, pause_handle_key(&cursor, sdl.K_UP) == .None && cursor == 3)
+	testing.expect(t, pause_handle_key(&cursor, sdl.K_DOWN) == .None && cursor == 0)
+	testing.expect(t, pause_handle_key(&cursor, sdl.K_DOWN) == .None && cursor == 1)
+	testing.expect(t, pause_handle_key(&cursor, sdl.K_UP) == .None && cursor == 0)
+
+	want := [4]Pause_Action{.Resume, .Restart, .Settings, .Quit_To_Menu}
+	for w, i in want {
+		c := i
+		testing.expect(t, pause_handle_key(&c, sdl.K_RETURN) == w && c == i)
+	}
+	c1, c2 := 2, 2
+	testing.expect(t, pause_handle_key(&c1, sdl.K_ESCAPE) == .Resume && c1 == 2)
+	testing.expect(t, pause_handle_key(&c2, sdl.K_P) == .Resume && c2 == 2)
+	c3 := 1
+	testing.expect(t, pause_handle_key(&c3, sdl.K_X) == .None && c3 == 1)
+
+	for i in 0 ..< len(PAUSE_ITEMS) {
+		x0, y0, x1, y1 := pause_item_rect(i)
+		cx, cy := (x0 + x1) / 2, (y0 + y1) / 2
+		testing.expect(t, pause_item_at((cx + 1) / 2, (1 - cy) / 2) == i)
+	}
+	testing.expect(t, pause_item_at(0.05, 0.5) == -1)
+	testing.expect(t, pause_item_at(0.5, 0.95) == -1)
+	testing.expect(t, pause_item_at(0.5, 0.05) == -1)
+	testing.expect(t, pause_item_at(0.95, 0.5) == -1)
 }

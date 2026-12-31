@@ -250,14 +250,6 @@ merge_touch_control :: proc(base: sim.Control,
 	return out
 }
 
-// Pause button semantics: first tap pauses, tap while paused opens
-// the menu (resume there via START, existing menu behaviour).
-Touch_Pause_Action :: enum { Pause, Open_Menu }
-
-touch_pause_action :: proc(paused: bool) -> Touch_Pause_Action {
-	return paused ? .Open_Menu : .Pause
-}
-
 // ---- drawing ----
 // Translucent panels (FLAG_UI, alpha = touch_alpha, pressed =
 // brighter + more opaque) with stroke-font labels, native

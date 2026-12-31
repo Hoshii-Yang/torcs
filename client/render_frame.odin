@@ -20,6 +20,8 @@ Render_Params :: struct {
 	scene_both:     bool,
 	paused:         bool,
 	show_menu:      bool,
+	pause_open:     bool,
+	pause_cursor:   int,
 	sel_track:      int,
 	sel_car:        int,
 	menu:           ^Menu_State,
@@ -351,7 +353,7 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			car_name = sess.car_label,
 			fps = rp.fps,
 			time = rst.time,
-			paused = rp.paused && !rp.show_menu,
+			paused = rp.paused && !rp.show_menu && !rp.pause_open,
 			touch_layout = rp.touch_active,
 			scale = lighting.dashboard_scale,
 			alpha = lighting.dashboard_alpha,
@@ -361,19 +363,22 @@ render_frame :: proc(rend: ^Renderer, sess: ^Session, cat: ^content.Catalog,
 			car_map_y = (f32(rst.pos.y) - sess.minimap_cy) * sess.minimap_scale,
 			car_yaw = f32(rst.yaw),
 		}, rp.win_w, rp.win_h)
-	} else if rp.paused && !rp.show_menu {
+	} else if rp.paused && !rp.show_menu && !rp.pause_open {
 		draw_hud(dev, &rend.pipe, rend.prog, speed_kmh,
 			rst.engine.rads / race.RPM, rst.trans.gear, cur_lap,
 			rlt.best_lap, true, rp.win_w, rp.win_h)
 	}
 	audio_update(&sess.audio, rst.engine.rads / race.RPM, rp.audio_throttle, skid_intensity, rp.dt)
-	if rp.touch_active && !rp.show_menu && rp.touch != nil {
+	if rp.touch_active && !rp.show_menu && !rp.pause_open && rp.touch != nil {
 		draw_touch_ui(dev, &rend.pipe, rend.prog, rp.touch,
 			lighting.touch_scale, lighting.touch_alpha,
 			rp.win_w, rp.win_h)
 	}
 	if rp.show_menu {
 		draw_main_menu(dev, &rend.pipe, rend.prog, rp.menu, cat, rp.cfg, rp.win_w, rp.win_h)
+	}
+	if rp.pause_open {
+		draw_pause_menu(dev, &rend.pipe, rend.prog, rp.menu, rp.pause_cursor, rp.win_w, rp.win_h)
 	}
 
 	if rp.record_dir != "" {
@@ -481,8 +486,8 @@ draw_taillight_glow :: proc(rend: ^Renderer, sess: ^Session,
 		// columns: right = car left axis, up = world z, normal = -fwd
 		brk := clamp(brake, 0, 1)
 		grow := 1.0 + 0.30 * brk
-		gw := sess.car_wid * 0.30 * grow // sprite width follows car width
-		gh := sess.car_hgt * 0.30 * grow
+		gw := sess.car_wid * 0.17 * grow // sprite width follows car width (UI: shrunk glow)
+		gh := sess.car_hgt * 0.20 * grow
 		m[0] = -s * gw; m[1] = c * gw; m[2] = 0
 		m[4] = 0; m[5] = 0; m[6] = gh
 		m[8] = -c; m[9] = -s; m[10] = 0
