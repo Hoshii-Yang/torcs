@@ -73,9 +73,9 @@ load_replay :: proc(path: string, allocator := context.allocator) -> (controls: 
 replay :: proc(tr: ^track.Track, controls: []sim.Control) -> u64 {
 	start := track.point_at(tr, 0, 0)
 	car: sim.Car
-	sim.car_init(&car, sim.cavallo_360_params(), start.pos.x, start.pos.y, start.heading)
 	binding := Track_Binding{tr = tr}
 	bind(&binding, &car)
+	sim.car_init(&car, sim.cavallo_360_params(), start.pos.x, start.pos.y, start.heading)
 	for ctrl in controls {
 		sim.step(&car, ctrl, sim.DT_500HZ)
 	}

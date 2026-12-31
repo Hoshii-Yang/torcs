@@ -530,9 +530,9 @@ session_rebake_env :: proc(dev: ^rhi.Device, s: ^Session, lighting: ^Lighting) {
 
 session_reset :: proc(s: ^Session) {
 	s.start = track.point_at(s.tr, 0, 0)
-	sim.car_init(&s.car, s.params, s.start.pos.x, s.start.pos.y, s.start.heading)
 	s.binding = race.Track_Binding{tr = s.tr}
 	race.bind(&s.binding, &s.car)
+	sim.car_init(&s.car, s.params, s.start.pos.x, s.start.pos.y, s.start.heading)
 	s.driver = race.Test_Driver{gear = 1}
 	s.gear = 1
 	s.auto_st = {}
